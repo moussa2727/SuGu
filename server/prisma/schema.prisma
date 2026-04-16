@@ -1,0 +1,789 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ==================== ENUMS ====================
+
+enum UserRole {
+  CLIENT  @map("client")
+  ADMIN   @map("admin")
+  MANAGER @map("manager")
+}
+
+enum TokenStatus {
+  PENDING @map("pending")
+  USED    @map("used")
+  EXPIRED @map("expired")
+}
+
+enum RevocationReason {
+  SESSION_EXPIRED  @map("session_expired")
+  MANUAL_LOGOUT    @map("manual_logout")
+  PASSWORD_CHANGED @map("password_changed")
+  ADMIN_REVOKE     @map("admin_revoke")
+  INACTIVITY       @map("inactivity")
+  REVOKED_BY_ADMIN @map("revoked_by_admin")
+}
+
+enum PaymentProvider {
+  STRIPE           @map("stripe")
+  ORANGE_MONEY     @map("orange_money")
+  PAYPAL           @map("paypal")
+  CASH_ON_DELIVERY @map("cash_on_delivery")
+  BANK_TRANSFER    @map("bank_transfer")
+}
+
+enum PaymentMethod {
+  CASH     @map("cash")
+  CARD     @map("card")
+  TRANSFER @map("transfer")
+}
+
+enum PaymentStatus {
+  PENDING  @map("pending")
+  PAID     @map("paid")
+  FAILED   @map("failed")
+  REFUNDED @map("refunded")
+}
+
+enum OrderStatus {
+  PENDING    @map("pending")
+  CONFIRMED  @map("confirmed")
+  PROCESSING @map("processing")
+  SHIPPED    @map("shipped")
+  DELIVERED  @map("delivered")
+  CANCELLED  @map("cancelled")
+}
+
+enum StockMovementType {
+  ADD     @map("add")
+  REMOVE  @map("remove")
+  ORDER   @map("order")
+  RETURN  @map("return")
+  RESTOCK @map("restock")
+  ADJUST  @map("adjust")
+}
+
+enum AlertFrequency {
+  IMMEDIATE @map("immediate")
+  HOURLY    @map("hourly")
+  DAILY     @map("daily")
+  WEEKLY    @map("weekly")
+}
+
+enum NotificationChannel {
+  EMAIL    @map("email")
+  /* SMS      @map("sms")
+  PUSH     @map("push")
+  IN_APP   @map("in_app")
+  */
+}
+
+enum NotificationType {
+  DELIVERY      @map("delivery")
+  ORDER_STATUS  @map("order_status")
+  STOCK_ALERT   @map("stock_alert")
+  SYSTEM        @map("system")
+  MARKETING     @map("marketing")
+}
+
+enum NotificationStatus {
+  PENDING   @map("pending")
+  SENT      @map("sent")
+  FAILED    @map("failed")
+  READ      @map("read")
+}
+
+// ==================== MODÈLE UTILISATEUR ====================
+
+model User {
+  id       String   @id @default(cuid())
+  email    String   @unique @db.VarChar(100)
+  password String   @db.VarChar(255)
+  role     UserRole @default(CLIENT)
+
+  firstName String @map("first_name") @db.VarChar(50)
+  lastName  String @map("last_name")  @db.VarChar(50)
+  phone     String @db.VarChar(20)
+
+  isActive    Boolean   @default(true)  @map("is_active")
+  lastLogin   DateTime?                 @map("last_login")
+  loginCount  Int       @default(0)     @map("login_count")
+  lastLogout  DateTime?                 @map("last_logout")
+  logoutCount Int       @default(0)     @map("logout_count")
+  logoutUntil DateTime?                 @map("logout_until")
+
+  // Désactivation MANAGER par Admin
+  deactivatedByAdminId String?   @map("deactivated_by_admin_id")
+  deactivatedByAdmin   User?     @relation("AdminDeactivations", fields: [deactivatedByAdminId], references: [id])
+  deactivationReason   String?   @map("deactivation_reason")
+  deactivatedAt        DateTime? @map("deactivated_at")
+  managersDeactivated  User[]    @relation("AdminDeactivations")
+
+  isDeleted Boolean   @default(false) @map("is_deleted")
+  deletedAt DateTime?                 @map("deleted_at")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt      @map("updated_at")
+
+  // Relations
+  sessions       Session[]
+  refreshTokens  RefreshToken[]
+  resetTokens    ResetToken[]
+  revokedTokens  RevokedToken[]
+  loginHistory   LoginHistory[]
+  reviews        Review[]
+  orders         Order[]         @relation("ClientOrders")
+  managerProfile ManagerProfile?
+  auditLogs      AuditLog[]
+  cart           Cart?
+
+  @@index([email])
+  @@index([role, isActive])
+  @@index([isDeleted])
+  @@map("users")
+}
+
+// ==================== PROFIL MANAGER ====================
+
+model ManagerProfile {
+  id     String @id @default(cuid())
+  userId String @unique @map("user_id")
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  companyName  String  @map("company_name")
+  companySlug  String  @unique @map("company_slug")
+  logoUrl      String? @map("logo_url")
+  description  String? @db.Text
+  address      String? @db.Text
+  city         String? @db.VarChar(100)
+  country      String  @default("MA") @db.VarChar(5)
+  website      String?
+  siret        String? @db.VarChar(20)
+
+  isVerified Boolean   @default(false) @map("is_verified")
+  verifiedAt DateTime?                 @map("verified_at")
+  verifiedBy String?                   @map("verified_by")
+
+  // Dénormalisation pour performances
+  totalProducts  Int @default(0) @map("total_products")
+  activeProducts Int @default(0) @map("active_products")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt      @map("updated_at")
+
+  // Relations
+  products         Product[]
+  stockAlertConfig StockAlertConfig?
+
+  @@index([companySlug])
+  @@map("manager_profiles")
+}
+
+// ==================== CATÉGORIES ====================
+
+model Category {
+  id          String  @id @default(cuid())
+  name        String  @unique @db.VarChar(100)
+  slug        String  @unique @db.VarChar(120)
+  description String? @db.Text
+  imageUrl    String? @map("image_url")
+  isActive    Boolean @default(true) @map("is_active")
+  sortOrder   Int     @default(0)    @map("sort_order")
+
+  parentId String?    @map("parent_id")
+  parent   Category?  @relation("CategoryTree", fields: [parentId], references: [id])
+  children Category[] @relation("CategoryTree")
+
+  products Product[]
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt      @map("updated_at")
+
+  @@index([parentId])
+  @@index([isActive])
+  @@map("categories")
+}
+
+// ==================== TAGS ====================
+
+model Tag {
+  id   String @id @default(cuid())
+  name String @unique @db.VarChar(50)
+  slug String @unique @db.VarChar(60)
+
+  products ProductTag[]
+
+  @@map("tags")
+}
+
+model ProductTag {
+  productId String @map("product_id")
+  tagId     String @map("tag_id")
+  product   Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  tag       Tag     @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@id([productId, tagId])
+  @@map("product_tags")
+}
+
+// ==================== PRODUITS ====================
+
+model Product {
+  id          String  @id @default(cuid())
+  name        String  @db.VarChar(200)
+  slug        String  @unique @db.VarChar(220)
+  reference   String? @unique @db.VarChar(100)
+  description String? @db.Text
+  price       Float
+
+  // Photo principale OBLIGATOIRE
+  photoUrl      String  @map("photo_url")
+  photoPublicId String? @map("photo_public_id")
+  photoMetadata Json?   @map("photo_metadata")
+
+  // Promotion
+  discount      Float?    // % ex: 10 pour -10%
+  discountPrice Float?    @map("discount_price")
+  discountStart DateTime? @map("discount_start")
+  discountEnd   DateTime? @map("discount_end")
+
+  // Stock
+  stockQuantity     Int     @default(0) @map("stock_quantity")
+  lowStockThreshold Int     @default(5) @map("low_stock_threshold")
+  isOutOfStock      Boolean @default(false) @map("is_out_of_stock")
+
+  // Dernière alerte stock (évite le spam)
+  lastStockAlertAt DateTime? @map("last_stock_alert_at")
+
+  // Statistiques dénormalisées
+  totalSold     Int   @default(0) @map("total_sold")
+  averageRating Float @default(0) @map("average_rating")
+  reviewCount   Int   @default(0) @map("review_count")
+
+  // Statut
+  isActive      Boolean   @default(true)        @map("is_active")
+  isDeleted     Boolean   @default(false)       @map("is_deleted")
+  activatedAt   DateTime  @default(now())       @map("activated_at")
+  deactivatedAt DateTime?                       @map("deactivated_at")
+  deletedAt     DateTime?                       @map("deleted_at")
+  deactivatedBy String?                         @map("deactivated_by")
+
+  // Audit
+  createdBy String  @map("created_by")
+  updatedBy String? @map("updated_by")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt      @map("updated_at")
+
+  // Relations
+  managerProfileId String        @map("manager_profile_id")
+  managerProfile   ManagerProfile @relation(fields: [managerProfileId], references: [id], onDelete: Cascade)
+
+  categoryId String?   @map("category_id")
+  category   Category? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+
+  images         ProductImage[]
+  tags           ProductTag[]
+  orderItems     OrderItem[]
+  cartItems      CartItem[]
+  reviews        Review[]
+  stockMovements StockMovement[]
+  stockAlerts    StockAlert[]
+  statusLogs     ProductStatusLog[]
+  views          ProductView[]
+
+  @@index([slug])
+  @@index([managerProfileId, isActive, isDeleted])
+  @@index([categoryId])
+  @@index([totalSold])
+  @@index([stockQuantity])
+  @@index([createdAt])
+  @@map("products")
+}
+
+// ==================== IMAGES PRODUITS ====================
+
+model ProductImage {
+  id        String  @id @default(cuid())
+  productId String  @map("product_id")
+  product   Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  url       String
+  publicId  String? @map("public_id")
+  altText   String? @map("alt_text")
+  isPrimary Boolean @default(false) @map("is_primary")
+  sortOrder Int     @default(0)     @map("sort_order")
+
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([productId])
+  @@index([productId, isPrimary])
+  @@map("product_images")
+}
+
+// ==================== HISTORIQUE STATUT PRODUIT ====================
+
+model ProductStatusLog {
+  id        String  @id @default(cuid())
+  productId String  @map("product_id")
+  product   Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  changedById    String  @map("changed_by_id")
+  previousStatus Boolean @map("previous_status")
+  newStatus      Boolean @map("new_status")
+  reason         String
+  note           String? @db.Text
+
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([productId])
+  @@index([createdAt])
+  @@map("product_status_logs")
+}
+
+// ==================== VUES PRODUITS ====================
+
+model ProductView {
+  id        String   @id @default(cuid())
+  productId String   @map("product_id")
+  product   Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  userId    String?  @map("user_id")
+  sessionId String   @map("session_id")
+  viewedAt  DateTime @default(now()) @map("viewed_at")
+  referrer  String?
+
+  @@index([productId])
+  @@index([viewedAt])
+  @@index([productId, viewedAt])
+  @@map("product_views")
+}
+
+// ==================== MOUVEMENTS DE STOCK ====================
+
+model StockMovement {
+  id        String @id @default(cuid())
+  productId String @map("product_id")
+  product   Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  quantity  Int
+  oldStock  Int               @map("old_stock")
+  newStock  Int               @map("new_stock")
+  type      StockMovementType
+  reason    String?           @db.VarChar(200)
+  reference String?
+
+  createdBy String   @map("created_by")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([productId])
+  @@index([createdAt])
+  @@index([type])
+  @@map("stock_movements")
+}
+
+// ==================== ALERTES STOCK ====================
+
+model StockAlert {
+  id        String  @id @default(cuid())
+  productId String  @map("product_id")
+  product   Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  threshold    Int
+  currentStock Int    @map("current_stock")
+  message      String @db.Text
+
+  isResolved Boolean   @default(false) @map("is_resolved")
+  resolvedAt DateTime?                 @map("resolved_at")
+  resolvedBy String?                   @map("resolved_by")
+
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([productId, isResolved])
+  @@index([createdAt])
+  @@map("stock_alerts")
+}
+
+// ==================== CONFIGURATION ALERTES STOCK ====================
+
+model StockAlertConfig {
+  id               String @id @default(cuid())
+  managerProfileId String @unique @map("manager_profile_id")
+  managerProfile   ManagerProfile @relation(fields: [managerProfileId], references: [id], onDelete: Cascade)
+
+  defaultThreshold Int            @default(5)     @map("default_threshold")
+  enableAlerts     Boolean        @default(true)  @map("enable_alerts")
+  alertFrequency   AlertFrequency @default(DAILY) @map("alert_frequency")
+  notifyEmails     String[]       @map("notify_emails")
+
+  lastAlertSent DateTime? @map("last_alert_sent")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt      @map("updated_at")
+
+  @@map("stock_alert_configs")
+}
+
+// ==================== AVIS PRODUITS ====================
+
+model Review {
+  id String @id @default(cuid())
+
+  userId    String
+  user      User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  productId String  @map("product_id")
+  product   Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  rating     Int
+  title      String? @db.VarChar(150)
+  comment    String? @db.Text
+  isVerified Boolean @default(false) @map("is_verified")
+  isVisible  Boolean @default(true)  @map("is_visible")
+  likes      Int     @default(0)
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt      @map("updated_at")
+
+  @@unique([userId, productId])
+  @@index([productId, isVisible])
+  @@index([rating])
+  @@map("reviews")
+}
+
+// ==================== COMMANDES ====================
+
+model Order {
+  id          String @id @default(cuid())
+  orderNumber String @unique @map("order_number")
+
+  clientId    String @map("client_id")
+  client      User   @relation("ClientOrders", fields: [clientId], references: [id])
+  clientName  String @map("client_name")
+  clientPhone String @map("client_phone")
+  clientEmail String @map("client_email")
+
+  subtotal     Float @default(0)
+  shippingCost Float @default(0) @map("shipping_cost")
+  taxAmount    Float @default(0) @map("tax_amount")
+  discount     Float @default(0)
+  totalAmount  Float @map("total_amount")
+
+  orderStatus    OrderStatus   @map("order_status")
+  paymentStatus  PaymentStatus @map("payment_status")
+  deliveryStatus String?       @map("delivery_status")
+
+  isDeleted Boolean   @default(false) @map("is_deleted")
+  deletedAt DateTime?                 @map("deleted_at")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt      @map("updated_at")
+
+  items    OrderItem[]
+  payments Payment[]
+  history  OrderHistory[]
+
+  @@index([clientId])
+  @@index([orderStatus])
+  @@index([createdAt])
+  @@index([orderNumber])
+  @@map("orders")
+}
+
+// ==================== LIGNES DE COMMANDE ====================
+
+model OrderItem {
+  id      String @id @default(cuid())
+  orderId String @map("order_id")
+  order   Order  @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  productId   String  @map("product_id")
+  product     Product @relation(fields: [productId], references: [id], onDelete: SetNull)
+
+  // Snapshots pour préserver l'intégrité
+  productName String  @map("product_name")
+  unitPrice   Float   @map("unit_price")
+  quantity    Int
+  subtotal    Float   @default(0)
+
+  @@index([orderId])
+  @@index([productId])
+  @@map("order_items")
+}
+
+// ==================== HISTORIQUE COMMANDES ====================
+
+model OrderHistory {
+  id      String @id @default(cuid())
+  orderId String @map("order_id")
+  order   Order  @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  status      String
+  description String?
+  changedBy   String? @map("changed_by")
+
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([orderId])
+  @@index([createdAt])
+  @@map("order_history")
+}
+
+// ==================== PAIEMENTS ====================
+
+model Payment {
+  id      String @id @default(cuid())
+  orderId String @map("order_id")
+  order   Order  @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  amount   Float
+  currency String @default("MAD")
+
+  method   PaymentMethod
+  provider PaymentProvider?
+  status   PaymentStatus   @default(PENDING)
+
+  transactionRef String?   @map("transaction_ref")
+  paidAt         DateTime? @map("paid_at")
+  metadata       Json?
+
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([orderId])
+  @@index([status])
+  @@map("payments")
+}
+
+// ==================== PANIER (CART) ====================
+
+model Cart {
+  id        String     @id @default(cuid())
+  userId    String     @unique @map("user_id")
+  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  items     CartItem[]
+  createdAt DateTime   @default(now()) @map("created_at")
+  updatedAt DateTime   @updatedAt      @map("updated_at")
+
+  @@index([userId])
+  @@map("carts")
+}
+
+model CartItem {
+  id        String  @id @default(cuid())
+  cartId    String  @map("cart_id")
+  cart      Cart    @relation(fields: [cartId], references: [id], onDelete: Cascade)
+  productId String  @map("product_id")
+  product   Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  quantity  Int
+  unitPrice Float   @map("unit_price") // snapshot du prix au moment de l'ajout
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt      @map("updated_at")
+
+  @@unique([cartId, productId])
+  @@index([cartId])
+  @@index([productId])
+  @@map("cart_items")
+}
+
+// ==================== NOTIFICATIONS ====================
+
+model Notification {
+  id     String @id @default(cuid())
+  userId String @map("user_id")
+
+  title   String
+  message String  @db.Text
+  type    NotificationType
+
+  channel NotificationChannel @default(EMAIL)
+  status  NotificationStatus  @default(PENDING)
+
+  resourceType String? @map("resource_type")
+  resourceId   String? @map("resource_id")
+
+  isRead    Boolean  @default(false) @map("is_read")
+  readAt    DateTime?               @map("read_at")
+  sentAt    DateTime?               @map("sent_at")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([userId, isRead])
+  @@index([createdAt])
+  @@map("notifications")
+}
+
+// ==================== CONTACT ====================
+
+model Contact {
+  id        String  @id @default(cuid())
+  firstName String?
+  lastName  String?
+  email     String
+  message   String  @db.Text
+
+  isRead        Boolean   @default(false) @map("is_read")
+  adminResponse String?   @db.Text        @map("admin_response")
+  respondedAt   DateTime?                 @map("responded_at")
+
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([isRead])
+  @@map("contacts")
+}
+
+// ==================== SESSIONS ====================
+
+model Session {
+  id          String @id @default(cuid())
+  userId      String @map("user_id")
+  user        User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  sessionId   String @unique @map("session_id")
+  socketId    String? @unique @map("socket_id")
+  expiresAt   DateTime @map("expires_at")
+  lastActivity DateTime @default(now()) @map("last_activity")
+  isActive    Boolean  @default(true) @map("is_active")
+  revocationReason RevocationReason?
+  ipAddress   String? @map("ip_address")
+  userAgent   String? @map("user_agent")
+  deviceInfo  Json?   @map("device_info")
+  deactivatedAt DateTime? @map("deactivated_at")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt      @map("updated_at")
+
+  @@index([userId, isActive])
+  @@index([sessionId])
+  @@index([expiresAt])
+  @@map("sessions")
+}
+
+// ==================== REFRESH TOKENS ====================
+
+model RefreshToken {
+  id              String   @id @default(cuid())
+  userId          String   @map("user_id")
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  token           String   @unique
+  family          String   @default(cuid())
+  sessionId       String   @map("session_id")
+  expiresAt       DateTime @map("expires_at")
+  isActive        Boolean  @default(true)  @map("is_active")
+  rememberMe      Boolean  @default(false) @map("remember_me")
+  rotationCount   Int      @default(0)     @map("rotation_count")
+  previousTokenId String?                  @map("previous_token_id")
+  ipAddress       String?                  @map("ip_address")
+  userAgent       String?                  @map("user_agent")
+  deactivatedAt   DateTime?                @map("deactivated_at")
+  revokedAt       DateTime?                @map("revoked_at")
+  revocationReason String?                 @map("revocation_reason")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt      @map("updated_at")
+
+  @@index([token])
+  @@index([userId, isActive])
+  @@index([family])
+  @@index([expiresAt])
+  @@map("refresh_tokens")
+}
+
+// ==================== RESET TOKENS ====================
+
+model ResetToken {
+  id        String      @id @default(cuid())
+  token     String      @unique
+  userId    String      @map("user_id")
+  user      User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime    @map("expires_at")
+  used      Boolean     @default(false)
+  status    TokenStatus @default(PENDING)
+  createdAt DateTime    @default(now()) @map("created_at")
+  updatedAt DateTime    @updatedAt      @map("updated_at")
+
+  @@index([token])
+  @@index([expiresAt])
+  @@index([userId])
+  @@map("reset_tokens")
+}
+
+// ==================== TOKENS REVOQUÉS ====================
+
+model RevokedToken {
+  id        String   @id @default(cuid())
+  token     String   @unique
+  expiresAt DateTime @map("expires_at")
+  userId    String   @map("user_id")
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  reason    String?
+  revokedBy String?  @map("revoked_by")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([token])
+  @@index([expiresAt])
+  @@map("revoked_tokens")
+}
+
+// ==================== HISTORIQUE CONNEXIONS ====================
+
+model LoginHistory {
+  id            String    @id @default(cuid())
+  userId        String    @map("user_id")
+  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  loginAt       DateTime  @default(now()) @map("login_at")
+  logoutAt      DateTime?                 @map("logout_at")
+  ipAddress     String?                   @map("ip_address")
+  userAgent     String?                   @map("user_agent")
+  location      Json?
+  successful    Boolean   @default(true)
+  failureReason String?   @map("failure_reason")
+
+  @@index([userId])
+  @@index([loginAt])
+  @@map("login_history")
+}
+
+
+model AuditLog {
+  id String @id @default(cuid())
+
+  userId String?
+  user   User?   @relation(fields: [userId], references: [id])
+
+  action   AuditAction
+  entity   String
+  entityId String?
+
+  oldValue Json?
+  newValue Json?
+
+  ipAddress String?
+  userAgent String?
+  metadata  Json?
+
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([userId])
+  @@index([entity, entityId])
+  @@index([action])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
+enum AuditAction {
+  CREATE          @map("CREATE")
+  UPDATE          @map("UPDATE")
+  DELETE          @map("DELETE")
+  VIEW            @map("VIEW")
+  LOGIN           @map("LOGIN")
+  LOGOUT          @map("LOGOUT")
+  CANCEL          @map("CANCEL")
+  COMPLETE        @map("COMPLETE")
+  RESPOND         @map("RESPOND")
+  EXPORT          @map("EXPORT")
+  PASSWORD_CHANGE @map("PASSWORD_CHANGE")
+  STATUS_CHANGE   @map("STATUS_CHANGE")
+}

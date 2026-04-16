@@ -1,0 +1,151 @@
+import { Module, ValidationPipe } from '@nestjs/common';
+import { ConfigModule, ConfigService } from '@nestjs/config';
+import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
+import { ScheduleModule } from '@nestjs/schedule';
+
+// Modules
+import { AuthModule } from './auth/auth.module';
+import { UsersModule } from './users/users.module';
+import { ContactsModule } from './contacts/contacts.module';
+import { UploadModule } from './upload/upload.module';
+import { PrismaModule } from './database/prisma.module';
+import { MailModule } from './mail/mail.module';
+import { CronModule } from './crons/cron.module';
+import { LoggerModule } from './common/logger/logger.module';
+import { TokensModule } from './tokens/tokens.module';
+import { QueueModule } from './queue/queue.module';
+import { SessionModule } from './common/middlewares/session.module';
+
+// Common
+import { JwtAuthGuard } from './common/guards/jwt-auth.guard';
+import { RolesGuard } from './common/guards/roles.guard';
+
+// Interceptors & Filters
+import { TransformInterceptor } from './common/interceptors/transform.interceptor';
+import { LoggingInterceptor } from './common/interceptors/logging.interceptor';
+import { PrismaExceptionFilter } from './common/filters/prisma-exception.filter';
+
+// Configuration
+import configuration from './config/configuration';
+import { APP_GUARD, APP_PIPE, APP_INTERCEPTOR, APP_FILTER } from '@nestjs/core';
+import { AppController } from './app.controller';
+import { EmailConfig } from './config/email.config';
+import { ReviewsModule } from './reviews/reviews.module';
+import { ProductsModule } from './products/products.module';
+import { OrdersModule } from './orders/orders.module';
+import { CompanyModule } from './company/company.module';
+import { WebhooksModule } from './webhooks/webhooks.module';
+import { PaymentsModule } from './payments/payments.module';
+import { AnalyticsModule } from './analytics/analytics.module';
+import { CacheModule } from './cache/cache.module';
+import { CartModule } from './cart/cart.module';
+
+@Module({
+  imports: [
+    // ==================== CONFIGURATION ====================
+    ConfigModule.forRoot({
+      load: [configuration],
+      isGlobal: true,
+      envFilePath: '.env',
+      validationOptions: {
+        allowUnknown: true,
+        abortEarly: false,
+      },
+    }),
+
+    // ==================== RATE LIMITING ====================
+    ThrottlerModule.forRootAsync({
+      imports: [ConfigModule],
+      inject: [ConfigService],
+      useFactory: (config: ConfigService) => ({
+        throttlers: [
+          {
+            ttl: config.get('THROTTLE_TTL', 60),
+            limit: config.get('THROTTLE_LIMIT', 100),
+          },
+        ],
+      }),
+    }),
+
+    // ==================== SCHEDULER (CRON) ====================
+    ScheduleModule.forRoot(),
+
+    // ==================== MODULES MÉTIER ====================
+    PrismaModule,
+    LoggerModule,
+    TokensModule,
+    ContactsModule,
+    QueueModule,
+    MailModule,
+    CronModule,
+    CacheModule,
+    SessionModule,
+
+    // Modules fonctionnels
+    AuthModule,
+    UsersModule,
+    UploadModule,
+    ReviewsModule,
+    ProductsModule,
+    CartModule,
+    OrdersModule,
+    CompanyModule,
+    WebhooksModule,
+    PaymentsModule,
+    AnalyticsModule,
+  ],
+
+  controllers: [AppController],
+
+  providers: [
+    // ==================== GUARDS GLOBAUX (ordre important) ====================
+    {
+      provide: APP_GUARD,
+      useClass: ThrottlerGuard, // 1️⃣ Rate limiting d'abord
+    },
+    {
+      provide: APP_GUARD,
+      useClass: JwtAuthGuard, // 2️⃣ Authentification JWT
+    },
+    {
+      provide: APP_GUARD,
+      useClass: RolesGuard, // 3️⃣ Vérification des rôles
+    },
+
+    // ==================== PIPE GLOBAL ====================
+    {
+      provide: APP_PIPE,
+      useFactory: () =>
+        new ValidationPipe({
+          whitelist: true,
+          forbidNonWhitelisted: true,
+          transform: true,
+          disableErrorMessages: process.env.NODE_ENV === 'production',
+        }),
+    },
+
+    // ==================== INTERCEPTEURS GLOBAUX ====================
+    {
+      provide: APP_INTERCEPTOR,
+      useClass: TransformInterceptor,
+    },
+    {
+      provide: APP_INTERCEPTOR,
+      useClass: LoggingInterceptor,
+    },
+
+    // ==================== FILTRES GLOBAUX ====================
+    {
+      provide: APP_FILTER,
+      useClass: PrismaExceptionFilter,
+    },
+
+    // ==================== SERVICES ====================
+    EmailConfig,
+  ],
+
+  exports: [ConfigModule],
+})
+export class AppModule {
+  // exporting appmodule
+}
