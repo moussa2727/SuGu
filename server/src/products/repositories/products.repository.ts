@@ -113,8 +113,27 @@ export class ProductsRepository {
 
   /**
    * Trouver un produit par ID
-   * WORKFLOW: Applique la règle de visibilité si includeInactive = false
+   *  Applique la règle de visibilité si includeInactive = false
    */
+  private buildVisibilityWhere(
+    includeInactive: boolean,
+  ): Prisma.ProductWhereInput {
+    return includeInactive
+      ? {}
+      : {
+          isDeleted: false,
+          isActive: true,
+          managerProfile: {
+            isVerified: true,
+            companyIsActive: true,
+            user: {
+              isActive: true,
+              isDeleted: false,
+            },
+          },
+        };
+  }
+
   async findById(
     id: string,
     includeInactive: boolean = false,
@@ -122,7 +141,7 @@ export class ProductsRepository {
     return this.prisma.product.findFirst({
       where: {
         id,
-        ...(includeInactive ? {} : { isDeleted: false }),
+        ...this.buildVisibilityWhere(includeInactive),
       },
       include: {
         managerProfile: {
@@ -168,7 +187,7 @@ export class ProductsRepository {
     return this.prisma.product.findFirst({
       where: {
         slug,
-        ...(includeInactive ? {} : { isDeleted: false }),
+        ...this.buildVisibilityWhere(includeInactive),
       },
       include: {
         managerProfile: {
@@ -206,7 +225,7 @@ export class ProductsRepository {
     return this.prisma.product.findFirst({
       where: {
         reference,
-        ...(includeInactive ? {} : { isDeleted: false }),
+        ...this.buildVisibilityWhere(includeInactive),
       },
       include: {
         managerProfile: {
@@ -236,7 +255,7 @@ export class ProductsRepository {
 
   /**
    * Liste des produits avec filtres
-   * WORKFLOW: Applique la règle de visibilité complète
+   *  Applique la règle de visibilité complète
    * - product.isActive === true
    * - product.isDeleted === false
    * - managerProfile.user.isActive === true
@@ -259,7 +278,7 @@ export class ProductsRepository {
 
     const skip = (page - 1) * limit;
 
-    // WORKFLOW: Construction du where avec règles de visibilité
+    //  Construction du where avec règles de visibilité
     const where: Prisma.ProductWhereInput = {
       isDeleted: false,
       isActive: true,
@@ -411,7 +430,7 @@ export class ProductsRepository {
 
   /**
    * Restaurer un produit soft-deleted
-   * WORKFLOW: Non autorisé pour les managers, uniquement pour admin si nécessaire
+   *  Non autorisé pour les managers, uniquement pour admin si nécessaire
    */
   async restoreProduct(
     id: string,
