@@ -1,10 +1,12 @@
 /**
  * Store Zustand pour la gestion des contacts
  */
-
-import { create } from "zustand";
-import { persist, createJSONStorage } from "zustand/middleware";
-import { ContactResponse, ContactListResponse } from "@/src/types/contacts.types";
+import {
+  ContactResponse,
+  ContactListResponse,
+} from '@/src/types/contacts.types';
+import { create } from 'zustand';
+import { persist, createJSONStorage } from 'zustand/middleware';
 
 interface ContactsState {
   // Liste des contacts
@@ -31,7 +33,7 @@ interface ContactsState {
   markAsReplied: (
     id: string,
     adminResponse: string,
-    respondedBy: string,
+    respondedBy: string
   ) => void;
   markAllAsRead: () => void;
   setLoading: (loading: boolean) => void;
@@ -53,10 +55,10 @@ const initialState = {
 
 export const useContactsStore = create<ContactsState>()(
   persist(
-    (set) => ({
+    set => ({
       ...initialState,
 
-      setContacts: (data) =>
+      setContacts: data =>
         set({
           contacts: data.data,
           total: data.total,
@@ -65,22 +67,22 @@ export const useContactsStore = create<ContactsState>()(
           unreadCount: data.unreadCount,
         }),
 
-      setSelectedContact: (contact) =>
+      setSelectedContact: contact =>
         set({
           selectedContact: contact,
         }),
 
-      addContact: (contact) =>
-        set((state) => ({
+      addContact: contact =>
+        set(state => ({
           contacts: [contact, ...state.contacts],
           total: state.total + 1,
           unreadCount: state.unreadCount + (contact.isRead ? 0 : 1),
         })),
 
       updateContact: (id, updates) =>
-        set((state) => ({
-          contacts: state.contacts.map((c) =>
-            c.id === id ? { ...c, ...updates } : c,
+        set(state => ({
+          contacts: state.contacts.map(c =>
+            c.id === id ? { ...c, ...updates } : c
           ),
           selectedContact:
             state.selectedContact?.id === id
@@ -88,24 +90,24 @@ export const useContactsStore = create<ContactsState>()(
               : state.selectedContact,
         })),
 
-      removeContact: (id) =>
-        set((state) => ({
-          contacts: state.contacts.filter((c) => c.id !== id),
+      removeContact: id =>
+        set(state => ({
+          contacts: state.contacts.filter(c => c.id !== id),
           total: state.total - 1,
           selectedContact:
             state.selectedContact?.id === id ? null : state.selectedContact,
         })),
 
       markAsRead: (id, isRead) =>
-        set((state) => {
-          const contact = state.contacts.find((c) => c.id === id);
+        set(state => {
+          const contact = state.contacts.find(c => c.id === id);
           if (!contact || contact.isRead === isRead) return state;
 
           const wasUnread = !contact.isRead;
 
           return {
-            contacts: state.contacts.map((c) =>
-              c.id === id ? { ...c, isRead } : c,
+            contacts: state.contacts.map(c =>
+              c.id === id ? { ...c, isRead } : c
             ),
             unreadCount:
               wasUnread && isRead
@@ -121,12 +123,12 @@ export const useContactsStore = create<ContactsState>()(
         }),
 
       markAsReplied: (id, adminResponse, respondedBy) =>
-        set((state) => {
-          const contact = state.contacts.find((c) => c.id === id);
+        set(state => {
+          const contact = state.contacts.find(c => c.id === id);
           if (!contact || contact.adminResponse) return state;
 
           return {
-            contacts: state.contacts.map((c) =>
+            contacts: state.contacts.map(c =>
               c.id === id
                 ? {
                     ...c,
@@ -135,7 +137,7 @@ export const useContactsStore = create<ContactsState>()(
                     respondedBy,
                     isRead: true,
                   }
-                : c,
+                : c
             ),
             unreadCount: !contact.isRead
               ? state.unreadCount - 1
@@ -154,33 +156,42 @@ export const useContactsStore = create<ContactsState>()(
         }),
 
       markAllAsRead: () =>
-        set((state) => ({
-          contacts: state.contacts.map((c) => ({ ...c, isRead: true })),
+        set(state => ({
+          contacts: state.contacts.map(c => ({ ...c, isRead: true })),
           unreadCount: 0,
           selectedContact: state.selectedContact
             ? { ...state.selectedContact, isRead: true }
             : null,
         })),
 
-      setLoading: (isLoading) => set({ isLoading }),
+      setLoading: isLoading => set({ isLoading }),
 
-      setError: (error) => set({ error }),
+      setError: error => set({ error }),
 
       clearError: () => set({ error: null }),
 
       reset: () => set(initialState),
     }),
     {
-      name: "contacts-storage",
-      storage: createJSONStorage(() => localStorage),
-      partialize: (state) => ({
+      name: 'contacts-storage',
+      storage: createJSONStorage(() => {
+        if (typeof window !== 'undefined') {
+          return localStorage;
+        }
+        return {
+          getItem: () => null,
+          setItem: () => {},
+          removeItem: () => {},
+        };
+      }),
+      partialize: state => ({
         // Ne persister que les données, pas l'état de chargement
         contacts: state.contacts,
         total: state.total,
         unreadCount: state.unreadCount,
       }),
-    },
-  ),
+    }
+  )
 );
 
 // Hook helper pour accéder au store

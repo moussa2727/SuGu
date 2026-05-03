@@ -1,7 +1,7 @@
-"use client";
+'use client';
 
-import React, { createContext, useContext, ReactNode } from "react";
-import { useWebSocket } from "../hooks/useWebSocket";
+import React, { createContext, useContext, ReactNode } from 'react';
+import { useWebSocket } from '../hooks/useWebSocket';
 
 interface WebSocketContextType {
   // État
@@ -32,7 +32,7 @@ interface WebSocketContextType {
 }
 
 export const WebSocketContext = createContext<WebSocketContextType | undefined>(
-  undefined,
+  undefined
 );
 
 interface WebSocketProviderProps {
@@ -55,7 +55,7 @@ export const useWebSocketContext = (): WebSocketContextType => {
   const context = useContext(WebSocketContext);
   if (context === undefined) {
     throw new Error(
-      "useWebSocketContext doit être utilisé dans un WebSocketProvider",
+      'useWebSocketContext doit être utilisé dans un WebSocketProvider'
     );
   }
   return context;

@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { PrismaService } from '../database/prisma.service';
+import { PrismaService } from '@/database/prisma.service';
 import { ResetToken, TokenStatus } from '@prisma/client';
 import { randomUUID } from 'crypto';
 

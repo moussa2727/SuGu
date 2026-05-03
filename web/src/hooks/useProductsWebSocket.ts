@@ -1,5 +1,11 @@
-import { useCallback } from "react";
-import { useWebSocket } from "./useWebSocket";
+import { useCallback } from 'react';
+import {
+  ProductCreatedEvent,
+  ProductUpdatedEvent,
+  ProductDeletedEvent,
+  ProductLowStockEvent,
+  ProductOutOfStockEvent,
+} from '@/src/types/websocket.types';
 import {
   CreateProductPayload,
   UpdateProductPayload,
@@ -9,14 +15,8 @@ import {
   updateProductPayloadSchema,
   removeProductPayloadSchema,
   findOneProductPayloadSchema,
-} from "@/src/validators/websocket/products.validator";
-import {
-  ProductCreatedEvent,
-  ProductUpdatedEvent,
-  ProductDeletedEvent,
-  ProductLowStockEvent,
-  ProductOutOfStockEvent,
-} from "@/src/types/websocket.types";
+} from '@/src/validators/websocket/products.validator';
+import { useWebSocket } from './useWebSocket';
 
 /**
  * Hook spécialisé pour les opérations WebSocket sur les produits
@@ -39,9 +39,9 @@ export const useProductsWebSocket = () => {
   const createProduct = useCallback(
     (payload: CreateProductPayload) => {
       const validated = createProductPayloadSchema.parse(payload);
-      emit("createProduct", validated);
+      emit('createProduct', validated);
     },
-    [emit],
+    [emit]
   );
 
   /**
@@ -50,9 +50,9 @@ export const useProductsWebSocket = () => {
   const updateProduct = useCallback(
     (payload: UpdateProductPayload) => {
       const validated = updateProductPayloadSchema.parse(payload);
-      emit("updateProduct", validated);
+      emit('updateProduct', validated);
     },
-    [emit],
+    [emit]
   );
 
   /**
@@ -61,9 +61,9 @@ export const useProductsWebSocket = () => {
   const removeProduct = useCallback(
     (payload: RemoveProductPayload) => {
       const validated = removeProductPayloadSchema.parse(payload);
-      emit("removeProduct", validated);
+      emit('removeProduct', validated);
     },
-    [emit],
+    [emit]
   );
 
   /**
@@ -72,9 +72,9 @@ export const useProductsWebSocket = () => {
   const findOneProduct = useCallback(
     (payload: FindOneProductPayload) => {
       const validated = findOneProductPayloadSchema.parse(payload);
-      emit("findOneProduct", validated);
+      emit('findOneProduct', validated);
     },
-    [emit],
+    [emit]
   );
 
   /**
@@ -82,9 +82,9 @@ export const useProductsWebSocket = () => {
    */
   const onProductCreated = useCallback(
     (callback: (event: ProductCreatedEvent) => void) => {
-      return on("productCreated", callback as (event: unknown) => void);
+      return on('productCreated', callback as (event: unknown) => void);
     },
-    [on],
+    [on]
   );
 
   /**
@@ -92,9 +92,9 @@ export const useProductsWebSocket = () => {
    */
   const onProductUpdated = useCallback(
     (callback: (event: ProductUpdatedEvent) => void) => {
-      return on("productUpdated", callback as (event: unknown) => void);
+      return on('productUpdated', callback as (event: unknown) => void);
     },
-    [on],
+    [on]
   );
 
   /**
@@ -102,9 +102,9 @@ export const useProductsWebSocket = () => {
    */
   const onProductDeleted = useCallback(
     (callback: (event: ProductDeletedEvent) => void) => {
-      return on("productDeleted", callback as (event: unknown) => void);
+      return on('productDeleted', callback as (event: unknown) => void);
     },
-    [on],
+    [on]
   );
 
   /**
@@ -112,9 +112,9 @@ export const useProductsWebSocket = () => {
    */
   const onProductLowStock = useCallback(
     (callback: (event: ProductLowStockEvent) => void) => {
-      return on("productLowStock", callback as (event: unknown) => void);
+      return on('productLowStock', callback as (event: unknown) => void);
     },
-    [on],
+    [on]
   );
 
   /**
@@ -122,9 +122,9 @@ export const useProductsWebSocket = () => {
    */
   const onProductOutOfStock = useCallback(
     (callback: (event: ProductOutOfStockEvent) => void) => {
-      return on("productOutOfStock", callback as (event: unknown) => void);
+      return on('productOutOfStock', callback as (event: unknown) => void);
     },
-    [on],
+    [on]
   );
 
   /**
@@ -138,8 +138,8 @@ export const useProductsWebSocket = () => {
           | ProductUpdatedEvent
           | ProductDeletedEvent
           | ProductLowStockEvent
-          | ProductOutOfStockEvent,
-      ) => void,
+          | ProductOutOfStockEvent
+      ) => void
     ) => {
       const unsubscribers = [
         onProductCreated(callback),
@@ -150,7 +150,7 @@ export const useProductsWebSocket = () => {
       ];
 
       return () => {
-        unsubscribers.forEach((unsubscribe) => unsubscribe());
+        unsubscribers.forEach(unsubscribe => unsubscribe());
       };
     },
     [
@@ -159,7 +159,7 @@ export const useProductsWebSocket = () => {
       onProductDeleted,
       onProductLowStock,
       onProductOutOfStock,
-    ],
+    ]
   );
 
   return {

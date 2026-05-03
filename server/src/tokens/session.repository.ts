@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
-import { PrismaService } from '../database/prisma.service';
+import { PrismaService } from '@/database/prisma.service';
 import { Session, RevocationReason } from '@prisma/client';
-import { AuthConstants } from '../common/constants/auth.constants';
+import { AuthConstants } from '@/common/constants/auth.constants';
 
 @Injectable()
 export class SessionRepository {
@@ -95,8 +95,7 @@ export class SessionRepository {
       data: {
         isActive: false,
         deactivatedAt: new Date(),
-        revocationReason: AuthConstants.REVOCATION_REASONS
-          .SESSION_EXPIRED as RevocationReason,
+        revocationReason: AuthConstants.REVOCATION_REASONS.SESSION_EXPIRED,
       },
     });
     return result.count;
@@ -111,8 +110,7 @@ export class SessionRepository {
       data: {
         isActive: false,
         deactivatedAt: new Date(),
-        revocationReason: AuthConstants.REVOCATION_REASONS
-          .INACTIVITY as RevocationReason,
+        revocationReason: AuthConstants.REVOCATION_REASONS.INACTIVITY,
       },
     });
     return result.count;

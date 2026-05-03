@@ -1,7 +1,9 @@
+import { UserRole } from '@prisma/client';
+
 export interface CurrentUser {
   id: string;
   email: string;
-  role: string;
+  role: UserRole;
   firstName: string;
   lastName: string;
   phone: string;

@@ -1,21 +1,22 @@
+// ============================================================================
+// UPDATE USER DTO - Pour la mise à jour du profil utilisateur
+// ============================================================================
+
 import { PartialType, OmitType, PickType } from '@nestjs/mapped-types';
 import { CreateUserDto } from './create-user.dto';
 import { IsOptional, IsString, MinLength, Matches } from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 
 /**
- * UpdateUserDto — pour les utilisateurs avec rôle USER.
- * Tous les champs de CreateUserDto deviennent optionnels (PATCH),
- * password est retiré puis rajouté avec @IsOptional.
- * email et phone sont hérités tels quels de CreateUserDto
- * (avec la regex phone corrigée dans create-user.dto.ts).
+ * UpdateUserDto - Pour les utilisateurs avec rôle USER (CLIENT ou MANAGER)
+ * Tous les champs sont optionnels (PATCH)
  */
 export class UpdateUserDto extends PartialType(
   OmitType(CreateUserDto, ['password'] as const),
 ) {
   @ApiPropertyOptional({
-    example: 'NewPassword123!',
-    description: 'Nouveau mot de passe',
+    example: 'NouveauPassword123!',
+    description: 'Nouveau mot de passe (optionnel)',
   })
   @IsOptional()
   @IsString({ message: 'Le mot de passe doit être une chaîne de caractères' })
@@ -33,17 +34,26 @@ export class UpdateUserDto extends PartialType(
 }
 
 /**
- * UpdateProfileDto — pour les ADMIN uniquement.
- * Seuls firstName, lastName et password sont autorisés.
- * email et phone sont volontairement ABSENTS — un admin ne peut jamais
- * les modifier via cette route, ni au niveau DTO ni au niveau service.
+ * UpdateProfileDto - Pour les ADMIN uniquement
+ * Seuls firstName, lastName, phone et password sont autorisés
  */
 export class UpdateProfileDto extends PartialType(
-  PickType(CreateUserDto, ['firstName', 'lastName', 'phone'] as const),
+  PickType(CreateUserDto, ['firstName', 'lastName'] as const),
 ) {
   @ApiPropertyOptional({
-    example: 'NewPassword123!',
-    description: 'Nouveau mot de passe',
+    example: '+33612345678',
+    description: 'Numéro de téléphone',
+  })
+  @IsOptional()
+  @IsString({ message: 'Le téléphone doit être une chaîne de caractères' })
+  @Matches(/^\+?[\d\s.\-()]{7,20}$/, {
+    message: 'Format de téléphone invalide',
+  })
+  phone?: string;
+
+  @ApiPropertyOptional({
+    example: 'NouveauPassword123!',
+    description: 'Nouveau mot de passe (optionnel)',
   })
   @IsOptional()
   @IsString({ message: 'Le mot de passe doit être une chaîne de caractères' })
@@ -58,14 +68,37 @@ export class UpdateProfileDto extends PartialType(
     },
   )
   password?: string;
+}
+
+/**
+ * ChangePasswordDto - Pour le changement de mot de passe
+ */
+export class ChangePasswordDto {
+  @ApiPropertyOptional({
+    example: 'AncienPassword123!',
+    description: 'Ancien mot de passe',
+  })
+  @IsString({
+    message: "L'ancien mot de passe doit être une chaîne de caractères",
+  })
+  oldPassword!: string;
 
   @ApiPropertyOptional({
-    example: '+2250707070707',
-    description: 'Numéro de téléphone',
+    example: 'NouveauPassword123!',
+    description: 'Nouveau mot de passe',
   })
-  @IsOptional()
   @IsString({
-    message: 'Le numéro de téléphone doit être une chaîne de caractères',
+    message: 'Le nouveau mot de passe doit être une chaîne de caractères',
   })
-  phone?: string;
+  @MinLength(8, {
+    message: 'Le nouveau mot de passe doit contenir au moins 8 caractères',
+  })
+  @Matches(
+    /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[@$!%*?&])[A-Za-z\d@$!%*?&]{8,}$/,
+    {
+      message:
+        'Le mot de passe doit contenir au moins une majuscule, une minuscule, un chiffre et un caractère spécial',
+    },
+  )
+  newPassword!: string;
 }

@@ -35,7 +35,7 @@ export const emailStyles = {
 
 export const baseEmailTemplate = (
   content: string,
-  title: string = 'LogiTrack',
+  title: string = 'SuGu',
 ): string => `
 <!DOCTYPE html>
 <html lang="fr">
@@ -57,17 +57,17 @@ export const baseEmailTemplate = (
   </style>
 </head>
 <body>
-  <div class="watermark">LOGITRACK</div>
+  <div class="watermark">SuGu</div>
   <div style="${emailStyles.card}">
     <div style="${emailStyles.header}">
-      <h1 style="${emailStyles.title}">LogiTrack</h1>
+      <h1 style="${emailStyles.title}">SuGu</h1>
     </div>
     <div style="${emailStyles.content}">
       ${content}
     </div>
     <div style="${emailStyles.footer}">
       <p style="margin:0;">Généré le ${new Date().toLocaleDateString('fr-FR')} à ${new Date().toLocaleTimeString('fr-FR')}</p>
-      <p style="margin:0;">Cordialement,<br><strong>L'équipe LogiTrack</strong></p>
+      <p style="margin:0;">Cordialement,<br><strong>L'équipe SuGu</strong></p>
     </div>
   </div>
 </body>

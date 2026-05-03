@@ -1,17 +1,24 @@
+// products.service.ts
+// ============================================================================
+// PRODUCTS SERVICE - Logique métier complète des produits
+// ============================================================================
+
 import {
   Injectable,
   NotFoundException,
   ForbiddenException,
   BadRequestException,
   ConflictException,
+  Logger,
 } from '@nestjs/common';
-import { CreateProductDto } from './dto/create-product.dto';
-import { UpdateProductDto } from './dto/update-product.dto';
+import { AppEventsService } from '@/common/events/app-events.service';
+import { CreateProductDto } from '@/products/dto/create-product.dto';
+import { UpdateProductDto } from '@/products/dto/update-product.dto';
 import {
   ProductsRepository,
   ProductFilterParams,
   ProductWithRelations,
-} from './repositories/products.repository';
+} from '@/products/repositories/products.repository';
 import {
   ProductResponseDto,
   ProductListResponseDto,
@@ -21,9 +28,17 @@ import {
   ProductDashboardDto,
   CheckAvailabilityResultDto,
   ManagerDeactivationResultDto,
-} from './dto/product-response.dto';
-import { Prisma, ManagerProfile } from '@prisma/client';
-import { RedisService } from '../cache/redis.service';
+} from '@/products/dto/product-response.dto';
+import {
+  Prisma,
+  ManagerProfile,
+  PriceHistory,
+  OrderStatus,
+  Product,
+} from '@prisma/client';
+import { RedisService } from '@/cache/redis.service';
+import { PrismaService } from '@/database/prisma.service';
+import { CartService } from '@/cart/cart.service';
 
 interface ManagerProfileWithUser extends ManagerProfile {
   user: {
@@ -36,98 +51,64 @@ interface ManagerProfileWithUser extends ManagerProfile {
 
 @Injectable()
 export class ProductsService {
+  private readonly logger = new Logger(ProductsService.name);
+
   constructor(
+    private readonly appEvents: AppEventsService,
+    private readonly cartService: CartService,
     private readonly productsRepository: ProductsRepository,
     private readonly redisService: RedisService,
+    private readonly prisma: PrismaService,
   ) {}
 
-  // ==================== MÉTHODE PUBLIQUE AJOUTÉE ====================
+  // ==================== MÉTHODE PUBLIQUE ====================
 
-  /**
-   * Récupérer le profil manager associé à un userId.
-   * Exposé publiquement pour éviter l'accès par bracket notation
-   * depuis le contrôleur.
-   */
   async getManagerProfileByUserId(
     userId: string,
   ): Promise<ManagerProfileWithUser | null> {
     return this.productsRepository.getManagerProfileByUserId(userId);
   }
 
-  // ==================== MÉTHODES EXISTANTES (inchangées) ====================
+  // ====================  CRÉATION ====================
 
-  /**
-   * Créer un nouveau produit avec cache et queue
-   * - MANAGER : peut créer un produit pour son propre compte
-   * - ADMIN : peut créer un produit pour n'importe quel manager
-   */
   async create(
     createProductDto: CreateProductDto,
     userId: string,
     userRole: string,
   ): Promise<ProductResponseDto> {
-    let managerProfileId: string;
-
-    if (userRole === 'MANAGER') {
-      const cacheKey = `manager:${userId}`;
-      const cachedProfile =
-        await this.redisService.get<ManagerProfileWithUser>(cacheKey);
-
-      let managerProfile: ManagerProfileWithUser | null = cachedProfile;
-      if (!cachedProfile) {
-        managerProfile =
-          await this.productsRepository.getManagerProfileByUserId(userId);
-        if (managerProfile) {
-          await this.redisService.set(cacheKey, managerProfile, 1200);
-        }
-      }
-
-      if (!managerProfile) {
-        throw new NotFoundException('Profil manager non trouvé');
-      }
-      if (!managerProfile.user.isActive) {
-        throw new ForbiddenException(
-          'Votre compte est désactivé. Vous ne pouvez pas créer de produits.',
-        );
-      }
-      managerProfileId = managerProfile.id;
-    } else if (userRole === 'ADMIN') {
-      if (createProductDto.managerProfileId) {
-        const managerProfile =
-          await this.productsRepository.getManagerProfileByUserId(
-            createProductDto.managerProfileId,
-          );
-        if (!managerProfile) {
-          throw new NotFoundException('Profil manager non trouvé');
-        }
-        if (!managerProfile.user?.isActive) {
-          throw new BadRequestException('Le manager spécifié est désactivé');
-        }
-        managerProfileId = managerProfile.id;
-      } else {
-        const adminProfile =
-          await this.productsRepository.getManagerProfileByUserId(userId);
-        if (adminProfile) {
-          managerProfileId = adminProfile.id;
-        } else {
-          throw new BadRequestException(
-            'Vous devez spécifier un manager pour ce produit',
-          );
-        }
-      }
-    } else {
-      throw new ForbiddenException(
-        "Vous n'avez pas les permissions pour créer un produit",
-      );
+    if (userRole !== 'MANAGER') {
+      throw new ForbiddenException('Seul un manager peut créer un produit');
     }
 
-    if (createProductDto.slug) {
-      const slugExists = await this.productsRepository.slugExists(
-        createProductDto.slug,
-      );
-      if (slugExists) {
-        throw new ConflictException('Ce slug est déjà utilisé');
+    const managerProfile =
+      await this.productsRepository.getManagerProfileByUserId(userId);
+    if (!managerProfile) {
+      throw new NotFoundException('Profil manager non trouvé');
+    }
+    if (!managerProfile.user.isActive) {
+      throw new ForbiddenException('Votre compte est désactivé');
+    }
+    if (!managerProfile.isVerified) {
+      throw new ForbiddenException('Votre profil manager doit être vérifié');
+    }
+    if (!managerProfile.companyIsActive) {
+      throw new ForbiddenException('Votre entreprise est désactivée');
+    }
+
+    if (createProductDto.categoryId) {
+      const category = await this.prisma.category.findUnique({
+        where: { id: createProductDto.categoryId, isActive: true },
+      });
+      if (!category) {
+        throw new BadRequestException('Catégorie invalide ou inactive');
       }
+    }
+
+    const slug =
+      createProductDto.slug || this.generateSlug(createProductDto.name);
+    const slugExists = await this.productsRepository.slugExists(slug);
+    if (slugExists) {
+      throw new ConflictException('Ce slug est déjà utilisé');
     }
 
     if (createProductDto.reference) {
@@ -143,9 +124,16 @@ export class ProductsService {
       throw new BadRequestException('La photo du produit est obligatoire');
     }
 
+    const discountPrice = createProductDto.discount?.discount
+      ? createProductDto.price * (1 - createProductDto.discount.discount / 100)
+      : createProductDto.discountPrice;
+
+    const stockQuantity = createProductDto.stockQuantity ?? 0;
+    const isOutOfStock = stockQuantity === 0;
+
     const product = await this.productsRepository.create({
       name: createProductDto.name,
-      slug: createProductDto.slug || this.generateSlug(createProductDto.name),
+      slug,
       reference: createProductDto.reference || null,
       description: createProductDto.description || null,
       price: createProductDto.price,
@@ -153,110 +141,122 @@ export class ProductsService {
       photoMetadata:
         (createProductDto.photoMetadata as Prisma.InputJsonValue) ?? null,
       discount: createProductDto.discount?.discount ?? null,
-      discountPrice: createProductDto.discountPrice || null,
-      discountStart: createProductDto.discount?.discountStart
-        ? new Date(createProductDto.discount.discountStart)
+      discountPrice: discountPrice ?? null,
+      discountStart: createProductDto.discountStart
+        ? new Date(createProductDto.discountStart)
         : null,
-      discountEnd: createProductDto.discount?.discountEnd
-        ? new Date(createProductDto.discount.discountEnd)
+      discountEnd: createProductDto.discountEnd
+        ? new Date(createProductDto.discountEnd)
         : null,
-      stockQuantity: createProductDto.stockQuantity ?? 0,
+      stockQuantity,
       lowStockThreshold: createProductDto.lowStockThreshold ?? 5,
-      isOutOfStock: (createProductDto.stockQuantity ?? 0) === 0,
-      isActive: true,
+      isOutOfStock,
+      isActive: managerProfile.isVerified,
       createdBy: userId,
-      managerProfile: { connect: { id: managerProfileId } },
+      managerProfile: { connect: { id: managerProfile.id } },
       category: createProductDto.categoryId
         ? { connect: { id: createProductDto.categoryId } }
         : undefined,
     });
 
+    if (createProductDto.categoryId) {
+      await this.productsRepository.updateProductCategoryPath(
+        product.id,
+        createProductDto.categoryId,
+      );
+    }
+
+    await this.updateManagerProductCounts(managerProfile.id);
+    await this.redisService.del(`products:manager:${managerProfile.id}`);
+    this.appEvents.emitProducts({
+      type: 'product:created',
+      product: this.mapToProductResponse(product),
+      managerUserId: userId,
+    });
+
     return this.mapToProductResponse(product);
   }
 
-  /**
-   * Récupérer tous les produits (avec filtres)
-   */
-  async findAll(params: ProductFilterParams): Promise<ProductListResponseDto> {
-    const result = await this.productsRepository.findAll(params);
+  // ==================== MODIFICATION ====================
 
-    return {
-      data: result.data.map((p) => this.mapToProductResponse(p)),
-      meta: result.meta,
-    };
-  }
-
-  /**
-   * Récupérer un produit par ID avec cache
-   */
-  async findById(
-    id: string,
-    includeInactive: boolean = false,
-  ): Promise<ProductResponseDto> {
-    const cacheKey = `product:${id}:${includeInactive}`;
-    const cachedProduct =
-      await this.redisService.get<ProductResponseDto>(cacheKey);
-
-    if (cachedProduct) {
-      return cachedProduct;
-    }
-
-    const product = await this.productsRepository.findById(id, includeInactive);
-    if (!product) {
-      throw new NotFoundException('Produit non trouvé');
-    }
-
-    if (!includeInactive && !product.managerProfile?.user?.isActive) {
-      throw new NotFoundException('Produit non disponible');
-    }
-
-    const response = this.mapToProductResponse(product);
-    await this.redisService.set(cacheKey, response, 900);
-
-    return response;
-  }
-
-  /**
-   * Récupérer les détails complets d'un produit
-   */
-  async findDetailById(id: string): Promise<ProductDetailResponseDto> {
-    const product = await this.productsRepository.findById(id, false);
-    if (!product) {
-      throw new NotFoundException('Produit non trouvé');
-    }
-
-    if (!product.managerProfile?.user?.isActive) {
-      throw new NotFoundException('Produit non disponible');
-    }
-
-    return this.mapToProductDetailResponse(product);
-  }
-
-  /**
-   * Mettre à jour un produit
-   */
   async update(
     id: string,
     updateProductDto: UpdateProductDto,
     userId: string,
     userRole: string,
   ): Promise<ProductResponseDto> {
+    if (userRole !== 'MANAGER') {
+      throw new ForbiddenException('Seul un manager peut modifier un produit');
+    }
+
     const product = await this.productsRepository.findById(id, true);
     if (!product) {
       throw new NotFoundException('Produit non trouvé');
     }
 
-    if (userRole === 'MANAGER') {
-      const managerProfile =
-        await this.productsRepository.getManagerProfileByUserId(userId);
-      if (!managerProfile || product.managerProfileId !== managerProfile.id) {
-        throw new ForbiddenException(
-          'Vous ne pouvez modifier que vos propres produits',
-        );
+    const managerProfile =
+      await this.productsRepository.getManagerProfileByUserId(userId);
+    if (!managerProfile || product.managerProfileId !== managerProfile.id) {
+      throw new ForbiddenException(
+        'Vous ne pouvez modifier que vos propres produits',
+      );
+    }
+    if (!managerProfile.user.isActive || !managerProfile.companyIsActive) {
+      throw new ForbiddenException('Votre compte ou entreprise est désactivé');
+    }
+
+    if (
+      updateProductDto.price !== undefined &&
+      updateProductDto.price !== product.price
+    ) {
+      const cartImpact = await this.calculateCartImpact(
+        id,
+        product.price,
+        updateProductDto.price,
+      );
+
+      await this.productsRepository.createPriceHistory({
+        productId: id,
+        oldPrice: product.price,
+        newPrice: updateProductDto.price,
+        oldDiscountPrice: product.discountPrice,
+        newDiscountPrice:
+          updateProductDto.discountPrice ?? product.discountPrice,
+        changedBy: userId,
+        reason: 'Prix modifié par manager',
+        cartImpactAmount: cartImpact,
+      });
+
+      await this.prisma.cartItem.updateMany({
+        where: { productId: id, cart: { status: 'ACTIVE' } },
+        data: { priceChanged: true },
+      });
+
+      this.appEvents.emitProducts({
+        type: 'product:price_changed',
+        productId: id,
+        oldPrice: product.price,
+        newPrice: updateProductDto.price,
+      });
+
+      // Propagation vers les paniers
+      await this.cartService.propagatePriceChange(id);
+    }
+
+    if (
+      updateProductDto.categoryId &&
+      updateProductDto.categoryId !== product.categoryId
+    ) {
+      const category = await this.prisma.category.findUnique({
+        where: { id: updateProductDto.categoryId, isActive: true },
+      });
+      if (!category) {
+        throw new BadRequestException('Catégorie invalide ou inactive');
       }
-      if (!managerProfile.user.isActive) {
-        throw new ForbiddenException('Votre compte est désactivé');
-      }
+      await this.productsRepository.updateProductCategoryPath(
+        id,
+        updateProductDto.categoryId,
+      );
     }
 
     if (updateProductDto.slug && updateProductDto.slug !== product.slug) {
@@ -282,15 +282,22 @@ export class ProductsService {
       }
     }
 
-    const updateData: Prisma.ProductUpdateInput = {
+    let discountPrice = updateProductDto.discountPrice;
+    if (updateProductDto.discount !== undefined) {
+      const newPrice = updateProductDto.price ?? product.price;
+      discountPrice = updateProductDto.discount
+        ? newPrice * (1 - (updateProductDto.discount as number) / 100)
+        : undefined;
+    }
+
+    const updatedProduct = await this.productsRepository.update(id, {
       name: updateProductDto.name,
       slug: updateProductDto.slug,
       reference: updateProductDto.reference,
       description: updateProductDto.description,
       price: updateProductDto.price,
-      photoUrl: updateProductDto.photoUrl,
-      photoPublicId: updateProductDto.photoPublicId,
-      discountPrice: updateProductDto.discountPrice,
+      discount: updateProductDto.discount as number,
+      discountPrice,
       discountStart: updateProductDto.discountStart
         ? new Date(updateProductDto.discountStart)
         : undefined,
@@ -303,42 +310,82 @@ export class ProductsService {
         updateProductDto.stockQuantity !== undefined
           ? updateProductDto.stockQuantity === 0
           : product.isOutOfStock,
+      category: updateProductDto.categoryId
+        ? { connect: { id: updateProductDto.categoryId } }
+        : undefined,
       updatedBy: userId,
-    };
+    });
 
-    const updatedProduct = await this.productsRepository.update(id, updateData);
+    await this.redisService.del(`product:${id}`);
+    await this.redisService.delPattern(
+      `products:manager:${managerProfile.id}*`,
+    );
+    this.appEvents.emitProducts({
+      type: 'product:updated',
+      product: this.mapToProductResponse(updatedProduct),
+      managerUserId: userId,
+    });
+
     return this.mapToProductResponse(updatedProduct);
   }
 
-  /**
-   * Supprimer un produit (soft delete)
-   */
+  // ====================  SOFT DELETE ====================
+
   async remove(id: string, userId: string, userRole: string): Promise<void> {
+    if (userRole !== 'MANAGER') {
+      throw new ForbiddenException('Seul un manager peut supprimer un produit');
+    }
+
     const product = await this.productsRepository.findById(id, true);
     if (!product) {
       throw new NotFoundException('Produit non trouvé');
     }
 
-    if (userRole === 'MANAGER') {
-      const managerProfile =
-        await this.productsRepository.getManagerProfileByUserId(userId);
-      if (!managerProfile || product.managerProfileId !== managerProfile.id) {
-        throw new ForbiddenException(
-          'Vous ne pouvez supprimer que vos propres produits',
-        );
-      }
+    const managerProfile =
+      await this.productsRepository.getManagerProfileByUserId(userId);
+    if (!managerProfile || product.managerProfileId !== managerProfile.id) {
+      throw new ForbiddenException(
+        'Vous ne pouvez supprimer que vos propres produits',
+      );
+    }
+
+    const hasPendingOrders = await this.checkPendingOrders(id);
+    if (hasPendingOrders) {
+      throw new BadRequestException(
+        'Impossible de supprimer ce produit car il a des commandes en cours',
+      );
     }
 
     await this.productsRepository.softDelete(id, userId);
+    await this.updateManagerProductCounts(managerProfile.id);
+
+    await this.prisma.cartItem.deleteMany({
+      where: { productId: id, cart: { status: 'ACTIVE' } },
+    });
+
+    await this.redisService.del(`product:${id}`);
+    await this.redisService.delPattern(
+      `products:manager:${managerProfile.id}*`,
+    );
+    this.appEvents.emitProducts({
+      type: 'product:deleted',
+      productId: id,
+      managerUserId: userId,
+    });
   }
 
-  /**
-   * Suppression définitive d'un produit (admin uniquement)
-   */
-  async hardRemove(id: string, userRole: string): Promise<void> {
+  // ==================== DÉSACTIVATION ====================
+
+  async toggleStatus(
+    id: string,
+    isActive: boolean,
+    userId: string,
+    userRole: string,
+    reason?: string,
+  ): Promise<ProductResponseDto> {
     if (userRole !== 'ADMIN') {
       throw new ForbiddenException(
-        'Seul un admin peut supprimer définitivement un produit',
+        'Seul un administrateur peut activer/désactiver un produit',
       );
     }
 
@@ -347,31 +394,22 @@ export class ProductsService {
       throw new NotFoundException('Produit non trouvé');
     }
 
-    await this.productsRepository.hardDelete(id);
-  }
-
-  /**
-   * Activer/Désactiver un produit
-   */
-  async toggleStatus(
-    id: string,
-    isActive: boolean,
-    userId: string,
-    userRole: string,
-  ): Promise<ProductResponseDto> {
-    const product = await this.productsRepository.findById(id, true);
-    if (!product) {
-      throw new NotFoundException('Produit non trouvé');
+    if (product.isActive === isActive) {
+      return this.mapToProductResponse(product);
     }
 
-    if (userRole === 'MANAGER') {
-      const managerProfile =
-        await this.productsRepository.getManagerProfileByUserId(userId);
-      if (!managerProfile || product.managerProfileId !== managerProfile.id) {
-        throw new ForbiddenException(
-          'Vous ne pouvez modifier que vos propres produits',
-        );
-      }
+    if (!isActive) {
+      await this.prisma.cartItem.updateMany({
+        where: { productId: id, cart: { status: 'ACTIVE' } },
+        data: { isUnavailable: true },
+      });
+
+      // Propagation de la désactivation vers les paniers
+      await this.cartService.propagateProductDeactivation(id);
+    } else {
+      this.logger.log(
+        `Produit ${id} réactivé - les paniers doivent être revalidés par les clients`,
+      );
     }
 
     const updatedProduct = await this.productsRepository.toggleStatus(
@@ -380,77 +418,123 @@ export class ProductsService {
       userId,
     );
 
-    // Invalider les caches produit (avec et sans détails)
-    await this.redisService.delPattern(`product:${id}*`);
-    console.log(`Product ${id} cache invalidated after status toggle`);
+    await this.productsRepository.createStatusLog({
+      productId: id,
+      changedById: userId,
+      previousStatus: product.isActive,
+      newStatus: isActive,
+      reason:
+        reason || (isActive ? 'Product activated' : 'Product deactivated'),
+    });
+
+    await this.updateManagerProductCounts(product.managerProfileId);
+    await this.redisService.del(`product:${id}`);
+    await this.redisService.delPattern(
+      `products:manager:${product.managerProfileId}*`,
+    );
+    this.appEvents.emitProducts({
+      type: 'product:status_changed',
+      product: this.mapToProductResponse(updatedProduct),
+      managerUserId: product.managerProfileId,
+      newStatus: isActive,
+    });
 
     return this.mapToProductResponse(updatedProduct);
   }
 
-  /**
-   * Récupérer les produits d'un manager spécifique
-   */
-  async findByManager(
-    managerProfileId: string,
-    userId: string,
-    userRole: string,
-    includeInactive: boolean = false,
-  ): Promise<ProductResponseDto[]> {
-    if (userRole === 'MANAGER') {
-      const managerProfile =
-        await this.productsRepository.getManagerProfileByUserId(userId);
-      if (!managerProfile || managerProfile.id !== managerProfileId) {
-        throw new ForbiddenException(
-          'Vous ne pouvez voir que vos propres produits',
-        );
-      }
+  // ==================== SUPPRESSION DÉFINITIVE ====================
+  async hardRemove(id: string, userId?: string): Promise<void> {
+    const product = await this.productsRepository.findById(id, true);
+    if (!product) {
+      throw new NotFoundException('Produit non trouvé');
     }
 
+    // Nettoyer les références panier avant suppression définitive
+    await this.prisma.cartItem.deleteMany({
+      where: { productId: id },
+    });
+
+    await this.productsRepository.hardDelete(id);
+    await this.redisService.del(`product:${id}`);
+
+    // Log l'action si userId est fourni
+    if (userId) {
+      this.logger.log(
+        `Produit ${id} supprimé définitivement par admin ${userId}`,
+      );
+    }
+  }
+
+  // ==================== VISIBILITÉ PUBLIQUE ====================
+
+  async findAll(params: ProductFilterParams): Promise<ProductListResponseDto> {
+    const cacheKey = `products:list:${JSON.stringify(params)}`;
+    const cached =
+      await this.redisService.get<ProductListResponseDto>(cacheKey);
+    if (cached) return cached;
+
+    const result = await this.productsRepository.findAll(params);
+    const response = {
+      data: result.data.map((p) => this.mapToProductResponse(p)),
+      meta: result.meta,
+    };
+
+    await this.redisService.set(cacheKey, response, 900);
+    return response;
+  }
+
+  async findById(id: string): Promise<ProductResponseDto> {
+    const cacheKey = `product:${id}`;
+    const cached = await this.redisService.get<ProductResponseDto>(cacheKey);
+    if (cached) return cached;
+
+    const product = await this.productsRepository.findById(id, false);
+    if (!product) {
+      throw new NotFoundException('Produit non trouvé');
+    }
+
+    // Règle de visibilité appliquée UNIQUEMENT par le repository (includeInactive = false)
+    // Pas de double validation ici
+
+    const response = this.mapToProductResponse(product);
+    await this.redisService.set(cacheKey, response, 1800);
+    return response;
+  }
+
+  async findDetailById(id: string): Promise<ProductDetailResponseDto> {
+    const product = await this.productsRepository.findById(id, false);
+    if (!product) {
+      throw new NotFoundException('Produit non trouvé');
+    }
+
+    // Règle de visibilité appliquée UNIQUEMENT par le repository
+    // Pas de double validation ici
+
+    return this.mapToProductDetailResponse(product);
+  }
+
+  // ==================== MÉTHODES MANAGER ====================
+
+  async findByManager(
+    managerProfileId: string,
+    includeInactive: boolean = false,
+  ): Promise<ProductResponseDto[]> {
     const products = await this.productsRepository.findByManagerId(
       managerProfileId,
       includeInactive,
     );
-
     return products.map((p) => this.mapToProductResponse(p));
   }
 
-  /**
-   * Obtenir les statistiques des produits d'un manager
-   */
   async getManagerStats(
     managerProfileId: string,
-    userId: string,
-    userRole: string,
   ): Promise<ManagerProductsSummaryDto> {
-    if (userRole === 'MANAGER') {
-      const managerProfile =
-        await this.productsRepository.getManagerProfileByUserId(userId);
-      if (!managerProfile || managerProfile.id !== managerProfileId) {
-        throw new ForbiddenException(
-          'Vous ne pouvez voir que vos propres statistiques',
-        );
-      }
-    }
-
     return this.productsRepository.getManagerStats(managerProfileId);
   }
 
-  /**
-   * Obtenir le dashboard d'un manager
-   */
   async getManagerDashboard(
     managerProfileId: string,
-    userId: string,
-    userRole: string,
   ): Promise<ProductDashboardDto> {
-    if (userRole === 'MANAGER') {
-      const managerProfile =
-        await this.productsRepository.getManagerProfileByUserId(userId);
-      if (!managerProfile || managerProfile.id !== managerProfileId) {
-        throw new ForbiddenException('Accès non autorisé');
-      }
-    }
-
     const [summary, lowStockProducts, topSelling, recentAlerts] =
       await Promise.all([
         this.productsRepository.getManagerStats(managerProfileId),
@@ -461,148 +545,138 @@ export class ProductsService {
 
     return {
       summary,
-      lowStock: lowStockProducts.map((p) => this.mapToProductResponse(p)),
-      topSelling: topSelling.map((p) => this.mapToProductResponse(p)),
+      lowStock: lowStockProducts.map((p) =>
+        this.mapToProductResponse(p as Product),
+      ),
+      topSelling: topSelling.map((p) =>
+        this.mapToProductResponse(p as Product),
+      ),
       recentAlerts,
     };
   }
 
-  /**
-   * Récupérer les alertes stock bas
-   */
-  async getLowStockAlerts(
-    managerProfileId?: string,
-    threshold: number = 5,
-  ): Promise<StockAlertResponseDto[]> {
-    const products = await this.productsRepository.getLowStockProducts(
-      managerProfileId,
-      threshold,
-    );
-
-    return products.map((p) => ({
-      productId: p.id,
-      productName: p.name,
-      currentStock: p.stockQuantity,
-      threshold: p.lowStockThreshold,
-      managerEmail: p.managerProfile?.user?.email || '',
-      alertDate: p.lastStockAlertAt || new Date(),
-    }));
-  }
-
-  /**
-   * Mettre à jour le stock d'un produit
-   */
-  async updateStock(
-    id: string,
-    quantity: number,
+  async findManagerProductsWithFilters(
+    managerProfileId: string,
     userId: string,
     userRole: string,
-    reason?: string,
-  ): Promise<ProductResponseDto> {
-    const product = await this.productsRepository.findById(id, true);
-    if (!product) {
-      throw new NotFoundException('Produit non trouvé');
-    }
-
+    filters: {
+      search?: string;
+      reference?: string;
+      isActive?: boolean;
+      includeDeleted?: boolean;
+      minStock?: number;
+      maxStock?: number;
+      inStock?: boolean;
+      outOfStock?: boolean;
+      categoryId?: string;
+      hasDiscount?: boolean;
+      page?: number;
+      limit?: number;
+      sortBy?: string;
+      order?: 'asc' | 'desc';
+    },
+  ): Promise<{
+    data: ProductResponseDto[];
+    meta: { total: number; page: number; limit: number; totalPages: number };
+  }> {
     if (userRole === 'MANAGER') {
       const managerProfile =
         await this.productsRepository.getManagerProfileByUserId(userId);
-      if (!managerProfile || product.managerProfileId !== managerProfile.id) {
+      if (!managerProfile || managerProfile.id !== managerProfileId) {
         throw new ForbiddenException(
-          'Vous ne pouvez modifier que vos propres produits',
+          'Vous ne pouvez voir que vos propres produits',
         );
       }
     }
 
-    const previousStock = product.stockQuantity;
-    const updatedProduct = await this.productsRepository.updateStock(
-      id,
-      quantity,
-      userId,
-    );
-
-    const movementType = quantity > previousStock ? 'RESTOCK' : 'REMOVE';
-    await this.productsRepository.createStockMovement(
-      id,
-      movementType,
-      Math.abs(quantity - previousStock),
-      previousStock,
-      quantity,
-      reason || `Stock update by ${userRole}`,
-      userId,
-    );
-
-    if (quantity <= updatedProduct.lowStockThreshold && quantity > 0) {
-      await this.productsRepository.createStockAlert(
-        id,
-        quantity,
-        updatedProduct.lowStockThreshold,
+    const { products, total } =
+      await this.productsRepository.findManagerProductsWithFilters(
+        managerProfileId,
+        filters,
       );
+
+    return {
+      data: products.map((p) => this.mapToProductResponse(p)),
+      meta: {
+        total,
+        page: filters.page || 1,
+        limit: filters.limit || 10,
+        totalPages: Math.ceil(total / (filters.limit || 10)),
+      },
+    };
+  }
+
+  // ==================== STOCK ====================
+
+  async updateStockManual(
+    productId: string,
+    quantity: number,
+    type: 'ADD' | 'REMOVE',
+    userId: string,
+    reason?: string,
+    reference?: string,
+  ): Promise<ProductResponseDto> {
+    const product = await this.productsRepository.findById(productId, true);
+    if (!product) {
+      throw new NotFoundException('Produit non trouvé');
+    }
+
+    const oldStock = product.stockQuantity;
+    let newStock: number;
+
+    if (type === 'ADD') {
+      newStock = oldStock + quantity;
+    } else {
+      newStock = oldStock - quantity;
+      if (newStock < 0) {
+        throw new BadRequestException(
+          `Stock insuffisant. Stock actuel: ${oldStock}`,
+        );
+      }
+    }
+
+    const movementType = type === 'ADD' ? 'IMPORT' : 'ORDER';
+
+    const updatedProduct = await this.productsRepository.update(productId, {
+      stockQuantity: newStock,
+      isOutOfStock: newStock === 0,
+      updatedBy: userId,
+    });
+
+    await this.productsRepository.createStockMovement({
+      productId,
+      quantity,
+      oldStock,
+      newStock,
+      type: movementType,
+      reason,
+      reference,
+      createdBy: userId,
+    });
+
+    await this.redisService.del(`product:${productId}`);
+
+    // Propagation du changement de stock vers les paniers
+    await this.cartService.propagateStockChange(productId, newStock);
+
+    // Alerte stock bas
+    if (newStock <= (product.lowStockThreshold ?? 5)) {
+      this.appEvents.emitProducts({
+        type: 'product:stock_alert',
+        productId,
+        currentStock: newStock,
+        threshold: product.lowStockThreshold ?? 5,
+        managerUserId: product.managerProfileId,
+      });
     }
 
     return this.mapToProductResponse(updatedProduct);
   }
 
-  /**
-   * Désactiver tous les produits d'un manager (cascade)
-   */
-  async deactivateManagerProducts(
-    managerUserId: string,
-    adminId: string,
-  ): Promise<ManagerDeactivationResultDto> {
-    const managerProfile =
-      await this.productsRepository.getManagerProfileByUserId(managerUserId);
-    if (!managerProfile) {
-      throw new NotFoundException('Profil manager non trouvé');
-    }
-
-    const deactivatedCount =
-      await this.productsRepository.deactivateAllByManagerId(
-        managerProfile.id,
-        adminId,
-      );
-
-    return {
-      managerId: managerUserId,
-      deactivatedAt: new Date(),
-      productsDeactivated: deactivatedCount,
-      reason: 'Manager account deactivated',
-    };
+  async getStockMovements(productId: string) {
+    return this.productsRepository.getStockMovements(productId);
   }
 
-  /**
-   * Réactiver tous les produits d'un manager
-   */
-  async reactivateManagerProducts(
-    managerUserId: string,
-    adminId: string,
-  ): Promise<{
-    managerId: string;
-    reactivatedAt: Date;
-    reactivatedCount: number;
-  }> {
-    const managerProfile =
-      await this.productsRepository.getManagerProfileByUserId(managerUserId);
-    if (!managerProfile) {
-      throw new NotFoundException('Profil manager non trouvé');
-    }
-
-    const reactivatedCount =
-      await this.productsRepository.reactivateAllByManagerId(
-        managerProfile.id,
-        adminId,
-      );
-
-    return {
-      managerId: managerUserId,
-      reactivatedAt: new Date(),
-      reactivatedCount,
-    };
-  }
-
-  /**
-   * Vérifier la disponibilité d'un produit
-   */
   async checkAvailability(
     productId: string,
     quantity: number = 1,
@@ -625,24 +699,221 @@ export class ProductsService {
 
     const availableStock = product.stockQuantity;
     const canFulfill = availableStock >= quantity;
-    const shortage = canFulfill ? 0 : quantity - availableStock;
 
     return {
       productId,
       available: availableStock > 0,
       stock: availableStock,
       canFulfill,
-      shortage,
+      shortage: canFulfill ? 0 : quantity - availableStock,
       estimatedRestock: null,
     };
   }
 
+  // ==================== PRIX ====================
+
+  async updatePrice(
+    productId: string,
+    newPrice: number,
+    newDiscountPrice: number | null,
+    userId: string,
+    reason?: string,
+  ): Promise<ProductResponseDto> {
+    const product = await this.productsRepository.findById(productId, true);
+    if (!product) {
+      throw new NotFoundException('Produit non trouvé');
+    }
+
+    if (
+      product.price === newPrice &&
+      product.discountPrice === newDiscountPrice
+    ) {
+      return this.mapToProductResponse(product);
+    }
+
+    const cartImpact = await this.calculateCartImpact(
+      productId,
+      product.price,
+      newPrice,
+    );
+
+    await this.productsRepository.createPriceHistory({
+      productId,
+      oldPrice: product.price,
+      newPrice,
+      oldDiscountPrice: product.discountPrice,
+      newDiscountPrice,
+      changedBy: userId,
+      reason,
+      cartImpactAmount: cartImpact,
+    });
+
+    await this.prisma.cartItem.updateMany({
+      where: { productId, cart: { status: 'ACTIVE' } },
+      data: { priceChanged: true },
+    });
+
+    const updatedProduct = await this.productsRepository.update(productId, {
+      price: newPrice,
+      discountPrice: newDiscountPrice,
+      updatedBy: userId,
+    });
+
+    await this.redisService.del(`product:${productId}`);
+    this.appEvents.emitProducts({
+      type: 'product:price_changed',
+      productId,
+      oldPrice: product.price,
+      newPrice,
+    });
+
+    // Propagation du changement de prix vers les paniers
+    await this.cartService.propagatePriceChange(productId);
+
+    return this.mapToProductResponse(updatedProduct);
+  }
+
+  async getPriceHistory(productId: string): Promise<PriceHistory[]> {
+    return this.productsRepository.getPriceHistory(productId);
+  }
+
+  // ==================== ALERTES STOCK ====================
+
+  async getLowStockAlerts(
+    managerProfileId?: string,
+    threshold: number = 5,
+  ): Promise<StockAlertResponseDto[]> {
+    const products = await this.productsRepository.getLowStockProducts(
+      managerProfileId,
+      threshold,
+    );
+
+    return products.map((p) => ({
+      productId: p.id,
+      productName: p.name,
+      currentStock: p.stockQuantity,
+      threshold: p.lowStockThreshold,
+      managerEmail: p.managerProfile?.user?.email || '',
+      alertDate: p.lastStockAlertAt || new Date(),
+    }));
+  }
+
+  // ==================== DÉSACTIVATION CASCADE MANAGER ====================
+
+  async deactivateManagerProducts(
+    managerUserId: string,
+    adminId: string,
+  ): Promise<ManagerDeactivationResultDto> {
+    const managerProfile =
+      await this.productsRepository.getManagerProfileByUserId(managerUserId);
+    if (!managerProfile) {
+      throw new NotFoundException('Profil manager non trouvé');
+    }
+
+    const deactivatedCount =
+      await this.productsRepository.deactivateAllByManagerId(
+        managerProfile.id,
+        adminId,
+      );
+
+    // Propagation de la désactivation pour chaque produit du manager
+    const products = await this.productsRepository.findByManagerId(
+      managerProfile.id,
+      true,
+    );
+    for (const product of products) {
+      if (product.isActive) {
+        await this.cartService.propagateProductDeactivation(product.id);
+      }
+    }
+
+    this.appEvents.emitProducts({
+      type: 'products:bulk_deactivated',
+      managerUserId,
+      productCount: deactivatedCount,
+    });
+
+    return {
+      managerId: managerUserId,
+      deactivatedAt: new Date(),
+      productsDeactivated: deactivatedCount,
+      reason: 'Manager account deactivated',
+    };
+  }
+
+  // ==================== VUES PRODUIT ====================
+
+  async recordProductView(
+    productId: string,
+    sessionId: string,
+    userId?: string,
+    referrer?: string,
+  ): Promise<void> {
+    await this.productsRepository.createProductView({
+      productId,
+      userId,
+      sessionId,
+      referrer,
+    });
+    await this.redisService.del(`product:${productId}`);
+  }
+
+  async getProductViewCount(productId: string): Promise<number> {
+    return this.productsRepository.countProductViews(productId);
+  }
+
   // ==================== MÉTHODES PRIVÉES ====================
+
+  private async checkPendingOrders(productId: string): Promise<boolean> {
+    const pendingStatuses: OrderStatus[] = ['PENDING', 'PROCESSING', 'SHIPPED'];
+    const count = await this.prisma.orderItem.count({
+      where: {
+        productId,
+        order: { orderStatus: { in: pendingStatuses } },
+      },
+      take: 1,
+    });
+    return count > 0;
+  }
+
+  private async calculateCartImpact(
+    productId: string,
+    oldPrice: number,
+    newPrice: number,
+  ): Promise<number> {
+    const cartItems = await this.prisma.cartItem.findMany({
+      where: { productId, cart: { status: 'ACTIVE' } },
+    });
+    return cartItems.reduce(
+      (sum, item) => sum + (newPrice - oldPrice) * item.quantity,
+      0,
+    );
+  }
+
+  private async updateManagerProductCounts(
+    managerProfileId: string,
+  ): Promise<void> {
+    const [totalProducts, activeProducts] = await Promise.all([
+      this.prisma.product.count({
+        where: { managerProfileId, isDeleted: false },
+      }),
+      this.prisma.product.count({
+        where: { managerProfileId, isDeleted: false, isActive: true },
+      }),
+    ]);
+
+    await this.prisma.managerProfile.update({
+      where: { id: managerProfileId },
+      data: { totalProducts, activeProducts },
+    });
+  }
 
   private generateSlug(name: string): string {
     return (
       name
         .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
         .replace(/[^a-z0-9]+/g, '-')
         .replace(/^-|-$/g, '') +
       '-' +
@@ -664,43 +935,34 @@ export class ProductsService {
       reference: product.reference,
       description: product.description,
       price: product.price,
-      // Promotion
       discount: product.discount,
       discountPrice: product.discountPrice,
       discountStart: product.discountStart,
       discountEnd: product.discountEnd,
-      // Photo
       photoUrl: product.photoUrl,
       photoPublicId: product.photoPublicId,
       photoMetadata: product.photoMetadata as Record<string, unknown> | null,
-      // Stock
       stockQuantity: product.stockQuantity,
       lowStockThreshold: product.lowStockThreshold,
       isOutOfStock: product.isOutOfStock,
-      // Statistiques
       totalSold: product.totalSold,
       averageRating: product.averageRating,
       reviewCount: product.reviewCount,
-      // Statut
       isActive: product.isActive,
       isDeleted: product.isDeleted,
       activatedAt: product.activatedAt,
       deactivatedAt: product.deactivatedAt,
       deletedAt: product.deletedAt,
       deactivatedBy: product.deactivatedBy,
-      // Audit
       createdBy: product.createdBy,
       updatedBy: product.updatedBy,
       lastStockAlertAt: product.lastStockAlertAt,
-      // Relations
       managerProfileId: product.managerProfileId,
       categoryId: product.categoryId,
       categoryName: product.category?.name,
       managerName: product.managerProfile?.companyName || fullName || 'Unknown',
-      // Timestamps
       createdAt: product.createdAt,
       updatedAt: product.updatedAt,
-      // Calculated
       hasLowStock: product.stockQuantity <= product.lowStockThreshold,
     };
   }
@@ -716,13 +978,11 @@ export class ProductsService {
         ? {
             id: product.category.id,
             name: product.category.name,
+            slug: product.category.slug,
           }
         : null,
       tags:
-        product.tags?.map((t) => ({
-          id: t.tag.id,
-          name: t.tag.name,
-        })) || [],
+        product.tags?.map((t) => ({ id: t.tag.id, name: t.tag.name })) || [],
       images:
         product.images?.map((img) => ({
           id: img.id,
@@ -733,9 +993,7 @@ export class ProductsService {
       manager: {
         id: product.managerProfile?.id ?? '',
         companyName: product.managerProfile?.companyName ?? '',
-        logoUrl:
-          (product.managerProfile as { logoUrl?: string } | null)?.logoUrl ??
-          null,
+        logoUrl: null,
       },
       reviews: {
         average: product.averageRating,

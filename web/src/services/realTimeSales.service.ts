@@ -1,10 +1,10 @@
-import { Socket } from "socket.io-client";
 import {
   JoinCompanyRoomResponse,
   LeaveCompanyRoomResponse,
   JoinAdminRoomResponse,
   GetCompanySalesResponse,
-} from "@/src/validators/websocket/realtime-sales.validator";
+} from '@/src/validators/websocket/realtime-sales.validator';
+import { Socket } from 'socket.io-client';
 
 /**
  * Service pour la gestion des ventes temps réel par entreprise
@@ -29,16 +29,16 @@ class RealTimeSalesService {
     if (!this.socket) return;
 
     // Écouter les événements de connexion
-    this.socket.on("connect", () => {
-      console.log("Service ventes temps réel connecté");
+    this.socket.on('connect', () => {
+      console.log('Service ventes temps réel connecté');
     });
 
-    this.socket.on("disconnect", () => {
-      console.log("Service ventes temps réel déconnecté");
+    this.socket.on('disconnect', () => {
+      console.log('Service ventes temps réel déconnecté');
     });
 
-    this.socket.on("connect_error", (error: unknown) => {
-      console.error("Erreur de connexion service ventes temps réel:", error);
+    this.socket.on('connect_error', (error: unknown) => {
+      console.error('Erreur de connexion service ventes temps réel:', error);
     });
   }
 
@@ -47,22 +47,22 @@ class RealTimeSalesService {
    */
   async joinCompanyRoom(): Promise<JoinCompanyRoomResponse> {
     if (!this.socket) {
-      throw new Error("WebSocket non initialisé");
+      throw new Error('WebSocket non initialisé');
     }
 
     return new Promise<JoinCompanyRoomResponse>((resolve, reject) => {
       this.socket!.emit(
-        "joinCompanyRoom",
+        'joinCompanyRoom',
         {},
         (response: JoinCompanyRoomResponse) => {
           if (response.success) {
             console.log("Rejoint la room d'entreprise:", response.roomName);
             resolve(response);
           } else {
-            console.error("Erreur joinCompanyRoom:", response.message);
+            console.error('Erreur joinCompanyRoom:', response.message);
             reject(new Error(response.message));
           }
-        },
+        }
       );
     });
   }
@@ -72,22 +72,22 @@ class RealTimeSalesService {
    */
   async leaveCompanyRoom(): Promise<LeaveCompanyRoomResponse> {
     if (!this.socket) {
-      throw new Error("WebSocket non initialisé");
+      throw new Error('WebSocket non initialisé');
     }
 
     return new Promise<LeaveCompanyRoomResponse>((resolve, reject) => {
       this.socket!.emit(
-        "leaveCompanyRoom",
+        'leaveCompanyRoom',
         {},
         (response: LeaveCompanyRoomResponse) => {
           if (response.success) {
             console.log("Quitté la room d'entreprise");
             resolve(response);
           } else {
-            console.error("Erreur leaveCompanyRoom:", response.message);
+            console.error('Erreur leaveCompanyRoom:', response.message);
             reject(new Error(response.message));
           }
-        },
+        }
       );
     });
   }
@@ -97,22 +97,22 @@ class RealTimeSalesService {
    */
   async joinAdminRoom(): Promise<JoinAdminRoomResponse> {
     if (!this.socket) {
-      throw new Error("WebSocket non initialisé");
+      throw new Error('WebSocket non initialisé');
     }
 
     return new Promise<JoinAdminRoomResponse>((resolve, reject) => {
       this.socket!.emit(
-        "joinAdminRoom",
+        'joinAdminRoom',
         {},
         (response: JoinAdminRoomResponse) => {
           if (response.success) {
-            console.log("Rejoint la room admin");
+            console.log('Rejoint la room admin');
             resolve(response);
           } else {
-            console.error("Erreur joinAdminRoom:", response.message);
+            console.error('Erreur joinAdminRoom:', response.message);
             reject(new Error(response.message));
           }
-        },
+        }
       );
     });
   }
@@ -125,28 +125,28 @@ class RealTimeSalesService {
     companySlug?: string;
   }): Promise<GetCompanySalesResponse> {
     if (!this.socket) {
-      throw new Error("WebSocket non initialisé");
+      throw new Error('WebSocket non initialisé');
     }
 
     return new Promise<GetCompanySalesResponse>((resolve, reject) => {
       this.socket!.emit(
-        "getCompanySales",
+        'getCompanySales',
         filters || {},
         (response: GetCompanySalesResponse) => {
           if (response.orders) {
             console.log(
               "Ventes de l'entreprise récupérées:",
-              response.orders.length,
+              response.orders.length
             );
             resolve(response);
           } else {
             console.error(
-              "Erreur getCompanySales:",
-              "Erreur lors de la récupération des ventes",
+              'Erreur getCompanySales:',
+              'Erreur lors de la récupération des ventes'
             );
-            reject(new Error("Erreur lors de la récupération des ventes"));
+            reject(new Error('Erreur lors de la récupération des ventes'));
           }
-        },
+        }
       );
     });
   }
@@ -156,10 +156,10 @@ class RealTimeSalesService {
    */
   onRealTimeSale(callback: (event: unknown) => void) {
     if (!this.socket) {
-      throw new Error("WebSocket non initialisé");
+      throw new Error('WebSocket non initialisé');
     }
 
-    this.socket.on("realTimeSale", callback);
+    this.socket.on('realTimeSale', callback);
   }
 
   /**
@@ -167,10 +167,10 @@ class RealTimeSalesService {
    */
   offRealTimeSale(callback?: (event: unknown) => void) {
     if (!this.socket) {
-      throw new Error("WebSocket non initialisé");
+      throw new Error('WebSocket non initialisé');
     }
 
-    this.socket.off("realTimeSale", callback);
+    this.socket.off('realTimeSale', callback);
   }
 
   /**

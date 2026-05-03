@@ -1,52 +1,23 @@
-/**
- * Entité pour une session utilisateur
- */
+// ============================================================================
+// USER SESSION ENTITY - Session utilisateur
+// ============================================================================
+
 export class UserSessionEntity {
   id!: string;
   userId!: string;
-  token!: string;
+  sessionId!: string;
+  socketId!: string | null;
   expiresAt!: Date;
-  isActive!: boolean;
   lastActivity!: Date;
+  isActive!: boolean;
   ipAddress!: string | null;
   userAgent!: string | null;
-  deviceInfo!: {
-    browser: string;
-    os: string;
-    device: string;
-    isMobile: boolean;
-  } | null;
+  deviceInfo!: Record<string, unknown> | null;
   createdAt!: Date;
-  updatedAt!: Date;
 }
 
-/**
- * Entité pour les sessions actives d'un utilisateur
- */
 export class UserActiveSessionsEntity {
   userId!: string;
   total!: number;
-  maxAllowed!: number;
   sessions!: UserSessionEntity[];
-  canCreateNewSession!: boolean;
-}
-
-/**
- * Entité pour l'historique de connexion
- */
-export class UserLoginHistoryEntity {
-  id!: string;
-  userId!: string;
-  loginAt!: Date;
-  logoutAt!: Date | null;
-  ipAddress!: string | null;
-  userAgent!: string | null;
-  location!: {
-    country?: string;
-    city?: string;
-    coordinates?: [number, number];
-  } | null;
-  duration!: number | null; // en minutes
-  successful!: boolean;
-  failureReason?: string;
 }

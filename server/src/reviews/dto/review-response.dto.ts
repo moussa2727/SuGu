@@ -1,3 +1,4 @@
+// ==================== review-response.dto.ts ====================
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export class ReviewResponseDto {
@@ -10,7 +11,7 @@ export class ReviewResponseDto {
   @ApiProperty({ example: 'uuid' })
   productId!: string;
 
-  @ApiProperty({ example: 5 })
+  @ApiProperty({ example: 5, minimum: 1, maximum: 5 })
   rating!: number;
 
   @ApiPropertyOptional({ example: 'Excellent produit' })
@@ -19,14 +20,20 @@ export class ReviewResponseDto {
   @ApiPropertyOptional({ example: 'Très satisfait...' })
   comment?: string;
 
-  @ApiProperty({ example: false })
+  @ApiProperty({
+    example: false,
+    description: "L'avis a été vérifié par l'admin",
+  })
   isVerified!: boolean;
 
-  @ApiProperty({ example: true })
+  @ApiProperty({
+    example: true,
+    description: "L'avis est visible publiquement",
+  })
   isVisible!: boolean;
 
-  @ApiProperty({ example: 0 })
-  likes!: number;
+  @ApiProperty({ example: 12, description: "Nombre de likes sur l'avis" })
+  likeCount!: number;
 
   @ApiProperty({ example: '2024-01-01T00:00:00Z' })
   createdAt!: Date;
@@ -34,7 +41,6 @@ export class ReviewResponseDto {
   @ApiProperty({ example: '2024-01-01T00:00:00Z' })
   updatedAt!: Date;
 
-  // User info
   @ApiPropertyOptional({ example: 'Jean' })
   userFirstName?: string;
 
@@ -61,12 +67,43 @@ export class ProductRatingSummaryDto {
   @ApiProperty({ example: 'prod-uuid' })
   productId!: string;
 
-  @ApiProperty({ example: 4.5 })
+  @ApiProperty({
+    example: 4.5,
+    description: 'Note moyenne (avis visibles uniquement)',
+  })
   averageRating!: number;
 
-  @ApiProperty({ example: 100 })
+  @ApiProperty({ example: 100, description: "Nombre total d'avis visibles" })
   totalReviews!: number;
 
-  @ApiProperty({ example: { 1: 5, 2: 10, 3: 20, 4: 30, 5: 35 } })
+  @ApiProperty({
+    example: { 1: 5, 2: 10, 3: 20, 4: 30, 5: 35 },
+    description: 'Répartition des notes',
+  })
   distribution!: Record<number, number>;
+}
+
+export class ToggleLikeResponseDto {
+  @ApiProperty({ example: true, description: 'True si liké, false si unliké' })
+  liked!: boolean;
+
+  @ApiProperty({ example: 12, description: "Nombre de likes après l'action" })
+  likeCount!: number;
+}
+
+export class CompanyRatingDto {
+  @ApiProperty({
+    example: 4.2,
+    description: 'Moyenne des moyennes produits (avec au moins 1 avis)',
+  })
+  averageRating!: number;
+
+  @ApiProperty({
+    example: 8,
+    description: 'Nombre de produits ayant au moins 1 avis',
+  })
+  ratedProductCount!: number;
+
+  @ApiProperty({ example: 15, description: 'Nombre total de produits actifs' })
+  totalProductCount!: number;
 }

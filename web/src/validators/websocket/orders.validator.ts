@@ -1,16 +1,16 @@
-import { z } from "zod";
 import {
   updateOrderStatusSchema,
   updateOrderPaymentStatusSchema,
-  updateOrderSchema 
-} from "@/src/validators/orders/orders.validator";
+  updateOrderSchema,
+} from '@/src/validators/orders/orders.validator';
+import { z } from 'zod';
 
 /**
  * Schéma pour la mise à jour d'une commande via WebSocket
  * Basé sur le OrdersGateway du backend
  */
 export const updateOrderPayloadSchema = z.object({
-  id: z.string().uuid("ID de commande invalide"),
+  id: z.string().uuid('ID de commande invalide'),
   dto: updateOrderSchema,
 });
 
@@ -18,7 +18,7 @@ export const updateOrderPayloadSchema = z.object({
  * Schéma pour la mise à jour du statut d'une commande via WebSocket
  */
 export const updateOrderStatusPayloadSchema = z.object({
-  id: z.string().uuid("ID de commande invalide"),
+  id: z.string().uuid('ID de commande invalide'),
   dto: updateOrderStatusSchema,
   changedBy: z.string().uuid("ID de l'utilisateur qui modifie").optional(),
 });
@@ -27,7 +27,7 @@ export const updateOrderStatusPayloadSchema = z.object({
  * Schéma pour la mise à jour du statut de paiement d'une commande via WebSocket
  */
 export const updateOrderPaymentStatusPayloadSchema = z.object({
-  id: z.string().uuid("ID de commande invalide"),
+  id: z.string().uuid('ID de commande invalide'),
   dto: updateOrderPaymentStatusSchema,
 });
 

@@ -1,10 +1,10 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
-import { QueueService } from '../queue/queue.service';
+import { QueueService } from '@/queue/queue.service';
 import { InjectQueue } from '@nestjs/bull';
 import { Job } from 'bull';
 import type { Queue } from 'bull';
-import { MailService } from '../mail/mail.service';
+import { MailService } from '@/mail/mail.service';
 
 interface FailedJobRecord {
   jobId: string;
@@ -26,7 +26,6 @@ export class QueueRetryCron {
     private readonly mailService: MailService,
     @InjectQueue('email') private readonly emailQueue: Queue,
     @InjectQueue('notifications') private readonly notificationsQueue: Queue,
-    @InjectQueue('payment') private readonly paymentsQueue: Queue,
   ) {}
 
   /**
@@ -40,7 +39,6 @@ export class QueueRetryCron {
       const queues = [
         { name: 'email', queue: this.emailQueue },
         { name: 'notifications', queue: this.notificationsQueue },
-        { name: 'payment', queue: this.paymentsQueue },
       ];
 
       let totalRetried = 0;
@@ -94,11 +92,7 @@ export class QueueRetryCron {
     this.logger.log('Nettoyage des anciens jobs complétés');
 
     try {
-      const queues = [
-        this.emailQueue,
-        this.notificationsQueue,
-        this.paymentsQueue,
-      ];
+      const queues = [this.emailQueue, this.notificationsQueue];
 
       const cutoffTime = Date.now() - 7 * 24 * 60 * 60 * 1000; // 7 jours
 
@@ -197,10 +191,10 @@ export class QueueRetryCron {
         queueName: job.queueName,
         attemptsMade: job.attemptsMade,
         failedAt: job.failedAt.toLocaleString('fr-FR'),
-        error: job.error,
+        error: job.error || 'Erreur inconnue',
       })),
-      companyName: process.env.COMPANY_NAME!,
-      frontendUrl: process.env.FRONTEND_URL!,
+      companyName: 'SuGu',
+      frontendUrl: process.env.FRONTEND_URL,
     });
   }
 }

@@ -7,6 +7,6 @@ export class LogoutDto {
     description: 'Token de rafraîchissement à révoquer',
   })
   @IsOptional()
-  @IsString({ message: 'Le refresh token doit être une chaîne de caractères' })
+  @IsString()
   refresh_token?: string;
 }

@@ -1,9 +1,23 @@
-"use client";
+'use client';
 
-import { useState } from "react";
-import { useAuth } from "@/src/hooks/useAuth";
-import { RegisterData } from "@/src/types/auth.types";
-import { registerSchema } from "@/src/validators";
+import { useState } from 'react';
+import Link from 'next/link';
+import { User, Mail, Phone, Lock, AlertCircle, FileText } from 'lucide-react';
+import { Alert, AlertDescription } from '@/src/components/ui/alert';
+import { Button } from '@/src/components/ui/button';
+import {
+  Card,
+  CardContent,
+  CardHeader,
+  CardTitle,
+  CardDescription,
+} from '@/src/components/ui/card';
+import { Checkbox } from '@/src/components/ui/checkbox';
+import { Input } from '@/src/components/ui/input';
+import { Label } from '@/src/components/ui/label';
+import { useAuth } from '@/src/hooks/useAuth';
+import { RegisterData } from '@/src/types/auth.types';
+import { registerSchema } from '@/src/validators';
 
 interface RegisterFormProps {
   onSuccess?: () => void;
@@ -11,31 +25,32 @@ interface RegisterFormProps {
 }
 
 export function RegisterForm({ onSuccess, onError }: RegisterFormProps) {
-  const { register, isLoading, error } = useAuth();
+  const { register, isLoading, error, clearError } = useAuth();
   const [formData, setFormData] = useState<RegisterData>({
-    firstName: "",
-    lastName: "",
-    email: "",
-    phone: "",
-    password: "",
-    confirmPassword: "",
+    firstName: '',
+    lastName: '',
+    email: '',
+    phone: '',
+    password: '',
+    confirmPassword: '',
     acceptTerms: false,
-    acceptMarketing: false,
   });
 
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
-  const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const { name, value, type, checked } = e.target;
-
-    setFormData((prev) => ({
+  const handleChange = (field: keyof RegisterData, value: string | boolean) => {
+    setFormData(prev => ({
       ...prev,
-      [name]: type === "checkbox" ? checked : value,
+      [field]: value,
     }));
 
     // Effacer l'erreur du champ lorsque l'utilisateur tape
-    if (fieldErrors[name]) {
-      setFieldErrors((prev) => ({ ...prev, [name]: "" }));
+    if (fieldErrors[field]) {
+      setFieldErrors(prev => ({ ...prev, [field]: '' }));
+    }
+    // Effacer l'erreur globale
+    if (error) {
+      clearError();
     }
   };
 
@@ -44,11 +59,15 @@ export function RegisterForm({ onSuccess, onError }: RegisterFormProps) {
 
     try {
       // Validation avec Zod
-      const validation = await registerSchema.safeParseAsync(formData);
+      const validation = registerSchema.safeParse(formData);
 
       if (!validation.success) {
+        console.log(
+          '[RegisterForm] Validation échouée:',
+          validation.error.issues
+        );
         const errors: Record<string, string> = {};
-        validation.error.issues.forEach((issue) => {
+        validation.error.issues.forEach(issue => {
           const pathKey = String(issue.path[0]);
           errors[pathKey] = issue.message;
         });
@@ -56,230 +75,168 @@ export function RegisterForm({ onSuccess, onError }: RegisterFormProps) {
         return;
       }
 
-      await register(validation.data);
+      console.log('[RegisterForm] Validation réussie, appel register...');
+      const result = await register(validation.data);
+
+      if (result.error) {
+        console.log('[RegisterForm] Erreur register:', result.error);
+        onError?.(result.error);
+        return;
+      }
+
+      console.log('[RegisterForm] Succès !');
       onSuccess?.();
     } catch (err) {
+      console.error('[RegisterForm] Exception:', err);
       const errorMessage =
-        err instanceof Error ? err.message : "Erreur d&apos;inscription";
+        err instanceof Error ? err.message : "Erreur d'inscription";
       onError?.(errorMessage);
     }
   };
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-6">
-      {error && (
-        <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded">
-          {error}
-        </div>
-      )}
-
-      <div className="grid grid-cols-2 gap-4">
-        <div>
-          <label
-            htmlFor="firstName"
-            className="block text-sm font-medium text-gray-700"
-          >
-            Prénom
-          </label>
-          <input
-            type="text"
-            id="firstName"
-            name="firstName"
-            value={formData.firstName}
-            onChange={handleChange}
-            className={`mt-1 block w-full px-3 py-2 border rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 ${
-              fieldErrors.firstName ? "border-red-500" : "border-gray-300"
-            }`}
-            placeholder="Jean"
-          />
-          {fieldErrors.firstName && (
-            <p className="mt-1 text-sm text-red-600">{fieldErrors.firstName}</p>
+    <Card className='w-full shadow-xl' animated>
+      <CardHeader className='space-y-1 text-center'>
+        <CardTitle className='text-2xl font-bold tracking-tight'>
+          Inscription
+        </CardTitle>
+        <CardDescription>Créez votre compte pour commencer</CardDescription>
+      </CardHeader>
+      <CardContent className='py-3'>
+        <form onSubmit={handleSubmit} className='space-y-2'>
+          {error && (
+            <Alert variant='destructive'>
+              <AlertCircle className='h-4 w-4' />
+              <AlertDescription>{error}</AlertDescription>
+            </Alert>
           )}
-        </div>
 
-        <div>
-          <label
-            htmlFor="lastName"
-            className="block text-sm font-medium text-gray-700"
-          >
-            Nom
-          </label>
-          <input
-            type="text"
-            id="lastName"
-            name="lastName"
-            value={formData.lastName}
-            onChange={handleChange}
-            className={`mt-1 block w-full px-3 py-2 border rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 ${
-              fieldErrors.lastName ? "border-red-500" : "border-gray-300"
-            }`}
-            placeholder="Dupont"
+          <div className='grid grid-cols-2 gap-4'>
+            <Input
+              label='Prénom'
+              type='text'
+              placeholder='Jean'
+              value={formData.firstName}
+              onChange={e => handleChange('firstName', e.target.value)}
+              error={!!fieldErrors.firstName}
+              helperText={fieldErrors.firstName}
+              startIcon={<User className='h-4 w-4' />}
+              disabled={isLoading}
+              required
+            />
+
+            <Input
+              label='Nom'
+              type='text'
+              placeholder='Dupont'
+              value={formData.lastName}
+              onChange={e => handleChange('lastName', e.target.value)}
+              error={!!fieldErrors.lastName}
+              helperText={fieldErrors.lastName}
+              startIcon={<User className='h-4 w-4' />}
+              disabled={isLoading}
+              required
+            />
+          </div>
+
+          <Input
+            label='Email'
+            type='email'
+            placeholder='vous@exemple.com'
+            value={formData.email}
+            onChange={e => handleChange('email', e.target.value)}
+            error={!!fieldErrors.email}
+            helperText={fieldErrors.email}
+            startIcon={<Mail className='h-4 w-4' />}
+            disabled={isLoading}
+            required
           />
-          {fieldErrors.lastName && (
-            <p className="mt-1 text-sm text-red-600">{fieldErrors.lastName}</p>
-          )}
-        </div>
-      </div>
 
-      <div>
-        <label
-          htmlFor="email"
-          className="block text-sm font-medium text-gray-700"
-        >
-          Email
-        </label>
-        <input
-          type="email"
-          id="email"
-          name="email"
-          value={formData.email}
-          onChange={handleChange}
-          className={`mt-1 block w-full px-3 py-2 border rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 ${
-            fieldErrors.email ? "border-red-500" : "border-gray-300"
-          }`}
-          placeholder="vous@exemple.com"
-        />
-        {fieldErrors.email && (
-          <p className="mt-1 text-sm text-red-600">{fieldErrors.email}</p>
-        )}
-      </div>
-
-      <div>
-        <label
-          htmlFor="phone"
-          className="block text-sm font-medium text-gray-700"
-        >
-          Téléphone
-        </label>
-        <input
-          type="tel"
-          id="phone"
-          name="phone"
-          value={formData.phone}
-          onChange={handleChange}
-          className={`mt-1 block w-full px-3 py-2 border rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 ${
-            fieldErrors.phone ? "border-red-500" : "border-gray-300"
-          }`}
-          placeholder="+33 6 12 34 56 78"
-        />
-        {fieldErrors.phone && (
-          <p className="mt-1 text-sm text-red-600">{fieldErrors.phone}</p>
-        )}
-      </div>
-
-      <div>
-        <label
-          htmlFor="password"
-          className="block text-sm font-medium text-gray-700"
-        >
-          Mot de passe
-        </label>
-        <input
-          type="password"
-          id="password"
-          name="password"
-          value={formData.password}
-          onChange={handleChange}
-          className={`mt-1 block w-full px-3 py-2 border rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 ${
-            fieldErrors.password ? "border-red-500" : "border-gray-300"
-          }`}
-          placeholder="********"
-        />
-        {fieldErrors.password && (
-          <p className="mt-1 text-sm text-red-600">{fieldErrors.password}</p>
-        )}
-      </div>
-
-      <div>
-        <label
-          htmlFor="confirmPassword"
-          className="block text-sm font-medium text-gray-700"
-        >
-          Confirmer le mot de passe
-        </label>
-        <input
-          type="password"
-          id="confirmPassword"
-          name="confirmPassword"
-          value={formData.confirmPassword}
-          onChange={handleChange}
-          className={`mt-1 block w-full px-3 py-2 border rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 ${
-            fieldErrors.confirmPassword ? "border-red-500" : "border-gray-300"
-          }`}
-          placeholder="********"
-        />
-        {fieldErrors.confirmPassword && (
-          <p className="mt-1 text-sm text-red-600">
-            {fieldErrors.confirmPassword}
-          </p>
-        )}
-      </div>
-
-      <div className="space-y-4">
-        <div className="flex items-center">
-          <input
-            type="checkbox"
-            id="acceptTerms"
-            name="acceptTerms"
-            checked={formData.acceptTerms}
-            onChange={handleChange}
-            className={`h-4 w-4 text-blue-600 focus:ring-blue-500 border-gray-300 rounded ${
-              fieldErrors.acceptTerms ? "border-red-500" : ""
-            }`}
+          <Input
+            label='Téléphone'
+            type='tel'
+            placeholder='+33 6 12 34 56 78'
+            value={formData.phone}
+            onChange={e => handleChange('phone', e.target.value)}
+            error={!!fieldErrors.phone}
+            helperText={fieldErrors.phone}
+            startIcon={<Phone className='h-4 w-4' />}
+            disabled={isLoading}
           />
-          <label
-            htmlFor="acceptTerms"
-            className="ml-2 block text-sm text-gray-900"
-          >
-            J&apos;accepte les{" "}
-            <a href="/terms" className="text-blue-600 hover:text-blue-500">
-              conditions générales
-            </a>
-          </label>
-        </div>
-        {fieldErrors.acceptTerms && (
-          <p className="text-sm text-red-600">{fieldErrors.acceptTerms}</p>
-        )}
 
-        <div className="flex items-center">
-          <input
-            type="checkbox"
-            id="acceptMarketing"
-            name="acceptMarketing"
-            checked={formData.acceptMarketing}
-            onChange={handleChange}
-            className="h-4 w-4 text-blue-600 focus:ring-blue-500 border-gray-300 rounded"
+          <Input
+            label='Mot de passe'
+            type='password'
+            placeholder='********'
+            value={formData.password}
+            onChange={e => handleChange('password', e.target.value)}
+            error={!!fieldErrors.password}
+            helperText={fieldErrors.password}
+            startIcon={<Lock className='h-4 w-4' />}
+            disabled={isLoading}
+            required
           />
-          <label
-            htmlFor="acceptMarketing"
-            className="ml-2 block text-sm text-gray-900"
-          >
-            Je souhaite recevoir des offres marketing
-          </label>
-        </div>
-      </div>
 
-      <div>
-        <button
-          type="submit"
-          disabled={isLoading}
-          className="w-full flex justify-center py-2 px-4 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 disabled:opacity-50 disabled:cursor-not-allowed"
-        >
-          {isLoading ? "Inscription..." : "S'inscrire"}
-        </button>
-      </div>
+          <Input
+            label='Confirmer le mot de passe'
+            type='password'
+            placeholder='********'
+            value={formData.confirmPassword}
+            onChange={e => handleChange('confirmPassword', e.target.value)}
+            error={!!fieldErrors.confirmPassword}
+            helperText={fieldErrors.confirmPassword}
+            startIcon={<Lock className='h-4 w-4' />}
+            disabled={isLoading}
+            required
+          />
 
-      <div className="text-center">
-        <span className="text-sm text-gray-600">
-          Vous avez déjà un compte ?{" "}
-          <a
-            href="/auth/connexion"
-            className="text-sm text-blue-600 hover:text-blue-500"
-          >
-            Se connecter
-          </a>
-        </span>
-      </div>
-    </form>
+          <div className='space-y-3'>
+            <div className='flex items-start space-x-2'>
+              <Checkbox
+                id='acceptTerms'
+                checked={formData.acceptTerms}
+                onCheckedChange={(checked: boolean | 'indeterminate') =>
+                  handleChange('acceptTerms', checked === true)
+                }
+                disabled={isLoading}
+              />
+              <div className='grid gap-1.5 leading-none'>
+                <Label
+                  htmlFor='acceptTerms'
+                  className='text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70'
+                >
+                  J&apos;accepte les{' '}
+                  <Link
+                    href='/terms'
+                    className='text-blue-600 hover:text-blue-500'
+                  >
+                    conditions générales
+                  </Link>
+                </Label>
+                {fieldErrors.acceptTerms && (
+                  <p className='text-sm text-red-600'>
+                    {fieldErrors.acceptTerms}
+                  </p>
+                )}
+              </div>
+            </div>
+          </div>
+
+          <Button type='submit' loading={isLoading} fullWidth size='lg'>
+            {isLoading ? 'Inscription en cours...' : "S'inscrire"}
+          </Button>
+
+          <div className='text-center text-sm'>
+            <span className='text-gray-600'>Vous avez déjà un compte ? </span>
+            <Link
+              href='/auth/connexion'
+              className='text-blue-600 hover:text-blue-500 font-medium transition-colors'
+            >
+              Se connecter
+            </Link>
+          </div>
+        </form>
+      </CardContent>
+    </Card>
   );
 }

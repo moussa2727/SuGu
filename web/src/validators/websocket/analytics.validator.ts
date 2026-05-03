@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { z } from 'zod';
 
 /**
  * Schéma pour les paramètres de rapport de ventes via WebSocket

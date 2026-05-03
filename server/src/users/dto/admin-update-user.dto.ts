@@ -1,60 +1,59 @@
+// ============================================================================
+// ADMIN UPDATE USER DTO - Pour la mise à jour d'un utilisateur par un admin
+// ============================================================================
+
 import {
   IsOptional,
   IsString,
   IsEmail,
   MinLength,
   Matches,
+  IsEnum,
 } from 'class-validator';
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiPropertyOptional } from '@nestjs/swagger';
+import { UserRole } from '@prisma/client';
 
 export class AdminUpdateUserDto {
-  @ApiProperty({
+  @ApiPropertyOptional({
     example: 'Jean',
-    description: 'Prénom',
-    required: false,
+    description: 'Prénom (2 à 50 caractères)',
   })
   @IsOptional()
   @IsString({ message: 'Le prénom doit être une chaîne de caractères' })
   @MinLength(2, { message: 'Le prénom doit contenir au moins 2 caractères' })
   firstName?: string;
 
-  @ApiProperty({
+  @ApiPropertyOptional({
     example: 'Dupont',
-    description: 'Nom',
-    required: false,
+    description: 'Nom (2 à 50 caractères)',
   })
   @IsOptional()
   @IsString({ message: 'Le nom doit être une chaîne de caractères' })
   @MinLength(2, { message: 'Le nom doit contenir au moins 2 caractères' })
   lastName?: string;
 
-  @ApiProperty({
+  @ApiPropertyOptional({
     example: 'jean.dupont@example.com',
-    description: 'Email',
-    required: false,
+    description: 'Email unique',
   })
   @IsOptional()
   @IsEmail({}, { message: 'Email invalide' })
   email?: string;
 
-  @ApiProperty({
+  @ApiPropertyOptional({
     example: '+33612345678',
-    description:
-      'Téléphone (format international ou local — ex: +33612345678, 0612345678, +1-800-555-0199)',
-    required: false,
+    description: 'Numéro de téléphone',
   })
   @IsOptional()
   @IsString({ message: 'Le téléphone doit être une chaîne de caractères' })
   @Matches(/^\+?[\d\s.\-()]{7,20}$/, {
-    message:
-      'Format de téléphone invalide. Exemples valides : +33612345678, 0612345678, +1-800-555-0199',
+    message: 'Format de téléphone invalide',
   })
   phone?: string;
 
-  @ApiProperty({
-    example: 'NewPassword123!',
+  @ApiPropertyOptional({
+    example: 'NouveauPassword123!',
     description: 'Nouveau mot de passe',
-    required: false,
   })
   @IsOptional()
   @IsString({ message: 'Le mot de passe doit être une chaîne de caractères' })
@@ -69,4 +68,13 @@ export class AdminUpdateUserDto {
     },
   )
   password?: string;
+
+  @ApiPropertyOptional({
+    enum: UserRole,
+    description: "Rôle de l'utilisateur",
+    example: UserRole.MANAGER,
+  })
+  @IsOptional()
+  @IsEnum(UserRole, { message: 'Le rôle doit être CLIENT, MANAGER ou ADMIN' })
+  role?: UserRole;
 }

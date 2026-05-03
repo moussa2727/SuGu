@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { z } from 'zod';
 
 // Regex mot de passe identique au backend
 const PASSWORD_REGEX =
@@ -9,14 +9,14 @@ const PASSWORD_REGEX =
  * Basé sur le LoginDto du backend - CORRESPONDANCE STRICTE
  */
 export const loginSchema = z.object({
-  email: z.string().email("Email invalide").min(1, "L'email est requis"),
+  email: z.string().email('Email invalide').min(1, "L'email est requis"),
 
   password: z
     .string()
-    .min(8, "Le mot de passe doit contenir au moins 8 caractères")
+    .min(8, 'Le mot de passe doit contenir au moins 8 caractères')
     .regex(
       PASSWORD_REGEX,
-      "Le mot de passe doit contenir au moins une majuscule, une minuscule, un chiffre et un caractère spécial",
+      'Le mot de passe doit contenir au moins une majuscule, une minuscule, un chiffre et un caractère spécial'
     ),
 
   remember_me: z.boolean().default(false).optional(),
@@ -34,7 +34,7 @@ export type LoginInput = z.infer<typeof loginSchema>;
 export const logoutSchema = z.object({
   refresh_token: z
     .string()
-    .min(1, "Le refresh token doit être une chaîne de caractères")
+    .min(1, 'Le refresh token doit être une chaîne de caractères')
     .optional(),
 });
 
@@ -50,7 +50,7 @@ export type LogoutInput = z.infer<typeof logoutSchema>;
 export const refreshTokenSchema = z.object({
   refresh_token: z
     .string()
-    .min(1, "Le refresh token doit être une chaîne de caractères")
+    .min(1, 'Le refresh token doit être une chaîne de caractères')
     .optional(),
 });
 

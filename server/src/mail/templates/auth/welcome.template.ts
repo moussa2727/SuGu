@@ -10,7 +10,7 @@ export const welcomeTemplate = (data: WelcomeTemplateData): string => {
   const content = `
     <p style="${emailStyles.text}">Bonjour <strong>${data.firstName}</strong>,</p>
     <div style="margin:25px 0;line-height:1.8;">
-      <p style="${emailStyles.text}">Bienvenue chez LogiTrack !</p>
+      <p style="${emailStyles.text}">Bienvenue chez SuGu !</p>
       <p style="${emailStyles.text}">Nous sommes ravis de vous compter parmi nous. Votre inscription a été effectuée avec succès.</p>
       <div style="${emailStyles.infoBox}">
         <h3 style="margin-top:0;color:#17a2b8;">Pour commencer</h3>
@@ -24,7 +24,7 @@ export const welcomeTemplate = (data: WelcomeTemplateData): string => {
   `;
 
   return baseTemplate({
-    title: 'Bienvenue chez LogiTrack',
+    title: 'Bienvenue chez SuGu',
     content,
     ctaText: 'Accéder à mon espace',
     ctaLink: data.dashboardUrl,

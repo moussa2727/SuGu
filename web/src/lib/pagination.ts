@@ -7,7 +7,7 @@ export interface PaginationParams {
   page?: number;
   limit?: number;
   sortBy?: string;
-  sortOrder?: "asc" | "desc";
+  sortOrder?: 'asc' | 'desc';
 }
 
 export interface PaginatedResult<T> {
@@ -44,10 +44,10 @@ export function getTake(limit: number = 10): number {
  */
 export function getOrderBy(
   sortBy?: string,
-  sortOrder: "asc" | "desc" = "desc",
-): Record<string, "asc" | "desc"> {
+  sortOrder: 'asc' | 'desc' = 'desc'
+): Record<string, 'asc' | 'desc'> {
   if (!sortBy) {
-    return { createdAt: "desc" };
+    return { createdAt: 'desc' };
   }
   return { [sortBy]: sortOrder };
 }
@@ -58,10 +58,10 @@ export function getOrderBy(
 export function buildQueryParams(params: PaginationParams): string {
   const query = new URLSearchParams();
 
-  if (params.page) query.append("page", params.page.toString());
-  if (params.limit) query.append("limit", params.limit.toString());
-  if (params.sortBy) query.append("sortBy", params.sortBy);
-  if (params.sortOrder) query.append("sortOrder", params.sortOrder);
+  if (params.page) query.append('page', params.page.toString());
+  if (params.limit) query.append('limit', params.limit.toString());
+  if (params.sortBy) query.append('sortBy', params.sortBy);
+  if (params.sortOrder) query.append('sortOrder', params.sortOrder);
 
   return query.toString();
 }
@@ -71,7 +71,7 @@ export function buildQueryParams(params: PaginationParams): string {
  */
 export function calculatePagination(
   total: number,
-  params: PaginationParams,
+  params: PaginationParams
 ): {
   page: number;
   limit: number;
@@ -102,7 +102,7 @@ export function calculatePagination(
 export function getPageNumbers(
   currentPage: number,
   totalPages: number,
-  maxVisible: number = 5,
+  maxVisible: number = 5
 ): (number | string)[] {
   if (totalPages <= maxVisible) {
     return Array.from({ length: totalPages }, (_, i) => i + 1);
@@ -121,7 +121,7 @@ export function getPageNumbers(
   // Première page
   if (startPage > 1) {
     pages.push(1);
-    if (startPage > 2) pages.push("...");
+    if (startPage > 2) pages.push('...');
   }
 
   // Pages du milieu
@@ -131,7 +131,7 @@ export function getPageNumbers(
 
   // Dernière page
   if (endPage < totalPages) {
-    if (endPage < totalPages - 1) pages.push("...");
+    if (endPage < totalPages - 1) pages.push('...');
     pages.push(totalPages);
   }
 
@@ -144,7 +144,7 @@ export function getPageNumbers(
 export function formatItemRange(
   page: number,
   limit: number,
-  total: number,
+  total: number
 ): string {
   const start = (page - 1) * limit + 1;
   const end = Math.min(page * limit, total);
@@ -171,7 +171,7 @@ export function canGoPrevious(page: number): boolean {
 export function paginateLocal<T>(
   items: T[],
   page: number = 1,
-  limit: number = 10,
+  limit: number = 10
 ): { items: T[]; total: number; totalPages: number } {
   const total = items.length;
   const totalPages = Math.ceil(total / limit);

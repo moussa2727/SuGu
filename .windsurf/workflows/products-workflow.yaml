@@ -1,0 +1,221 @@
+products-workflow:
+  version: 1.0
+  description: Workflow complet des produits dans la marketplace multi-manager
+
+  roles_et_permissions:
+    MANAGER:
+      creation: Peut créer des produits liés exclusivement à sa propre company
+      modification: Peut modifier uniquement ses propres produits
+      suppression: Soft delete uniquement sur ses propres produits
+      lecture: Voit tous ses produits y compris inactifs et soft-deletés
+      restrictions:
+        - Ne peut pas créer de produit pour une autre company
+        - Ne peut pas modifier un produit qui ne lui appartient pas
+        - Ne peut pas supprimer définitivement un produit
+        - Ne peut pas agir si sa company est désactivée
+
+    ADMIN:
+      lecture: Voit tous les produits actifs et inactifs de tous les managers
+      activation_desactivation: Peut activer ou désactiver n'importe quel produit
+      restrictions:
+        - Ne peut pas créer de produit
+        - Ne peut pas modifier le contenu d'un produit
+        - Ne peut pas supprimer un produit
+
+    CLIENT:
+      lecture: Voit uniquement les produits satisfaisant la règle de visibilité complète
+      restrictions:
+        - Aucune écriture possible
+
+  regle_visibilite:
+    description: Un produit est visible publiquement et retourné par défaut uniquement si toutes les conditions suivantes sont vraies
+    conditions:
+      - product.isActive === true
+      - product.isDeleted === false
+      - product.managerProfile.isActive === true
+      - product.managerProfile.companyIsActive === true
+    application:
+      - Routes publiques catalogue
+      - Routes admin récupération par défaut
+      - Filtrage panier lors de la revalidation
+      - Filtrage commandes lors de la création
+    note: Ce filtre est appliqué au niveau service — jamais laissé au contrôleur ou au client
+
+  structure_produit:
+    champs_obligatoires:
+      - name
+      - slug (unique global)
+      - price (prix de base du manager)
+      - photoUrl (photo principale obligatoire)
+      - managerProfileId
+      - categoryId
+
+    champs_optionnels:
+      - reference (unique si renseignée)
+      - description
+      - discount (pourcentage)
+      - discountPrice (calculé automatiquement depuis price et discount)
+      - discountStart / discountEnd
+      - images supplémentaires (ProductImage[])
+      - tags (ProductTag[])
+
+    champs_automatiques:
+      - slug: généré depuis name si non fourni, unique global
+      - categoryPath: dénormalisé depuis la hiérarchie de catégories
+      - stockQuantity: initialisé à 0
+      - isOutOfStock: calculé depuis stockQuantity
+      - totalSold: incrémenté à chaque commande validée
+      - averageRating: recalculé après chaque mutation de review
+      - reviewCount: incrémenté après chaque création de review
+      - createdBy: snapshot userId du manager créateur
+      - activatedAt: date de première activation
+
+  tarification:
+    modele: Prix spécifique par manager sur ses propres produits
+    description: Chaque manager fixe le prix de ses produits librement — deux managers peuvent vendre des produits similaires à des prix différents
+    snapshot_commande: Le prix est figé au moment de la création de commande dans OrderItem.unitPrice — aucune modification rétroactive
+    historique: Chaque modification de prix crée une entrée PriceHistory avec ancien prix, nouveau prix, auteur et raison
+    impact_panier:
+      - Si le prix d'un produit change alors qu'il est dans un panier, CartItem.priceChanged passe à true
+      - Le client est alerté au prochain chargement du panier
+      - Le checkout est autorisé mais le client voit le nouveau prix avant confirmation
+
+  promotions:
+    activation: Le manager renseigne discount (%) et discountStart / discountEnd
+    calcul: discountPrice = price * (1 - discount / 100), arrondi à 2 décimales
+    visibilite: Le produit en promotion apparaît dans PromotionView si la date courante est entre discountStart et discountEnd
+    expiration: Un cron vérifie les promotions expirées et remet discountPrice à null et discount à null
+    restrictions:
+      - discount minimum 1%, maximum 90%
+      - discountEnd doit être postérieure à discountStart
+      - Un produit hors stock ne peut pas être mis en promotion
+
+  images:
+    photo_principale:
+      - Obligatoire à la création
+      - Stockée dans photoUrl + photoPublicId
+      - Ne peut pas être supprimée sans être remplacée
+    images_supplementaires:
+      - Stockées dans ProductImage[]
+      - Maximum 10 images par produit
+      - Chaque image a un sortOrder pour l'affichage
+      - isPrimary ne peut être true que pour une seule image à la fois
+
+  slug:
+    generation: Automatique depuis name si non fourni (lowercase, sans accents, tirets)
+    unicite: Unique dans tout le système tous managers confondus
+    modification: Possible par le manager — vérifie l'unicité avant mise à jour
+    impact_categoryPath: Recalculé si la catégorie change
+
+  workflow_creation:
+    manager:
+      1: Vérifier que la company du manager est active — bloquer sinon
+      2: Valider categoryId (catégorie active existante)
+      3: Générer le slug si absent — vérifier unicité
+      4: Calculer discountPrice si discount fourni
+      5: Initialiser stockQuantity à 0, isOutOfStock à true
+      6: Construire categoryPath depuis la hiérarchie
+      7: Persister le produit avec managerProfileId et createdBy
+      8: Incrémenter managerProfile.totalProducts
+      9: Invalider le cache produits du manager
+      10: Émettre événement WebSocket product:created sur la room company
+
+  workflow_modification:
+    manager:
+      1: Vérifier que le produit appartient au manager — rejeter sinon
+      2: Si price modifié — créer PriceHistory + recalculer discountPrice
+      3: Si categoryId modifié — reconstruire categoryPath
+      4: Si slug modifié — vérifier unicité globale
+      5: Si discount modifié — recalculer discountPrice
+      6: Mettre à jour updatedBy
+      7: Invalider le cache du produit et des listes
+      8: Mettre à jour CartItem.priceChanged pour tous les paniers contenant ce produit si prix modifié
+      9: Émettre événement WebSocket product:updated sur la room company
+
+  workflow_desactivation:
+    par_manager:
+      1: Vérifier que le produit appartient au manager
+      2: Passer isActive à false + deactivatedAt + deactivatedBy
+      3: Décrémenter managerProfile.activeProducts
+      4: Marquer CartItem.isUnavailable à true pour tous les paniers contenant ce produit
+      5: Invalider le cache
+      6: Émettre WebSocket product:deactivated sur la room company
+    par_admin:
+      1: Même séquence sans vérification d'appartenance
+      2: Émettre WebSocket product:deactivated sur la room admins et la room company concernée
+    cascade_depuis_company:
+      1: Tous les produits de la company passent isActive à false en masse (updateMany)
+      2: Tous les CartItem liés passent isUnavailable à true en masse
+      3: Invalider le cache global produits
+      4: Émettre WebSocket products:bulk_deactivated sur la room company
+
+  workflow_soft_delete:
+    manager:
+      1: Vérifier que le produit appartient au manager
+      2: Vérifier que le produit n'est pas dans des commandes actives (PENDING/CONFIRMED/PROCESSING)
+      3: Passer isDeleted à true + deletedAt
+      4: Décrémenter managerProfile.totalProducts et activeProducts si produit était actif
+      5: Retirer le produit de tous les paniers actifs (supprimer CartItem)
+      6: Invalider le cache
+      7: Émettre WebSocket product:deleted sur la room company
+    restauration: Non disponible — le soft delete est définitif côté manager
+    admin: Peut voir les produits soft-deletés mais ne peut pas les restaurer
+
+  workflow_stock:
+    description: Voir stock-workflow.yaml pour le détail complet
+    points_cles:
+      - stockQuantity et isOutOfStock mis à jour à chaque mouvement
+      - isOutOfStock passe à true si stockQuantity <= 0
+      - isOutOfStock passe à false si stockQuantity > 0 après un RETURN ou IMPORT
+      - lastStockAlertAt évite le spam d'alertes — une alerte max par heure par produit
+
+  cache:
+    cles:
+      - product:{id} — TTL 1800s
+      - products:manager:{managerProfileId} — TTL 900s
+      - products:category:{categoryId} — TTL 1800s
+      - products:featured — TTL 1800s
+      - products:search:{hash} — TTL 300s
+    invalidation:
+      - Toute mutation du produit invalide product:{id}
+      - Toute mutation invalide products:manager:{managerProfileId}
+      - Changement de catégorie invalide products:category:{ancien} et products:category:{nouveau}
+      - Désactivation en cascade invalide products:manager:{id} et products:featured
+
+  websocket:
+    rooms:
+      - company:{managerProfileId} — événements du manager concerné
+      - admins — tous les événements système
+      - role:CLIENT — nouveaux produits et changements de disponibilité
+    evenements_emis:
+      product:created: Nouveau produit créé — émis sur company room + role:CLIENT
+      product:updated: Produit modifié — émis sur company room
+      product:deactivated: Produit désactivé — émis sur company room + role:CLIENT
+      product:deleted: Soft delete — émis sur company room
+      products:bulk_deactivated: Désactivation en cascade — émis sur company room + role:CLIENT
+      product:price_changed: Prix modifié — émis sur role:CLIENT pour alerte panier
+      product:stock_alert: Stock bas — émis sur company room + admins
+
+  securite:
+    guards_par_route:
+      POST /products: JwtAuthGuard + RolesGuard(MANAGER)
+      PATCH /products/:id: JwtAuthGuard + RolesGuard(MANAGER) + OwnershipGuard
+      DELETE /products/:id: JwtAuthGuard + RolesGuard(MANAGER) + OwnershipGuard
+      PATCH /products/:id/status: JwtAuthGuard + RolesGuard(ADMIN)
+      GET /products: Public
+      GET /products/:id: Public
+      GET /manager/products: JwtAuthGuard + RolesGuard(MANAGER)
+    ownership_guard:
+      description: Vérifie que product.managerProfileId === currentUser.managerProfile.id
+      echec: ForbiddenException 403
+
+  implementation_technique:
+    ordre_interne:
+      1: Schéma Prisma déjà défini — vérifier champs manquants selon corrections schema
+      2: ProductsRepository — CRUD + requêtes filtrées par visibilité
+      3: ProductsService — logique métier + cache + calculs
+      4: OwnershipGuard — réutilisable pour PATCH et DELETE
+      5: ProductsController REST + DTOs
+      6: ProductsGateway WebSocket
+      7: Cron promotions expirées
+      8: Branchement CacheWarmingService.registerConfig()

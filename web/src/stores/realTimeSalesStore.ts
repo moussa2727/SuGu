@@ -1,10 +1,9 @@
 /**
  * Store Zustand pour la gestion des ventes temps réel
  */
-
-import { create } from "zustand";
-import { persist, createJSONStorage } from "zustand/middleware";
-import { RealTimeSaleEvent } from "@/src/validators/websocket/realtime-sales.validator";
+import { RealTimeSaleEvent } from '@/src/validators/websocket/realtime-sales.validator';
+import { create } from 'zustand';
+import { persist, createJSONStorage } from 'zustand/middleware';
 
 interface RealTimeSalesState {
   // État de connexion
@@ -14,7 +13,7 @@ interface RealTimeSalesState {
 
   // Room actuelle
   currentRoom: string | null;
-  roomType: "company" | "admin" | null;
+  roomType: 'company' | 'admin' | null;
 
   // Événements temps réel
   realTimeEvents: RealTimeSaleEvent[];
@@ -34,10 +33,10 @@ interface RealTimeSalesState {
   setConnecting: (connecting: boolean) => void;
   setError: (error: string | null) => void;
   setCurrentRoom: (room: string | null) => void;
-  setRoomType: (type: "company" | "admin" | null) => void;
+  setRoomType: (type: 'company' | 'admin' | null) => void;
   addRealTimeEvent: (event: RealTimeSaleEvent) => void;
   clearRealTimeEvents: () => void;
-  setSalesStats: (stats: RealTimeSalesState["salesStats"]) => void;
+  setSalesStats: (stats: RealTimeSalesState['salesStats']) => void;
   reset: () => void;
 }
 
@@ -53,43 +52,52 @@ const initialState = {
 
 export const useRealTimeSalesStore = create<RealTimeSalesState>()(
   persist(
-    (set) => ({
+    set => ({
       ...initialState,
 
-      setConnected: (isConnected) =>
+      setConnected: isConnected =>
         set({ isConnected, error: isConnected ? null : initialState.error }),
 
-      setConnecting: (isConnecting) => set({ isConnecting }),
+      setConnecting: isConnecting => set({ isConnecting }),
 
-      setError: (error) => set({ error }),
+      setError: error => set({ error }),
 
-      setCurrentRoom: (room) => set({ currentRoom: room }),
+      setCurrentRoom: room => set({ currentRoom: room }),
 
-      setRoomType: (type) => set({ roomType: type }),
+      setRoomType: type => set({ roomType: type }),
 
-      addRealTimeEvent: (event) =>
-        set((state) => ({
+      addRealTimeEvent: event =>
+        set(state => ({
           realTimeEvents: [event, ...state.realTimeEvents],
         })),
 
       clearRealTimeEvents: () => set({ realTimeEvents: [] }),
 
-      setSalesStats: (stats) => set({ salesStats: stats }),
+      setSalesStats: stats => set({ salesStats: stats }),
 
       reset: () => set(initialState),
     }),
     {
-      name: "realtime-sales-storage",
-      storage: createJSONStorage(() => localStorage),
-      partialize: (state) => ({
+      name: 'realtime-sales-storage',
+      storage: createJSONStorage(() => {
+        if (typeof window !== 'undefined') {
+          return localStorage;
+        }
+        return {
+          getItem: () => null,
+          setItem: () => {},
+          removeItem: () => {},
+        };
+      }),
+      partialize: state => ({
         // Ne persister que les données essentielles
         currentRoom: state.currentRoom,
         roomType: state.roomType,
         realTimeEvents: state.realTimeEvents.slice(-50), // Garder seulement les 50 derniers événements
         salesStats: state.salesStats,
       }),
-    },
-  ),
+    }
+  )
 );
 
 // Hook helper pour accéder au store
@@ -103,8 +111,8 @@ export function useRealTimeSalesStoreHook() {
     // Getters dérivés
     hasEvents: store.realTimeEvents.length > 0,
     eventsCount: store.realTimeEvents.length,
-    isConnectedToCompany: store.roomType === "company",
-    isConnectedToAdmin: store.roomType === "admin",
+    isConnectedToCompany: store.roomType === 'company',
+    isConnectedToAdmin: store.roomType === 'admin',
 
     // Getters pour les statistiques
     totalSalesToday: store.salesStats?.todaySales || 0,

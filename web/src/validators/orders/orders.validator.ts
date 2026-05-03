@@ -1,21 +1,21 @@
-import { z } from "zod";
-import { OrderStatus, PaymentStatus } from "@/src/types/orders.types";
+import { OrderStatus, PaymentStatus } from '@/src/types/orders.types';
+import { z } from 'zod';
 
 /**
  * Schéma pour un article de commande
  * Basé sur le CreateOrderItemDto du backend - CORRESPONDANCE STRICTE
  */
 const orderItemSchema = z.object({
-  productId: z.string().uuid("ID du produit invalide"),
+  productId: z.string().uuid('ID du produit invalide'),
 
-  productName: z.string().min(1, "Le nom du produit est requis"),
+  productName: z.string().min(1, 'Le nom du produit est requis'),
 
-  unitPrice: z.number().min(0, "Le prix unitaire ne peut pas être négatif"),
+  unitPrice: z.number().min(0, 'Le prix unitaire ne peut pas être négatif'),
 
   quantity: z
     .number()
-    .int("La quantité doit être un entier")
-    .min(1, "La quantité doit être au moins 1"),
+    .int('La quantité doit être un entier')
+    .min(1, 'La quantité doit être au moins 1'),
 });
 
 /**
@@ -23,20 +23,20 @@ const orderItemSchema = z.object({
  * Basé sur le CreateOrderDto du backend - CORRESPONDANCE STRICTE
  */
 export const createOrderSchema = z.object({
-  clientId: z.string().uuid("ID du client invalide"),
+  clientId: z.string().uuid('ID du client invalide'),
 
-  clientName: z.string().min(1, "Le nom du client est requis"),
+  clientName: z.string().min(1, 'Le nom du client est requis'),
 
-  clientPhone: z.string().min(1, "Le téléphone du client est requis"),
+  clientPhone: z.string().min(1, 'Le téléphone du client est requis'),
 
-  clientEmail: z.string().email("Email du client invalide"),
+  clientEmail: z.string().email('Email du client invalide'),
 
   shippingCost: z
     .number()
-    .min(0, "Les frais de livraison ne peuvent pas être négatifs")
+    .min(0, 'Les frais de livraison ne peuvent pas être négatifs')
     .optional(),
 
-  discount: z.number().min(0, "La remise ne peut pas être négative").optional(),
+  discount: z.number().min(0, 'La remise ne peut pas être négative').optional(),
 
   orderStatus: z.nativeEnum(OrderStatus).optional(),
 
@@ -44,7 +44,7 @@ export const createOrderSchema = z.object({
 
   items: z
     .array(orderItemSchema)
-    .min(1, "La commande doit contenir au moins un article"),
+    .min(1, 'La commande doit contenir au moins un article'),
 });
 
 /**
@@ -57,20 +57,20 @@ export type CreateOrderInput = z.infer<typeof createOrderSchema>;
  * Basé sur le UpdateOrderDto du backend - CORRESPONDANCE STRICTE
  */
 export const updateOrderSchema = z.object({
-  id: z.string().uuid("ID de commande invalide").optional(),
+  id: z.string().uuid('ID de commande invalide').optional(),
 
   clientName: z.string().optional(),
 
   clientPhone: z.string().optional(),
 
-  clientEmail: z.string().email("Email invalide").optional(),
+  clientEmail: z.string().email('Email invalide').optional(),
 
   shippingCost: z
     .number()
-    .min(0, "Les frais de livraison ne peuvent pas être négatifs")
+    .min(0, 'Les frais de livraison ne peuvent pas être négatifs')
     .optional(),
 
-  discount: z.number().min(0, "La remise ne peut pas être négative").optional(),
+  discount: z.number().min(0, 'La remise ne peut pas être négative').optional(),
 
   orderStatus: z.nativeEnum(OrderStatus).optional(),
 
@@ -89,7 +89,7 @@ export type UpdateOrderInput = z.infer<typeof updateOrderSchema>;
 export const orderQuerySchema = z.object({
   page: z.coerce.number().min(1).default(1).optional(),
   limit: z.coerce.number().min(1).max(100).default(10).optional(),
-  clientId: z.string().uuid("ID du client invalide").optional(),
+  clientId: z.string().uuid('ID du client invalide').optional(),
   orderStatus: z.nativeEnum(OrderStatus).optional(),
   paymentStatus: z.nativeEnum(PaymentStatus).optional(),
 });

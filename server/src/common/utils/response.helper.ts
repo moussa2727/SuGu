@@ -285,11 +285,7 @@ export class ResponseHelper {
       message,
       data: {
         user: user,
-        tokens: tokens as {
-          accessToken: string;
-          refreshToken: string;
-          expiresIn: number;
-        },
+        tokens: tokens,
       },
       timestamp: new Date().toISOString(),
       path: path || '',

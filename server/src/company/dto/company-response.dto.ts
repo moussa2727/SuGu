@@ -43,11 +43,35 @@ export class CompanyResponseDto {
   @ApiPropertyOptional({ example: 'uuid' })
   verifiedBy?: string;
 
-  @ApiProperty({ example: 0 })
+  @ApiProperty({
+    example: 5.0,
+    description: 'Taux de commission personnalisé (%)',
+  })
+  commissionRate!: number;
+
+  @ApiProperty({ example: true, description: 'Compte manager actif' })
+  isActive!: boolean;
+
+  @ApiProperty({ example: true, description: 'Company active' })
+  companyIsActive!: boolean;
+
+  @ApiProperty({ example: 10 })
   totalProducts!: number;
 
-  @ApiProperty({ example: 0 })
+  @ApiProperty({ example: 8 })
   activeProducts!: number;
+
+  @ApiProperty({
+    example: 4.2,
+    description: 'Note moyenne company (moyenne des moyennes produits)',
+  })
+  averageRating!: number;
+
+  @ApiProperty({
+    example: 7,
+    description: 'Nombre de produits ayant au moins 1 avis',
+  })
+  ratedProductCount!: number;
 
   @ApiProperty({ example: '2024-01-01T00:00:00Z' })
   createdAt!: Date;
@@ -78,10 +102,13 @@ export class CompanyStatsDto {
   @ApiProperty({ example: 10 })
   totalProducts!: number;
 
-  @ApiProperty({ example: 5 })
+  @ApiProperty({ example: 8 })
   activeProducts!: number;
 
-  @ApiProperty({ example: 3 })
+  @ApiProperty({
+    example: 2,
+    description: 'Produits en stock bas (au-dessus de 0 mais sous le seuil)',
+  })
   lowStockProducts!: number;
 
   @ApiProperty({ example: 1 })

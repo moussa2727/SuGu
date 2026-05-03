@@ -2,11 +2,10 @@
  * Hook de gestion des notifications
  * Intégration avec Zustand store et validation Zod
  */
-
-import { useCallback, useState } from "react";
-import { notificationsService } from "@/src/services/notifications.service";
-import { useNotificationsStore } from "@/src/stores/notificationsStore";
-import { useAuthStore } from "@/src/stores/authStore";
+import { useCallback, useState } from 'react';
+import { notificationsService } from '@/src/services/notifications.service';
+import { useAuthStore } from '@/src/stores/authStore';
+import { useNotificationsStore } from '@/src/stores/notificationsStore';
 import {
   CreateNotificationData,
   MarkReadData,
@@ -14,23 +13,23 @@ import {
   NotificationResponse,
   NotificationListResponse,
   NotificationPreferences,
-} from "@/src/types/notifications.types";
+} from '@/src/types/notifications.types';
 import {
   createNotificationSchema,
   markReadSchema,
   notificationQuerySchema,
-} from "@/src/validators/notifications";
-import { ZodError } from "zod";
+} from '@/src/validators/notifications';
+import { ZodError } from 'zod';
 
 // ============================================================================
 // Helper pour formater les erreurs Zod
 // ============================================================================
 
 function formatZodErrors(
-  error: ZodError,
+  error: ZodError
 ): Array<{ path: string; message: string }> {
-  return error.issues.map((issue) => ({
-    path: issue.path.join("."),
+  return error.issues.map(issue => ({
+    path: issue.path.join('.'),
     message: issue.message,
   }));
 }
@@ -52,8 +51,8 @@ export function useNotifications() {
   const [error, setError] = useState<string | null>(null);
 
   const isAuthenticated = !!user;
-  const isAdmin = user?.role === "ADMIN";
-  const isManager = user?.role === "MANAGER";
+  const isAdmin = user?.role === 'ADMIN';
+  const isManager = user?.role === 'MANAGER';
   const canManageNotifications = isAdmin || isManager;
 
   const clearError = useCallback(() => {
@@ -65,10 +64,10 @@ export function useNotifications() {
   // -------------------------------------------------------------------------
   const createNotification = useCallback(
     async (
-      data: CreateNotificationData,
+      data: CreateNotificationData
     ): Promise<MutationResult<NotificationResponse>> => {
       if (!canManageNotifications) {
-        return { error: "Accès réservé aux administrateurs et gestionnaires" };
+        return { error: 'Accès réservé aux administrateurs et gestionnaires' };
       }
 
       setIsLoading(true);
@@ -79,17 +78,17 @@ export function useNotifications() {
 
         if (!validationResult.success) {
           return {
-            error: "Données de création invalides",
+            error: 'Données de création invalides',
             validationErrors: formatZodErrors(validationResult.error),
           };
         }
 
         const response = await notificationsService.createNotification(
-          validationResult.data,
+          validationResult.data
         );
 
         if (!response.success) {
-          setError(response.error?.message || "Erreur lors de la création");
+          setError(response.error?.message || 'Erreur lors de la création');
           return { error: response.error?.message };
         }
 
@@ -99,14 +98,14 @@ export function useNotifications() {
 
         return { data: response.data };
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Erreur inconnue";
+        const message = err instanceof Error ? err.message : 'Erreur inconnue';
         setError(message);
         return { error: message };
       } finally {
         setIsLoading(false);
       }
     },
-    [canManageNotifications, store, clearError],
+    [canManageNotifications, store, clearError]
   );
 
   // -------------------------------------------------------------------------
@@ -114,10 +113,10 @@ export function useNotifications() {
   // -------------------------------------------------------------------------
   const fetchNotifications = useCallback(
     async (
-      query?: NotificationQuery,
+      query?: NotificationQuery
     ): Promise<MutationResult<NotificationListResponse>> => {
       if (!canManageNotifications) {
-        return { error: "Accès réservé aux administrateurs et gestionnaires" };
+        return { error: 'Accès réservé aux administrateurs et gestionnaires' };
       }
 
       setIsLoading(true);
@@ -128,17 +127,17 @@ export function useNotifications() {
 
         if (!validationResult.success) {
           return {
-            error: "Paramètres de requête invalides",
+            error: 'Paramètres de requête invalides',
             validationErrors: formatZodErrors(validationResult.error),
           };
         }
 
         const response = await notificationsService.getAllNotifications(
-          validationResult.data,
+          validationResult.data
         );
 
         if (!response.success) {
-          setError(response.error?.message || "Erreur lors de la récupération");
+          setError(response.error?.message || 'Erreur lors de la récupération');
           return { error: response.error?.message };
         }
 
@@ -148,14 +147,14 @@ export function useNotifications() {
 
         return { data: response.data };
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Erreur inconnue";
+        const message = err instanceof Error ? err.message : 'Erreur inconnue';
         setError(message);
         return { error: message };
       } finally {
         setIsLoading(false);
       }
     },
-    [canManageNotifications, store, clearError],
+    [canManageNotifications, store, clearError]
   );
 
   // -------------------------------------------------------------------------
@@ -163,11 +162,11 @@ export function useNotifications() {
   // -------------------------------------------------------------------------
   const getMyNotifications = useCallback(
     async (
-      query?: NotificationQuery,
+      query?: NotificationQuery
     ): Promise<MutationResult<NotificationListResponse>> => {
       if (!isAuthenticated) {
         return {
-          error: "Vous devez être connecté pour voir vos notifications",
+          error: 'Vous devez être connecté pour voir vos notifications',
         };
       }
 
@@ -178,7 +177,7 @@ export function useNotifications() {
         const response = await notificationsService.getMyNotifications(query);
 
         if (!response.success) {
-          setError(response.error?.message || "Erreur lors de la récupération");
+          setError(response.error?.message || 'Erreur lors de la récupération');
           return { error: response.error?.message };
         }
 
@@ -188,14 +187,14 @@ export function useNotifications() {
 
         return { data: response.data };
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Erreur inconnue";
+        const message = err instanceof Error ? err.message : 'Erreur inconnue';
         setError(message);
         return { error: message };
       } finally {
         setIsLoading(false);
       }
     },
-    [isAuthenticated, store, clearError],
+    [isAuthenticated, store, clearError]
   );
 
   // -------------------------------------------------------------------------
@@ -205,7 +204,7 @@ export function useNotifications() {
     MutationResult<{ count: number }>
   > => {
     if (!isAuthenticated) {
-      return { error: "Vous devez être connecté" };
+      return { error: 'Vous devez être connecté' };
     }
 
     setIsLoading(true);
@@ -215,7 +214,7 @@ export function useNotifications() {
       const response = await notificationsService.getUnreadCount();
 
       if (!response.success) {
-        setError(response.error?.message || "Erreur lors de la récupération");
+        setError(response.error?.message || 'Erreur lors de la récupération');
         return { error: response.error?.message };
       }
 
@@ -225,7 +224,7 @@ export function useNotifications() {
 
       return { data: response.data };
     } catch (err) {
-      const message = err instanceof Error ? err.message : "Erreur inconnue";
+      const message = err instanceof Error ? err.message : 'Erreur inconnue';
       setError(message);
       return { error: message };
     } finally {
@@ -239,7 +238,7 @@ export function useNotifications() {
   const markAsRead = useCallback(
     async (data: MarkReadData): Promise<MutationResult<void>> => {
       if (!isAuthenticated) {
-        return { error: "Vous devez être connecté" };
+        return { error: 'Vous devez être connecté' };
       }
 
       setIsLoading(true);
@@ -250,17 +249,18 @@ export function useNotifications() {
 
         if (!validationResult.success) {
           return {
-            error: "Données invalides",
+            error: 'Données invalides',
             validationErrors: formatZodErrors(validationResult.error),
           };
         }
 
         const response = await notificationsService.markAsRead(
-          validationResult.data,
+          data.notificationId || '',
+          { all: data.all }
         );
 
         if (!response.success) {
-          setError(response.error?.message || "Erreur lors du marquage");
+          setError(response.error?.message || 'Erreur lors du marquage');
           return { error: response.error?.message };
         }
 
@@ -272,14 +272,14 @@ export function useNotifications() {
 
         return {};
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Erreur inconnue";
+        const message = err instanceof Error ? err.message : 'Erreur inconnue';
         setError(message);
         return { error: message };
       } finally {
         setIsLoading(false);
       }
     },
-    [isAuthenticated, store, clearError],
+    [isAuthenticated, store, clearError]
   );
 
   // -------------------------------------------------------------------------
@@ -287,7 +287,7 @@ export function useNotifications() {
   // -------------------------------------------------------------------------
   const markAllAsRead = useCallback(async (): Promise<MutationResult<void>> => {
     if (!isAuthenticated) {
-      return { error: "Vous devez être connecté" };
+      return { error: 'Vous devez être connecté' };
     }
 
     setIsLoading(true);
@@ -297,7 +297,7 @@ export function useNotifications() {
       const response = await notificationsService.markAllAsRead();
 
       if (!response.success) {
-        setError(response.error?.message || "Erreur lors du marquage");
+        setError(response.error?.message || 'Erreur lors du marquage');
         return { error: response.error?.message };
       }
 
@@ -305,7 +305,7 @@ export function useNotifications() {
 
       return {};
     } catch (err) {
-      const message = err instanceof Error ? err.message : "Erreur inconnue";
+      const message = err instanceof Error ? err.message : 'Erreur inconnue';
       setError(message);
       return { error: message };
     } finally {
@@ -319,7 +319,7 @@ export function useNotifications() {
   const deleteNotification = useCallback(
     async (id: string): Promise<MutationResult<void>> => {
       if (!isAuthenticated) {
-        return { error: "Vous devez être connecté" };
+        return { error: 'Vous devez être connecté' };
       }
 
       setIsLoading(true);
@@ -329,7 +329,7 @@ export function useNotifications() {
         const response = await notificationsService.deleteNotification(id);
 
         if (!response.success) {
-          setError(response.error?.message || "Erreur lors de la suppression");
+          setError(response.error?.message || 'Erreur lors de la suppression');
           return { error: response.error?.message };
         }
 
@@ -337,14 +337,14 @@ export function useNotifications() {
 
         return {};
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Erreur inconnue";
+        const message = err instanceof Error ? err.message : 'Erreur inconnue';
         setError(message);
         return { error: message };
       } finally {
         setIsLoading(false);
       }
     },
-    [isAuthenticated, store, clearError],
+    [isAuthenticated, store, clearError]
   );
 
   // -------------------------------------------------------------------------
@@ -354,7 +354,7 @@ export function useNotifications() {
     MutationResult<NotificationPreferences>
   > => {
     if (!isAuthenticated) {
-      return { error: "Vous devez être connecté" };
+      return { error: 'Vous devez être connecté' };
     }
 
     setIsLoading(true);
@@ -364,7 +364,7 @@ export function useNotifications() {
       const response = await notificationsService.getPreferences();
 
       if (!response.success) {
-        setError(response.error?.message || "Erreur lors de la récupération");
+        setError(response.error?.message || 'Erreur lors de la récupération');
         return { error: response.error?.message };
       }
 
@@ -374,7 +374,7 @@ export function useNotifications() {
 
       return { data: response.data };
     } catch (err) {
-      const message = err instanceof Error ? err.message : "Erreur inconnue";
+      const message = err instanceof Error ? err.message : 'Erreur inconnue';
       setError(message);
       return { error: message };
     } finally {
@@ -387,10 +387,10 @@ export function useNotifications() {
   // -------------------------------------------------------------------------
   const updatePreferences = useCallback(
     async (
-      data: Partial<NotificationPreferences>,
+      data: Partial<NotificationPreferences>
     ): Promise<MutationResult<NotificationPreferences>> => {
       if (!isAuthenticated) {
-        return { error: "Vous devez être connecté" };
+        return { error: 'Vous devez être connecté' };
       }
 
       setIsLoading(true);
@@ -400,7 +400,7 @@ export function useNotifications() {
         const response = await notificationsService.updatePreferences(data);
 
         if (!response.success) {
-          setError(response.error?.message || "Erreur lors de la mise à jour");
+          setError(response.error?.message || 'Erreur lors de la mise à jour');
           return { error: response.error?.message };
         }
 
@@ -410,14 +410,14 @@ export function useNotifications() {
 
         return { data: response.data };
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Erreur inconnue";
+        const message = err instanceof Error ? err.message : 'Erreur inconnue';
         setError(message);
         return { error: message };
       } finally {
         setIsLoading(false);
       }
     },
-    [isAuthenticated, store, clearError],
+    [isAuthenticated, store, clearError]
   );
 
   return {

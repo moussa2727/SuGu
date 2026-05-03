@@ -243,7 +243,7 @@ export const reviewTemplate = (data: ReviewTemplateData): string => `
     </style>
 </head>
 <body>
-    <div class="watermark">LOGITRACK</div>
+    <div class="watermark">SuGu</div>
     <div class="container">
         <div class="header">
             <h1>Rapport d'Avis</h1>
@@ -391,7 +391,7 @@ export const reviewTemplate = (data: ReviewTemplateData): string => `
 
         <div class="footer">
             <p>Généré le ${new Date().toLocaleDateString('fr-FR')} à ${new Date().toLocaleTimeString('fr-FR')}</p>
-            <p>Avis LogiTrack - ${data.company.name}</p>
+            <p>Avis SuGu - ${data.company.name}</p>
             <p>Pour toute question, contactez-nous à ${data.company.email}</p>
         </div>
     </div>

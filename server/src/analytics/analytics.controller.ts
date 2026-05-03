@@ -1,19 +1,22 @@
-import { Controller, Get, Query, UseGuards } from '@nestjs/common';
+import { Controller, Get, Query, UseGuards, Param, Post } from '@nestjs/common';
 import {
   ApiBearerAuth,
   ApiOperation,
   ApiResponse,
   ApiTags,
   ApiQuery,
+  ApiParam,
 } from '@nestjs/swagger';
-import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
-import { RolesGuard } from '../common/guards/roles.guard';
-import { Roles } from '../common/decorators/roles.decorator';
+import { JwtAuthGuard } from '@/common/guards/jwt-auth.guard';
+import { RolesGuard } from '@/common/guards/roles.guard';
+import { Roles } from '@/common/decorators/roles.decorator';
 import { UserRole } from '@prisma/client';
 import {
   AnalyticsService,
   DashboardStats,
   SalesReport,
+  ManagerDashboardStats,
+  RevenueCalculation,
 } from './analytics.service';
 
 @ApiTags('Analytics')
@@ -67,5 +70,86 @@ export class AnalyticsController {
   @ApiResponse({ status: 200, description: 'Stats par manager' })
   async getManagerStats() {
     return this.analyticsService.getManagerStats();
+  }
+
+  // ==================== MANAGER DASHBOARD ====================
+
+  @Get('manager/dashboard/:managerId')
+  @Roles(UserRole.MANAGER, UserRole.ADMIN)
+  @ApiOperation({ summary: 'Dashboard du manager' })
+  @ApiParam({ name: 'managerId', description: 'ID du manager' })
+  @ApiResponse({
+    status: 200,
+    description: 'Dashboard manager',
+    schema: { type: 'object' },
+  })
+  async getManagerDashboard(
+    @Param('managerId') managerId: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+  ): Promise<ManagerDashboardStats> {
+    const period =
+      from && to
+        ? {
+            from: new Date(from),
+            to: new Date(to),
+          }
+        : undefined;
+
+    return this.analyticsService.getManagerDashboard(managerId, period);
+  }
+
+  @Get('manager/revenue/:managerId')
+  @Roles(UserRole.MANAGER, UserRole.ADMIN)
+  @ApiOperation({
+    summary: 'Calculs clés du manager (CA, panier moyen, conversion)',
+  })
+  @ApiParam({ name: 'managerId', description: 'ID du manager' })
+  @ApiResponse({
+    status: 200,
+    description: 'Calculs clés',
+    schema: { type: 'object' },
+  })
+  async getRevenueCalculation(
+    @Param('managerId') managerId: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+  ): Promise<RevenueCalculation> {
+    const period =
+      from && to
+        ? {
+            from: new Date(from),
+            to: new Date(to),
+          }
+        : undefined;
+
+    return this.analyticsService.getRevenueCalculation(managerId, period);
+  }
+
+  @Post('manager/export/:managerId')
+  @Roles(UserRole.MANAGER, UserRole.ADMIN)
+  @ApiOperation({ summary: 'Exporter les données du manager (PDF/CSV)' })
+  @ApiParam({ name: 'managerId', description: 'ID du manager' })
+  @ApiResponse({ status: 200, description: "ID du job d'export" })
+  async exportManagerData(
+    @Param('managerId') managerId: string,
+    @Query('format') format: 'PDF' | 'CSV',
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+  ): Promise<{ jobId: string }> {
+    const period =
+      from && to
+        ? {
+            from: new Date(from),
+            to: new Date(to),
+          }
+        : undefined;
+
+    const jobId = await this.analyticsService.exportManagerData(
+      managerId,
+      format,
+      period,
+    );
+    return { jobId };
   }
 }

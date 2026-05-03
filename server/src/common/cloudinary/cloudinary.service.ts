@@ -99,7 +99,7 @@ export class CloudinaryService {
     options?: CloudinaryUploadOptions,
   ): Promise<CloudinaryUploadResult> {
     try {
-      const baseUploadFolder = 'uploads';
+      const baseUploadFolder = 'uploads/SuGu/';
       const requestedFolder = options?.folder || 'documents';
       const folder = requestedFolder.startsWith(`${baseUploadFolder}/`)
         ? requestedFolder
@@ -122,9 +122,13 @@ export class CloudinaryService {
             },
             (error, result) => {
               if (error) {
-                reject(error as Error);
+                reject(
+                  new Error(
+                    `Cloudinary upload failed: ${error instanceof Error ? error.message : JSON.stringify(error)}`,
+                  ),
+                );
               } else if (result) {
-                resolve(result as CloudinaryUploadResponse);
+                resolve(result);
               } else {
                 reject(new Error('No result from Cloudinary'));
               }
@@ -154,16 +158,15 @@ export class CloudinaryService {
       };
     } catch (error) {
       this.logger.error('Erreur upload');
-      throw error;
+      throw error instanceof Error ? error : new Error(String(error));
     }
   }
 
   /**
    * Résout intelligemment l'URL d'une image :
-   * - URL complète (http/https)   → retournée telle quelle
-   * - /images/...                 → chemin relatif (servi par frontend /public)
-   * - /uploads/...                → préfixé BASE_URL (backend static)
-   * - public_id Cloudinary        → URL Cloudinary (fetch_format évite le .auto)
+   * - URL complète (http/https)   -> retournée telle quelle
+   * - /images/...                 -> chemin relatif (servi par frontend /public)
+   * - public_id Cloudinary        -> URL Cloudinary (fetch_format évite le .auto)
    */
   getFileUrl(
     imagePath: string,
@@ -177,28 +180,18 @@ export class CloudinaryService {
       return '';
     }
 
-    // Déjà une URL complète → tel quel
+    // Déjà une URL complète -> tel quel
     if (imagePath.startsWith('http://') || imagePath.startsWith('https://')) {
       return imagePath;
     }
 
-    // Images statiques frontend (/images/...) → chemin relatif
-    // Servies par Vite depuis /public — le backend n'est pas impliqué
+    // Images statiques frontend (/images/...) -> chemin relatif
+    // Servies par Vite depuis /public -- le backend n'est pas impliqué
     if (imagePath.startsWith('/images/')) {
       return imagePath;
     }
 
-    // Fichiers uploadés locaux (/uploads/...) → préfixés BASE_URL backend
-    if (imagePath.startsWith('/uploads/')) {
-      const baseUrl = this.configService.get<string>(
-        'BASE_URL',
-        'http://localhost:10000',
-      );
-      const cleanBase = baseUrl.endsWith('/') ? baseUrl.slice(0, -1) : baseUrl;
-      return `${cleanBase}${imagePath}`;
-    }
-
-    // Public ID Cloudinary → URL Cloudinary
+    // Public ID Cloudinary -> URL Cloudinary
     // fetch_format au lieu de format pour éviter "algerie.png.auto"
     return cloudinary.url(imagePath, {
       secure: true,
@@ -246,7 +239,7 @@ export class CloudinaryService {
     try {
       const response = (await cloudinary.api.resources({
         type: 'upload',
-        prefix: 'dest-',
+        prefix: 'uploads/SuGu/',
         max_results: 500,
       })) as CloudinaryResourcesResponse;
 

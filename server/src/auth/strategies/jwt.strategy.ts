@@ -4,8 +4,8 @@ import { Injectable, UnauthorizedException, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Request } from 'express';
 import { TokenPayload } from '../dto';
-import { UsersService } from '../../users/users.service';
-import { CurrentUser } from '../../interfaces/current-user.interface';
+import { UsersService } from '@/users/users.service';
+import { CurrentUser } from '@/interfaces/current-user.interface';
 
 @Injectable()
 export class JwtStrategy extends PassportStrategy(Strategy) {
@@ -72,7 +72,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
         loginCount: user.loginCount,
         createdAt: user.createdAt,
         updatedAt: user.updatedAt,
-      } as CurrentUser;
+      };
     } catch (error) {
       const duration = Date.now() - startTime;
       this.logger.error(`GET /api/user/profile -> 500 (${duration}ms)`);

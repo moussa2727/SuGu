@@ -35,7 +35,6 @@ export class QueueService {
   constructor(
     @InjectQueue('email') private emailQueue: Queue,
     @InjectQueue('notifications') private notificationsQueue: Queue,
-    @InjectQueue('payment') private paymentQueue: Queue,
     @InjectQueue('analytics') private analyticsQueue: Queue,
     @InjectQueue('reviews') private reviewsQueue: Queue,
     @InjectQueue('backup') private backupQueue: Queue,
@@ -302,13 +301,7 @@ export class QueueService {
       return cached;
     }
 
-    const queueNames = [
-      'email',
-      'notifications',
-      'payment',
-      'analytics',
-      'reviews',
-    ];
+    const queueNames = ['email', 'notifications', 'analytics', 'reviews'];
 
     const queueStatus = await Promise.all(
       queueNames.map(async (name) => {
@@ -449,13 +442,7 @@ export class QueueService {
     }
 
     const queues: QueueStatistics[] = [];
-    const queueNames = [
-      'email',
-      'notifications',
-      'payment',
-      'analytics',
-      'reviews',
-    ];
+    const queueNames = ['email', 'notifications', 'analytics', 'reviews'];
 
     for (const queueName of queueNames) {
       const queue = this.getQueue(queueName);
@@ -520,7 +507,7 @@ export class QueueService {
           id: job.id || '',
           name: job.name,
           data: job.data as Record<string, unknown>,
-          opts: job.opts as unknown,
+          opts: job.opts,
           progress: progressValue,
           processedOn: job.processedOn,
           finishedOn: job.finishedOn,
@@ -546,6 +533,33 @@ export class QueueService {
       this.logger.error(`Error getting stats for queue ${name}:`, error);
       return null;
     }
+  }
+
+  // ==================== GENERIC JOB METHOD ====================
+
+  async addJob(
+    queueName: string,
+    jobData: Record<string, unknown>,
+    options?: {
+      delay?: number;
+      priority?: number;
+      attempts?: number;
+    },
+  ): Promise<string> {
+    const queue = this.getQueue(queueName);
+    if (!queue) {
+      throw new Error(`Queue ${queueName} not found`);
+    }
+
+    const job = await queue.add('generic-job', jobData, {
+      delay: options?.delay,
+      priority: options?.priority || 2,
+      attempts: options?.attempts || 3,
+      backoff: { type: 'exponential', delay: 5000 },
+    });
+
+    this.logger.log(`Generic job ajouté à ${queueName}`);
+    return job.id?.toString() || '';
   }
 
   // ==================== UTILS ====================
@@ -645,7 +659,6 @@ export class QueueService {
     const queues: Record<string, Queue> = {
       email: this.emailQueue,
       notifications: this.notificationsQueue,
-      payment: this.paymentQueue,
       analytics: this.analyticsQueue,
       reviews: this.reviewsQueue,
       backup: this.backupQueue,

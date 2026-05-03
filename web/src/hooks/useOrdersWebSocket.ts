@@ -1,19 +1,19 @@
-import { useCallback } from "react";
-import { useWebSocket } from "./useWebSocket";
+import { useCallback } from 'react';
+import {
+  OrderUpdatedEvent,
+  OrderStatusChangedEvent,
+  OrderCreatedEvent,
+  OrderDeletedEvent,
+} from '@/src/types/websocket.types';
 import {
   UpdateOrderPayload,
   UpdateOrderStatusPayload,
   UpdateOrderPaymentStatusPayload,
   updateOrderPayloadSchema,
   updateOrderStatusPayloadSchema,
-} from "@/src/validators/websocket/orders.validator";
-import {
-  OrderUpdatedEvent,
-  OrderStatusChangedEvent,
-  OrderCreatedEvent,
-  OrderDeletedEvent,
-} from "@/src/types/websocket.types";
-import { updatePaymentStatusPayloadSchema } from "@/src/validators/websocket/payments.validator";
+  updateOrderPaymentStatusPayloadSchema,
+} from '@/src/validators/websocket/orders.validator';
+import { useWebSocket } from './useWebSocket';
 
 /**
  * Hook spécialisé pour les opérations WebSocket sur les commandes
@@ -37,9 +37,9 @@ export const useOrdersWebSocket = () => {
   const updateOrder = useCallback(
     (payload: UpdateOrderPayload) => {
       const validated = updateOrderPayloadSchema.parse(payload);
-      emit("updateOrder", validated);
+      emit('updateOrder', validated);
     },
-    [emit],
+    [emit]
   );
 
   /**
@@ -48,9 +48,9 @@ export const useOrdersWebSocket = () => {
   const updateOrderStatus = useCallback(
     (payload: UpdateOrderStatusPayload) => {
       const validated = updateOrderStatusPayloadSchema.parse(payload);
-      emit("updateOrderStatus", validated);
+      emit('updateOrderStatus', validated);
     },
-    [emit],
+    [emit]
   );
 
   /**
@@ -58,10 +58,10 @@ export const useOrdersWebSocket = () => {
    */
   const updatePaymentStatus = useCallback(
     (payload: UpdateOrderPaymentStatusPayload) => {
-      const validated = updatePaymentStatusPayloadSchema.parse(payload);
-      emit("updatePaymentStatus", validated);
+      const validated = updateOrderPaymentStatusPayloadSchema.parse(payload);
+      emit('updatePaymentStatus', validated);
     },
-    [emit],
+    [emit]
   );
 
   /**
@@ -70,11 +70,11 @@ export const useOrdersWebSocket = () => {
   const subscribeToOrderUpdates = useCallback(
     (
       orderId: string,
-      callback: (event: OrderUpdatedEvent | OrderStatusChangedEvent) => void,
+      callback: (event: OrderUpdatedEvent | OrderStatusChangedEvent) => void
     ) => {
-      return on("orderUpdated", callback as (event: unknown) => void);
+      return on('orderUpdated', callback as (event: unknown) => void);
     },
-    [on],
+    [on]
   );
 
   /**
@@ -82,9 +82,9 @@ export const useOrdersWebSocket = () => {
    */
   const onOrderStatusChanged = useCallback(
     (callback: (event: OrderStatusChangedEvent) => void) => {
-      return on("orderStatusChanged", callback as (event: unknown) => void);
+      return on('orderStatusChanged', callback as (event: unknown) => void);
     },
-    [on],
+    [on]
   );
 
   /**
@@ -92,9 +92,9 @@ export const useOrdersWebSocket = () => {
    */
   const onOrderCreated = useCallback(
     (callback: (event: OrderCreatedEvent) => void) => {
-      return on("orderCreated", callback as (event: unknown) => void);
+      return on('orderCreated', callback as (event: unknown) => void);
     },
-    [on],
+    [on]
   );
 
   /**
@@ -102,9 +102,9 @@ export const useOrdersWebSocket = () => {
    */
   const onOrderDeleted = useCallback(
     (callback: (event: OrderDeletedEvent) => void) => {
-      return on("orderDeleted", callback as (event: unknown) => void);
+      return on('orderDeleted', callback as (event: unknown) => void);
     },
-    [on],
+    [on]
   );
 
   /**
@@ -117,21 +117,21 @@ export const useOrdersWebSocket = () => {
           | OrderCreatedEvent
           | OrderUpdatedEvent
           | OrderStatusChangedEvent
-          | OrderDeletedEvent,
-      ) => void,
+          | OrderDeletedEvent
+      ) => void
     ) => {
       const unsubscribers = [
         onOrderCreated(callback),
         onOrderStatusChanged(callback),
-        on("orderUpdated", callback as (event: unknown) => void),
+        on('orderUpdated', callback as (event: unknown) => void),
         onOrderDeleted(callback),
       ];
 
       return () => {
-        unsubscribers.forEach((unsubscribe) => unsubscribe());
+        unsubscribers.forEach(unsubscribe => unsubscribe());
       };
     },
-    [onOrderCreated, onOrderStatusChanged, on, onOrderDeleted],
+    [onOrderCreated, onOrderStatusChanged, on, onOrderDeleted]
   );
 
   return {

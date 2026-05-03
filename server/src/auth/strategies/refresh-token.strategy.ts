@@ -1,11 +1,22 @@
+// ============================================================================
+// REFRESH TOKEN STRATEGY - Validation des tokens de rafraîchissement
+// ============================================================================
+// Utilisée par: RefreshTokenGuard
+// Vérifie: Refresh token valide, non révoqué, utilisateur existe
+// ============================================================================
+
+import { Injectable, UnauthorizedException, Logger } from '@nestjs/common';
 import { PassportStrategy } from '@nestjs/passport';
 import { ExtractJwt, Strategy } from 'passport-jwt';
-import { Injectable, UnauthorizedException, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Request } from 'express';
-import { TokenPayload } from '../dto';
+
+// Types
+import { TokenPayload } from '../dto/token-payload.dto';
+
+// Repository (réutilisé)
 import { RefreshTokenRepository } from '../../tokens/refresh-token.repository';
-import { CurrentUser } from '../../interfaces/current-user.interface';
+import { UsersRepository } from '../../users/users.repository';
 
 @Injectable()
 export class RefreshTokenStrategy extends PassportStrategy(
@@ -15,78 +26,92 @@ export class RefreshTokenStrategy extends PassportStrategy(
   private readonly logger = new Logger(RefreshTokenStrategy.name);
 
   constructor(
-    private configService: ConfigService,
-    private refreshTokenRepository: RefreshTokenRepository,
+    private readonly configService: ConfigService,
+    private readonly refreshTokenRepository: RefreshTokenRepository,
+    private readonly usersRepository: UsersRepository,
   ) {
     super({
       jwtFromRequest: ExtractJwt.fromExtractors([
-        RefreshTokenStrategy.extractJWTFromCookie,
-        ExtractJwt.fromBodyField('refresh_token'),
+        // Extraction depuis le header Authorization avec préfixe Bearer
         ExtractJwt.fromAuthHeaderAsBearerToken(),
+        // Extraction depuis le cookie httpOnly
+        (request: { cookies?: Record<string, string> }) => {
+          return request?.cookies?.refresh_token || null;
+        },
       ]),
-      secretOrKey: (configService.get<string>('JWT_REFRESH_SECRET') ||
-        process.env.JWT_REFRESH_SECRET) as string,
-      passReqToCallback: true as const,
       ignoreExpiration: false,
+      secretOrKey:
+        configService.get<string>('JWT_REFRESH_SECRET') ||
+        process.env.JWT_REFRESH_SECRET!,
     });
   }
 
-  private static extractJWTFromCookie(this: void, req: Request): string | null {
-    const cookies = req.cookies as { refresh_token?: string } | undefined;
-    if (cookies?.refresh_token) {
-      return cookies.refresh_token;
-    }
-    return null;
-  }
-
-  async validate(req: Request, payload: TokenPayload): Promise<CurrentUser> {
-    const startTime = Date.now();
+  /**
+   * Valide le payload du refresh token
+   * - Vérifie que le token existe en base
+   * - Vérifie qu'il est actif et non expiré
+   * - Vérifie que l'utilisateur existe et est actif
+   */
+  async validate(payload: TokenPayload & { session_id: string }) {
     try {
-      this.logger.log('POST /auth/refresh -> validating token');
+      // Note: Le token brut n'est pas accessible directement dans validate()
+      // La vérification en base est faite dans le guard ou le service
 
-      const cookies = (req.cookies as { refresh_token?: string }) || {};
-      const body = req.body as { refresh_token?: string } | undefined;
-      const refreshToken: string | undefined =
-        body?.refresh_token || cookies.refresh_token;
+      // Vérifier que l'utilisateur existe et est actif
+      const user = await this.usersRepository.findById(payload.sub);
 
-      if (!refreshToken) {
-        const duration = Date.now() - startTime;
+      if (!user) {
         this.logger.warn(
-          `POST /auth/refresh -> 401 (${duration}ms): no refresh token`,
+          `Refresh token validation failed: User ${payload.sub} not found`,
         );
-        throw new UnauthorizedException('Refresh token manquant');
+        throw new UnauthorizedException('Utilisateur non trouvé');
       }
 
-      const tokenDoc =
-        await this.refreshTokenRepository.findValidToken(refreshToken);
-
-      if (!tokenDoc || tokenDoc.userId !== payload.sub) {
-        const duration = Date.now() - startTime;
+      if (!user.isActive) {
         this.logger.warn(
-          `POST /auth/refresh -> 401 (${duration}ms): invalid token`,
+          `Refresh token validation failed: User ${payload.sub} is inactive`,
         );
-        throw new UnauthorizedException('Refresh token invalide');
+        throw new UnauthorizedException('Compte utilisateur désactivé');
       }
 
-      const duration = Date.now() - startTime;
-      this.logger.log(
-        `POST /auth/refresh -> 200 (${duration}ms): token validated`,
-      );
+      if (user.isDeleted) {
+        this.logger.warn(
+          `Refresh token validation failed: User ${payload.sub} is deleted`,
+        );
+        throw new UnauthorizedException('Compte utilisateur supprimé');
+      }
 
+      if (user.logoutUntil && new Date() < user.logoutUntil) {
+        this.logger.warn(
+          `Refresh token validation failed: User ${payload.sub} is suspended`,
+        );
+        throw new UnauthorizedException('Compte temporairement suspendu');
+      }
+
+      // Retourner l'utilisateur pour la suite
       return {
-        id: payload.sub,
-        email: payload.email,
-        role: payload.role,
-        firstName: '', // Non disponible dans le payload JWT
-        lastName: '', // Non disponible dans le payload JWT
-        isActive: true, // Les tokens refresh sont seulement pour les utilisateurs actifs
-        createdAt: new Date(),
-        updatedAt: new Date(),
-      } as CurrentUser;
+        id: user.id,
+        email: user.email,
+        role: user.role,
+        firstName: user.firstName,
+        lastName: user.lastName,
+        phone: user.phone,
+        isActive: user.isActive,
+        logoutUntil: user.logoutUntil,
+        lastLogin: user.lastLogin,
+        loginCount: user.loginCount,
+        createdAt: user.createdAt,
+        updatedAt: user.updatedAt,
+        session_id: payload.session_id,
+      };
     } catch (error) {
-      const duration = Date.now() - startTime;
-      this.logger.error(`POST /auth/refresh -> 500 (${duration}ms)`);
-      throw error;
+      if (error instanceof UnauthorizedException) {
+        throw error;
+      }
+      this.logger.error(
+        `Refresh token validation error: ${(error as Error).message}`,
+      );
+      throw new UnauthorizedException('Refresh token invalide');
     }
   }
 }

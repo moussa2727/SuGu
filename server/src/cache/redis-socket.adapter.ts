@@ -10,20 +10,39 @@ export class RedisSocketAdapter extends IoAdapter {
   private subClient: RedisClientType | null = null;
 
   async connectToRedis(): Promise<void> {
-    const redisUrl = process.env.REDIS_URL!;
+    const redisUrl = process.env.REDIS_URL;
 
-    this.pubClient = createClient({ url: redisUrl });
-    this.subClient = this.pubClient.duplicate();
+    if (!redisUrl) {
+      console.warn(
+        'REDIS_URL not set, WebSocket will work without Redis adapter',
+      );
+      return;
+    }
 
-    if (this.pubClient && this.subClient) {
-      await Promise.all([this.pubClient.connect(), this.subClient.connect()]);
+    try {
+      this.pubClient = createClient({ url: redisUrl });
+      this.subClient = this.pubClient.duplicate();
 
-      this.adapterConstructor = createAdapter(this.pubClient, this.subClient, {
-        requestsTimeout: 5000,
-        publishOnSpecificResponseChannel: true,
-      });
+      if (this.pubClient && this.subClient) {
+        await Promise.all([this.pubClient.connect(), this.subClient.connect()]);
 
-      console.log('Redis Socket.io adapter initialized');
+        this.adapterConstructor = createAdapter(
+          this.pubClient,
+          this.subClient,
+          {
+            requestsTimeout: 5000,
+            publishOnSpecificResponseChannel: true,
+          },
+        );
+
+        console.log('Redis Socket.io adapter initialized');
+      }
+    } catch (error) {
+      console.warn(
+        'Failed to connect to Redis, WebSocket will work without Redis adapter:',
+        error,
+      );
+      this.adapterConstructor = null;
     }
   }
 

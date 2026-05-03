@@ -1,34 +1,44 @@
-// src/auth/auth.service.ts
+// ============================================================================
+// AUTH SERVICE - Version complète avec generateTokens() et toutes les méthodes
+// ============================================================================
+
 import {
   Injectable,
   Logger,
   UnauthorizedException,
   ConflictException,
-  NotFoundException,
   BadRequestException,
+  ForbiddenException,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import * as bcrypt from 'bcrypt';
-import { UserRole, RevocationReason, AuditAction } from '@prisma/client';
+import { RevocationReason, AuditAction, UserRole } from '@prisma/client';
 
-import { UsersService } from '../users/users.service';
-import { UsersRepository } from '../users/users.repository';
-import { RefreshTokenRepository } from '../tokens/refresh-token.repository';
-import { ResetTokenRepository } from '../tokens/reset-token.repository';
-import { AuditService } from '../common/logger/audit.service';
-import { CurrentUser } from '../interfaces/current-user.interface';
+// Repositories (réutilisés)
+import { UsersRepository } from '@/users/users.repository';
+import { RefreshTokenRepository } from '@/tokens/refresh-token.repository';
+import { ResetTokenRepository } from '@/tokens/reset-token.repository';
+
+// Services
+import { AuditService } from '@/common/logger/audit.service';
+import { MailService } from '@/mail/mail.service';
+import { RedisService } from '@/cache/redis.service';
+import { RedisSessionService } from '@/cache/redis-session.service';
+import { PrismaService } from '@/database/prisma.service';
+
+// Types
+import { CurrentUser } from '@/interfaces/current-user.interface';
+import { AuthConstants } from '@/common/constants/auth.constants';
+
+// DTOs
 import { RegisterDto } from './dto';
-import { MailService } from '../mail/mail.service';
-import { AuthConstants } from '../common/constants/auth.constants';
-import { RedisService } from '../cache/redis.service';
-import { RedisSessionService } from '../cache/redis-session.service';
 
 interface LoginResponse {
   access_token: string;
   refresh_token: string;
   token_type: 'Bearer';
-  expires_in: 900;
+  expires_in: number;
   remember_me: boolean;
   user: {
     id: string;
@@ -55,87 +65,138 @@ interface RefreshTokenResponse {
   rememberMe: boolean;
 }
 
+interface TokenResult {
+  access_token: string;
+  refresh_token: string;
+  session_id: string;
+}
+
 @Injectable()
 export class AuthService {
   private readonly logger = new Logger(AuthService.name);
 
   constructor(
-    private readonly usersService: UsersService,
+    // Repositories réutilisés
     private readonly usersRepository: UsersRepository,
-    private readonly jwtService: JwtService,
-    private readonly configService: ConfigService,
     private readonly refreshTokenRepository: RefreshTokenRepository,
     private readonly resetTokenRepository: ResetTokenRepository,
+
+    // Services
+    private readonly jwtService: JwtService,
+    private readonly configService: ConfigService,
     private readonly auditService: AuditService,
     private readonly mailService: MailService,
     private readonly redisService: RedisService,
     private readonly redisSessionService: RedisSessionService,
+    private readonly prisma: PrismaService,
   ) {}
+
+  // ==========================================================================
+  // SECTION 1: MÉTHODES PRIVÉES (HELPERS)
+  // ==========================================================================
 
   private isAdminEmail(email: string): boolean {
     return email === this.configService.get<string>('ADMIN_EMAIL');
   }
 
+  /**
+   * Génère les tokens JWT (access + refresh)
+   */
+  private async generateTokens(
+    userId: string,
+    email: string,
+    role: string,
+  ): Promise<TokenResult> {
+    const payload = { sub: userId, email, role };
+
+    const jwtSecret = this.configService.get<string>('JWT_SECRET');
+    const jwtRefreshSecret =
+      this.configService.get<string>('JWT_REFRESH_SECRET');
+
+    if (!jwtSecret || !jwtRefreshSecret) {
+      this.logger.error('JWT secrets non configurés');
+      throw new Error('Configuration JWT manquante');
+    }
+
+    const session_id = `sess_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
+
+    const [access_token, refresh_token] = await Promise.all([
+      this.jwtService.signAsync(payload, {
+        secret: jwtSecret,
+        expiresIn: AuthConstants.ACCESS_TOKEN_EXPIRATION,
+      }),
+      this.jwtService.signAsync(
+        { ...payload, session_id },
+        {
+          secret: jwtRefreshSecret,
+          expiresIn: AuthConstants.REFRESH_TOKEN_EXPIRATION,
+        },
+      ),
+    ]);
+
+    return { access_token, refresh_token, session_id };
+  }
+
+  // ==========================================================================
+  // SECTION 2: VALIDATION ET LOGIN
+  // ==========================================================================
+
   async validateUser(email: string, password: string): Promise<CurrentUser> {
-    // Vérifier le cache d'abord pour les tentatives de connexion
     const cacheKey = `auth:attempt:${email.toLowerCase()}`;
     const attemptCount = await this.redisService.get<number>(cacheKey);
 
     if (attemptCount && attemptCount > 5) {
-      this.logger.warn(`Too many login attempts for ${email}`);
       throw new UnauthorizedException(
-        'Trop de tentatives de connexion. Veuillez réessayer plus tard.',
+        'Trop de tentatives. Réessayez plus tard.',
       );
     }
 
-    const user = await this.usersService.findByEmail(email);
+    const user = await this.usersRepository.findByEmail(email.toLowerCase());
 
     if (!user) {
-      // Incrémenter le compteur de tentatives
       await this.redisService.set(cacheKey, (attemptCount || 0) + 1, 300);
-      this.logger.warn('Login failed: user not found');
       throw new UnauthorizedException('Identifiants invalides');
     }
 
     if (!user.isActive) {
-      this.logger.warn('Login failed: account disabled');
-      throw new UnauthorizedException(
-        'Compte utilisateur désactivé : Contactez la société',
-      );
+      throw new UnauthorizedException('Compte désactivé');
     }
 
     if (user.logoutUntil && new Date() < user.logoutUntil) {
-      this.logger.warn('Login failed: account temporarily disabled');
-      const date = user.logoutUntil.toLocaleDateString('fr-FR');
-      const time = user.logoutUntil.toLocaleTimeString('fr-FR', {
-        hour: '2-digit',
-        minute: '2-digit',
-      });
       throw new UnauthorizedException(
-        `Compte temporairement désactivé jusqu'au ${date} à ${time}`,
+        `Compte suspendu jusqu'au ${user.logoutUntil.toLocaleDateString()}`,
       );
     }
 
     const isPasswordValid = await bcrypt.compare(password, user.password);
     if (!isPasswordValid) {
-      // Incrémenter le compteur de tentatives
       await this.redisService.set(cacheKey, (attemptCount || 0) + 1, 300);
-      this.logger.warn('Login failed: invalid password');
       throw new UnauthorizedException('Mot de passe incorrect');
     }
 
-    // Réinitialiser le compteur de tentatives en cas de succès
     await this.redisService.del(cacheKey);
-    return user;
+
+    return {
+      id: user.id,
+      email: user.email,
+      role: user.role,
+      firstName: user.firstName,
+      lastName: user.lastName,
+      phone: user.phone,
+      isActive: user.isActive,
+      logoutUntil: user.logoutUntil,
+      lastLogin: user.lastLogin,
+      loginCount: user.loginCount,
+      createdAt: user.createdAt,
+      updatedAt: user.updatedAt,
+    };
   }
 
   async login(
     user: CurrentUser,
     rememberMe: boolean = false,
-    request?: { ip?: string; get?: (header: string) => string | undefined },
+    request?: { ip?: string; userAgent?: string },
   ): Promise<LoginResponse> {
-    this.logger.log('Login successful');
-
     const tokens = await this.generateTokens(user.id, user.email, user.role);
 
     const expiresAt = new Date(
@@ -149,48 +210,42 @@ export class AuthService {
       userId: user.id,
       token: tokens.refresh_token,
       expiresAt,
-      sessionId: tokens.session_id ?? `session_${Date.now()}`,
-      rememberMe: rememberMe,
+      sessionId: tokens.session_id,
+      rememberMe,
+      ipAddress: request?.ip,
+      userAgent: request?.userAgent,
     });
 
-    // Stocker la session dans Redis
-    const sessionId = tokens.session_id ?? `session_${Date.now()}`;
-    await this.redisSessionService.storeSession(sessionId, {
+    await this.redisSessionService.storeSession(tokens.session_id, {
       userId: user.id,
       email: user.email,
       role: user.role,
       isRememberMe: rememberMe,
       ipAddress: request?.ip || '0.0.0.0',
-      userAgent: request?.get?.('User-Agent') || 'Unknown',
+      userAgent: request?.userAgent || 'Unknown',
       lastActivity: Date.now(),
     });
 
     await this.usersRepository.incrementLoginCount(user.id);
     await this.usersRepository.updateLastLogin(user.id);
 
-    const updatedUser = await this.usersService.findById(user.id);
-    if (!updatedUser) {
-      throw new UnauthorizedException('Utilisateur non trouvé après login');
-    }
-
-    // Mettre en cache l'utilisateur
-    await this.redisSessionService.cacheUser(user.id, updatedUser);
-    await this.redisSessionService.cacheUserByEmail(user.email, updatedUser);
-
-    const canLogin =
-      updatedUser.isActive &&
-      (!updatedUser.logoutUntil || new Date() >= updatedUser.logoutUntil);
-
-    const isTemporarilyLoggedOut = updatedUser.logoutUntil
-      ? new Date() < updatedUser.logoutUntil
-      : false;
-
-    await this.auditService.logUserAction(user.id, AuditAction.UPDATE, {
-      email: user.email,
-      action: 'LOGIN_SUCCESS',
+    await this.prisma.loginHistory.create({
+      data: {
+        userId: user.id,
+        ipAddress: request?.ip || '0.0.0.0',
+        userAgent: request?.userAgent || 'Unknown',
+        successful: true,
+      },
     });
 
-    this.logger.log('Login completed');
+    const updatedUser = await this.usersRepository.findById(user.id);
+    if (!updatedUser) throw new UnauthorizedException('Utilisateur non trouvé');
+
+    await this.redisSessionService.cacheUser(user.id, updatedUser);
+
+    await this.auditService.logUserAction(user.id, AuditAction.UPDATE, {
+      action: 'LOGIN_SUCCESS',
+    });
 
     return {
       access_token: tokens.access_token,
@@ -207,8 +262,12 @@ export class AuthService {
         phone: updatedUser.phone,
         role: updatedUser.role,
         isActive: updatedUser.isActive,
-        canLogin,
-        isTemporarilyLoggedOut,
+        canLogin:
+          updatedUser.isActive &&
+          (!updatedUser.logoutUntil || new Date() >= updatedUser.logoutUntil),
+        isTemporarilyLoggedOut: updatedUser.logoutUntil
+          ? new Date() < updatedUser.logoutUntil
+          : false,
         logoutUntil: updatedUser.logoutUntil,
         lastLogin: updatedUser.lastLogin,
         loginCount: updatedUser.loginCount,
@@ -218,12 +277,15 @@ export class AuthService {
     };
   }
 
-  async register(registerDto: RegisterDto) {
-    this.logger.log('Register attempt');
+  // ==========================================================================
+  // SECTION 3: INSCRIPTION
+  // ==========================================================================
 
-    const existingUser = await this.usersService.findByEmail(registerDto.email);
+  async register(registerDto: RegisterDto) {
+    const existingUser = await this.usersRepository.findByEmail(
+      registerDto.email,
+    );
     if (existingUser) {
-      this.logger.warn('Register failed: email already exists');
       throw new ConflictException('Un utilisateur avec cet email existe déjà');
     }
 
@@ -245,8 +307,8 @@ export class AuthService {
       ? UserRole.ADMIN
       : UserRole.CLIENT;
 
-    const user = await this.usersService.create({
-      email: registerDto.email,
+    const user = await this.usersRepository.create({
+      email: registerDto.email.toLowerCase(),
       password: hashedPassword,
       firstName: registerDto.firstName,
       lastName: registerDto.lastName,
@@ -254,29 +316,13 @@ export class AuthService {
       phone: registerDto.phone,
     });
 
-    const tokens = await this.generateTokens(user.id, user.email, user.role);
-
-    await this.refreshTokenRepository.create({
-      userId: user.id,
-      token: tokens.refresh_token,
-      expiresAt: new Date(
-        Date.now() + AuthConstants.REFRESH_TOKEN_EXPIRATION_MS,
-      ),
-      sessionId: tokens.session_id ?? `session_${Date.now()}`,
-      rememberMe: false,
-    });
-
-    // Email welcome via MailService
     await this.mailService.sendWelcomeEmail(user.email, user.firstName);
-
     await this.auditService.logUserAction(user.id, AuditAction.CREATE, {
-      email: user.email,
+      action: 'REGISTER',
     });
-
-    this.logger.log('Register successful');
 
     return {
-      message: 'Inscription réussie. Vous pouvez maintenant vous connecter.',
+      message: 'Inscription réussie',
       user: {
         id: user.id,
         email: user.email,
@@ -288,6 +334,10 @@ export class AuthService {
       },
     };
   }
+
+  // ==========================================================================
+  // SECTION 4: REFRESH TOKEN
+  // ==========================================================================
 
   async refreshToken(
     userId: string,
@@ -302,19 +352,15 @@ export class AuthService {
       !tokenDoc.isActive ||
       tokenDoc.expiresAt < new Date()
     ) {
-      this.logger.warn('Token refresh failed: invalid token');
       throw new UnauthorizedException('Refresh token invalide ou expiré');
     }
 
-    const user = await this.usersService.findById(userId);
-    if (!user) {
-      this.logger.warn('Token refresh failed: user not found');
-      throw new UnauthorizedException('Utilisateur non trouvé');
-    }
+    const user = await this.usersRepository.findById(userId);
+    if (!user) throw new UnauthorizedException('Utilisateur non trouvé');
 
     const tokens = await this.generateTokens(userId, user.email, user.role);
-
     const rememberMe = tokenDoc.rememberMe;
+
     const expiresAt = new Date(
       Date.now() +
         (rememberMe
@@ -326,13 +372,12 @@ export class AuthService {
       tokenDoc.id,
       RevocationReason.MANUAL_LOGOUT,
     );
-
     await this.refreshTokenRepository.create({
       userId,
       token: tokens.refresh_token,
       expiresAt,
       sessionId: tokenDoc.sessionId,
-      rememberMe: rememberMe,
+      rememberMe,
       ipAddress: tokenDoc.ipAddress ?? undefined,
       userAgent: tokenDoc.userAgent ?? undefined,
     });
@@ -341,8 +386,6 @@ export class AuthService {
       action: 'TOKEN_REFRESHED',
     });
 
-    this.logger.log('Token refreshed');
-
     return {
       access_token: tokens.access_token,
       refresh_token: tokens.refresh_token,
@@ -350,9 +393,11 @@ export class AuthService {
     };
   }
 
-  async logout(userId: string, refreshToken?: string) {
-    this.logger.log('Logout initiated');
+  // ==========================================================================
+  // SECTION 5: LOGOUT
+  // ==========================================================================
 
+  async logout(userId: string, refreshToken?: string) {
     await this.usersRepository.update(userId, { lastLogout: new Date() });
     await this.usersRepository.decrementLoginCount(userId);
     await this.usersRepository.incrementLogoutCount(userId);
@@ -365,7 +410,6 @@ export class AuthService {
           tokenDoc.id,
           RevocationReason.MANUAL_LOGOUT,
         );
-        // Invalider la session dans Redis
         await this.redisSessionService.invalidateSession(
           tokenDoc.sessionId,
           'LOGOUT',
@@ -376,15 +420,13 @@ export class AuthService {
         userId,
         RevocationReason.MANUAL_LOGOUT,
       );
-      // Invalider toutes les sessions de l'utilisateur dans Redis
       await this.redisSessionService.invalidateAllUserSessions(
         userId,
         'LOGOUT_ALL',
       );
     }
 
-    // Invalider le cache utilisateur
-    const user = await this.usersService.findById(userId);
+    const user = await this.usersRepository.findById(userId);
     if (user) {
       await this.redisSessionService.invalidateUser(userId);
       await this.redisSessionService.invalidateUserByEmail(user.email);
@@ -394,49 +436,109 @@ export class AuthService {
       action: 'LOGOUT_SUCCESS',
     });
 
-    this.logger.log('Logout completed');
-
     return { message: 'Déconnexion réussie' };
   }
 
-  async logoutAll(adminUserId: string) {
-    this.logger.log('Logout all initiated');
+  async logoutAll(
+    adminUserId: string,
+  ): Promise<{ message: string; sessionsTerminated: number }> {
+    // Vérifier si la fonctionnalité est activée via .env
+    const isLogoutAllEnabled =
+      this.configService.get<string>('LOGOUT_ALL_ENABLED') !== 'false';
 
-    const count = await this.refreshTokenRepository.deactivateAllExceptUser(
-      adminUserId,
-      RevocationReason.ADMIN_REVOKE,
-    );
-
-    // Invalider toutes les sessions Redis (sauf admin)
-    const userSessions = await this.redisSessionService.getOnlineUsers();
-    for (const { userId, sessionId } of userSessions) {
-      if (userId !== adminUserId) {
-        await this.redisSessionService.invalidateSession(
-          sessionId,
-          'ADMIN_LOGOUT_ALL',
-        );
-      }
+    if (!isLogoutAllEnabled) {
+      throw new ForbiddenException(
+        'La déconnexion massive est désactivée par configuration',
+      );
     }
 
-    // Invalider tout le cache utilisateurs
-    await this.redisSessionService.invalidatePattern('user:*');
+    // Récupérer l'admin
+    const admin = await this.usersRepository.findById(adminUserId);
+    if (!admin || admin.role !== UserRole.ADMIN) {
+      throw new ForbiddenException('Action réservée aux administrateurs');
+    }
+
+    // Récupérer tous les autres utilisateurs (EXCLURE les autres admins)
+    const otherUsers = await this.prisma.user.findMany({
+      where: {
+        id: { not: adminUserId },
+        role: { not: UserRole.ADMIN },
+        isDeleted: false,
+      },
+      select: { id: true },
+    });
+
+    const userIds = otherUsers.map((u) => u.id);
+
+    if (userIds.length === 0) {
+      return {
+        message: 'Aucun autre utilisateur non-admin à déconnecter',
+        sessionsTerminated: 0,
+      };
+    }
+
+    // 1. Désactiver tous les refresh tokens
+    await this.prisma.refreshToken.updateMany({
+      where: {
+        userId: { in: userIds },
+        isActive: true,
+      },
+      data: {
+        isActive: false,
+        deactivatedAt: new Date(),
+        revocationReason: RevocationReason.ADMIN_REVOKE,
+      },
+    });
+
+    // 2. Désactiver toutes les sessions
+    const sessionsCount = await this.prisma.session.updateMany({
+      where: {
+        userId: { in: userIds },
+        isActive: true,
+      },
+      data: {
+        isActive: false,
+        deactivatedAt: new Date(),
+        revocationReason: RevocationReason.ADMIN_REVOKE,
+      },
+    });
+
+    // 3. Définir logoutUntil à 24h
+    const logoutUntilDate = new Date();
+    logoutUntilDate.setHours(logoutUntilDate.getHours() + 24);
+
+    await this.prisma.user.updateMany({
+      where: { id: { in: userIds } },
+      data: { logoutUntil: logoutUntilDate },
+    });
+
+    // 4. Invalider les caches Redis
+    for (const userId of userIds) {
+      await this.redisSessionService.invalidateAllUserSessions(
+        userId,
+        'ADMIN_LOGOUT_ALL',
+      );
+      await this.redisSessionService.invalidateUser(userId);
+    }
 
     await this.auditService.logUserAction(adminUserId, AuditAction.UPDATE, {
       action: 'LOGOUT_ALL_USERS',
+      affectedUsers: userIds.length,
+      logoutUntil: logoutUntilDate,
     });
 
-    this.logger.log(`Logout all completed: ${count} sessions terminated`);
-
     return {
-      message:
-        'Toutes les sessions utilisateurs ont été déconnectées (admin épargné)',
-      sessionsTerminated: count,
+      message: `${userIds.length} utilisateur(s) déconnecté(s) pour 24 heures. Les administrateurs ne sont pas affectés.`,
+      sessionsTerminated: sessionsCount.count,
     };
   }
 
+  // ==========================================================================
+  // SECTION 6: RÉINITIALISATION MOT DE PASSE
+  // ==========================================================================
+
   async forgotPassword(email: string) {
-    this.logger.log('Forgot password request');
-    const user = await this.usersService.findByEmail(email);
+    const user = await this.usersRepository.findByEmail(email.toLowerCase());
 
     if (!user) {
       return {
@@ -451,39 +553,33 @@ export class AuthService {
       expiresIn: 2 * 60 * 60 * 1000, // 2 heures
     });
 
-    const resetLink = `${this.configService.get<string>('FRONTEND_URL')}/reinitialiser-mot-de-passe?token=${resetToken.token}`;
-
-    // Send reset password email via MailService
-    await this.mailService.sendResetPasswordEmail(
+    await this.mailService.sendPasswordResetEmail(
       user.email,
       user.firstName,
-      resetLink,
+      resetToken.token,
     );
-
     await this.auditService.logUserAction(user.id, AuditAction.UPDATE, {
-      email: user.email,
       action: 'PASSWORD_RESET_REQUEST',
     });
 
-    return { message: 'Email de réinitialisation envoyé si le compte existe' };
+    return { message: 'Email de réinitialisation envoyé' };
   }
 
   async resetPassword(token: string, newPassword: string) {
-    this.logger.log('Reset password attempt');
     const resetToken = await this.resetTokenRepository.findByToken(token);
 
     if (!resetToken || resetToken.expiresAt < new Date() || resetToken.used) {
-      this.logger.warn('Reset password failed: invalid token');
       throw new BadRequestException('Token invalide ou expiré');
     }
 
-    await this.usersService.updatePassword(resetToken.userId, newPassword);
+    const hashedPassword = await bcrypt.hash(newPassword, 12);
+    await this.usersRepository.update(resetToken.userId, {
+      password: hashedPassword,
+    });
     await this.resetTokenRepository.markAsUsed(resetToken.id);
 
-    // Récupérer l'utilisateur pour invalider son cache
-    const user = await this.usersService.findById(resetToken.userId);
+    const user = await this.usersRepository.findById(resetToken.userId);
     if (user) {
-      // Invalider toutes les sessions Redis et le cache
       await this.redisSessionService.invalidateAllUserSessions(
         resetToken.userId,
         'PASSWORD_RESET',
@@ -501,63 +597,40 @@ export class AuthService {
     return { message: 'Mot de passe réinitialisé avec succès' };
   }
 
+  // ==========================================================================
+  // SECTION 7: CHANGEMENT MOT DE PASSE (AUTHENTIFIÉ)
+  // ==========================================================================
+
   async changePassword(
     userId: string,
     oldPassword: string,
     newPassword: string,
   ) {
-    this.logger.log('Change password attempt');
     const user = await this.usersRepository.findByIdWithPassword(userId);
     if (!user) {
-      this.logger.warn('Change password failed: user not found');
-      throw new NotFoundException('Utilisateur non trouvé');
+      throw new UnauthorizedException('Utilisateur non trouvé');
     }
 
     const isPasswordValid = await bcrypt.compare(oldPassword, user.password);
     if (!isPasswordValid) {
-      this.logger.warn('Change password failed: invalid old password');
       throw new BadRequestException('Ancien mot de passe incorrect');
     }
 
-    await this.usersService.updatePassword(userId, newPassword);
+    const hashedPassword = await bcrypt.hash(newPassword, 12);
+    await this.usersRepository.updatePassword(userId, hashedPassword);
 
-    // Invalider toutes les sessions Redis (le cache est déjà invalidé par updatePassword)
     await this.redisSessionService.invalidateAllUserSessions(
       userId,
       'PASSWORD_CHANGED',
     );
+    await this.redisSessionService.invalidateUser(userId);
+    await this.redisSessionService.invalidateUserByEmail(user.email);
+
+    await this.mailService.sendPasswordChangedEmail(user.email, user.firstName);
+    await this.auditService.logUserAction(userId, AuditAction.PASSWORD_CHANGE, {
+      action: 'PASSWORD_CHANGED',
+    });
 
     return { message: 'Mot de passe changé avec succès' };
-  }
-
-  private async generateTokens(userId: string, email: string, role: string) {
-    const payload = { sub: userId, email, role };
-
-    const jwtSecret = this.configService.get<string>('JWT_SECRET');
-    const jwtRefreshSecret =
-      this.configService.get<string>('JWT_REFRESH_SECRET');
-
-    if (!jwtSecret || !jwtRefreshSecret) {
-      this.logger.error('JWT secrets not configured');
-      throw new Error('JWT secrets non configurés');
-    }
-
-    const session_id = `sess_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
-
-    const [access_token, refresh_token] = await Promise.all([
-      this.jwtService.signAsync(payload, {
-        secret: jwtSecret,
-        expiresIn: AuthConstants.ACCESS_TOKEN_EXPIRATION,
-      }),
-      this.jwtService.signAsync(
-        { ...payload, session_id },
-        {
-          secret: jwtRefreshSecret,
-          expiresIn: AuthConstants.REFRESH_TOKEN_EXPIRATION,
-        },
-      ),
-    ]);
-
-    return { access_token, refresh_token, session_id };
   }
 }

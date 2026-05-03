@@ -2,75 +2,297 @@ import {
   WebSocketGateway,
   SubscribeMessage,
   MessageBody,
+  ConnectedSocket,
+  OnGatewayInit,
+  OnGatewayConnection,
+  OnGatewayDisconnect,
+  WebSocketServer,
 } from '@nestjs/websockets';
+import { UseGuards, Logger } from '@nestjs/common';
 import { CompanyService } from './company.service';
-import { CreateCompanyDto } from './dto/create-company.dto';
-import { UpdateCompanyDto } from './dto/update-company.dto';
-import { CompanyQueryDto } from './dto/company-query.dto';
+import { Socket, Server } from 'socket.io';
+import { UpdateCompanyDto, CompanyQueryDto } from './dto';
 import { UserRole } from '@prisma/client';
+import { WsJwtGuard } from '@/common/guards/ws-jwt.guard';
+import { RolesGuard } from '@/common/guards/roles.guard';
+import { Roles } from '@/common/decorators/roles.decorator';
+import { Subscription } from 'rxjs';
+import { AppEventsService } from '@/common/events/app-events.service';
 
-// WebSocket events payload types
-interface CreateCompanyPayload {
-  dto: CreateCompanyDto;
-  userId: string;
-}
-
-interface UpdateCompanyPayload {
-  id: string;
-  dto: UpdateCompanyDto;
-  userId: string;
-  userRole: UserRole;
-}
-
-interface RemoveCompanyPayload {
-  id: string;
-  userId: string;
-  userRole: UserRole;
-}
+// ============================================================================
+// COMPANY GATEWAY
+//
+// Rooms WebSocket :
+//   company:{managerProfileId}  → événements liés à une company spécifique
+//   admins                      → tous les événements système
+//
+// Événements émis par le serveur :
+//   company:created             → admins
+//   company:updated             → company:{id} + admins
+//   company:deactivated         → company:{id} + admins
+//   company:reactivated         → company:{id} + admins
+//   company:deleted             → admins
+//
+// Actions WS autorisées :
+//   companies:find_all          → ADMIN uniquement
+//   companies:find_one          → ADMIN uniquement
+//   companies:update            → ADMIN uniquement (le manager utilise le REST my-company)
+//   companies:deactivate        → ADMIN uniquement
+//   companies:activate          → ADMIN uniquement
+//   companies:find_my_company   → MANAGER uniquement
+// ============================================================================
 
 @WebSocketGateway({
   namespace: '/companies',
+  cors: { origin: process.env.FRONTEND_URL, credentials: true },
 })
-export class CompanyGateway {
-  constructor(private readonly companyService: CompanyService) {}
+@UseGuards(WsJwtGuard)
+export class CompanyGateway
+  implements OnGatewayInit, OnGatewayConnection, OnGatewayDisconnect
+{
+  @WebSocketServer() server!: Server;
+  private readonly logger = new Logger(CompanyGateway.name);
+  private realtimeSub?: Subscription;
 
-  @SubscribeMessage('createCompany')
-  async create(@MessageBody() payload: CreateCompanyPayload) {
-    return this.companyService.create(payload.dto, payload.userId);
+  constructor(
+    private readonly companyService: CompanyService,
+    private readonly appEvents: AppEventsService,
+  ) {}
+
+  afterInit() {
+    this.realtimeSub?.unsubscribe();
+    this.realtimeSub = this.appEvents.company$.subscribe((evt) => {
+      switch (evt.type) {
+        case 'company:updated':
+          this.emitCompanyUpdated(evt.companyId, evt.managerUserId);
+          break;
+        case 'company:deactivated':
+          this.emitCompanyDeactivated(
+            evt.companyId,
+            evt.managerUserId,
+            evt.deactivatedBy,
+            evt.reason,
+          );
+          break;
+        case 'company:reactivated':
+          this.emitCompanyReactivated(
+            evt.companyId,
+            evt.managerUserId,
+            evt.adminId,
+          );
+          break;
+        case 'company:deleted':
+          this.emitCompanyDeleted(evt.companyId);
+          break;
+      }
+    });
   }
 
-  @SubscribeMessage('findAllCompany')
+  // ==========================================================================
+  // CONNEXION / DÉCONNEXION
+  // ==========================================================================
+
+  /**
+   * handleConnection avec try/catch pour éviter une déconnexion silencieuse
+   * en cas d'erreur DB ou service indisponible.
+   */
+  async handleConnection(client: Socket) {
+    try {
+      const user = this.getUserFromSocket(client);
+      if (!user) {
+        client.disconnect();
+        return;
+      }
+
+      if (user.role === UserRole.ADMIN) {
+        void client.join('admins');
+      }
+
+      if (user.role === UserRole.MANAGER) {
+        const profile = await this.companyService.findByUserId(user.id);
+        if (profile) {
+          void client.join(`company:${profile.id}`);
+          this.logger.log(`Manager ${user.id} assigné à company:${profile.id}`);
+        }
+      }
+
+      this.logger.log(
+        `[Companies WS] Client connecté: ${user.id} (${user.role})`,
+      );
+    } catch (error) {
+      this.logger.error(
+        `[Companies WS] Erreur lors de la connexion du client ${client.id}:`,
+        error instanceof Error ? error.message : String(error),
+      );
+      // Déconnexion propre en cas d'erreur — pas de client zombie
+      client.disconnect();
+    }
+  }
+
+  handleDisconnect(client: Socket) {
+    const user = this.getUserFromSocket(client);
+    this.logger.log(
+      `[Companies WS] Client déconnecté: ${user?.id ?? client.id}`,
+    );
+  }
+
+  // ==========================================================================
+  // ACTIONS WS — ADMIN uniquement
+  // ==========================================================================
+
+  @SubscribeMessage('companies:find_all')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.ADMIN)
   async findAll(@MessageBody() query: CompanyQueryDto) {
     return this.companyService.findAll(query);
   }
 
-  @SubscribeMessage('findOneCompany')
+  @SubscribeMessage('companies:find_one')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.ADMIN)
   async findOne(@MessageBody() id: string) {
     return this.companyService.findOne(id);
   }
 
-  @SubscribeMessage('updateCompany')
-  async update(@MessageBody() payload: UpdateCompanyPayload) {
+  @SubscribeMessage('companies:update')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.ADMIN)
+  async update(
+    @MessageBody() payload: { id: string; dto: UpdateCompanyDto },
+    @ConnectedSocket() client: Socket,
+  ) {
+    const user = this.getUserFromSocket(client);
     return this.companyService.update(
       payload.id,
       payload.dto,
-      payload.userId,
-      payload.userRole,
+      user!.id,
+      UserRole.ADMIN,
     );
   }
 
-  @SubscribeMessage('removeCompany')
-  async remove(@MessageBody() payload: RemoveCompanyPayload) {
-    await this.companyService.remove(
+  @SubscribeMessage('companies:deactivate')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.ADMIN)
+  async deactivate(
+    @MessageBody() payload: { id: string; reason?: string },
+    @ConnectedSocket() client: Socket,
+  ) {
+    const user = this.getUserFromSocket(client);
+    return this.companyService.deactivateCompanyByAdmin(
       payload.id,
-      payload.userId,
-      payload.userRole,
+      user!.id,
+      payload.reason,
     );
-    return { success: true, message: 'Société supprimée' };
   }
 
-  @SubscribeMessage('findMyCompany')
-  async findMyCompany(@MessageBody() userId: string) {
-    return this.companyService.findByUserId(userId);
+  @SubscribeMessage('companies:activate')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.ADMIN)
+  async activate(@MessageBody() id: string, @ConnectedSocket() client: Socket) {
+    const user = this.getUserFromSocket(client);
+    return this.companyService.reactivateCompany(id, user!.id);
+  }
+
+  // ==========================================================================
+  // ACTIONS WS — MANAGER uniquement
+  // ==========================================================================
+
+  @SubscribeMessage('companies:find_my_company')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.MANAGER)
+  async findMyCompany(@ConnectedSocket() client: Socket) {
+    const user = this.getUserFromSocket(client);
+    return this.companyService.findByUserId(user!.id);
+  }
+
+  // ==========================================================================
+  // HEALTH CHECK
+  // ==========================================================================
+
+  @SubscribeMessage('ping')
+  handlePing(@ConnectedSocket() client: Socket): void {
+    client.emit('pong');
+  }
+
+  // ==========================================================================
+  // ÉMISSION D'ÉVÉNEMENTS — appelés depuis le service
+  // ==========================================================================
+
+  emitCompanyCreated(companyId: string, managerUserId: string): void {
+    if (!this.server) return;
+    this.server.to('admins').emit('company:created', {
+      companyId,
+      managerUserId,
+      timestamp: new Date(),
+    });
+    this.logger.log(`[Companies WS] company:created émis — ${companyId}`);
+  }
+
+  emitCompanyUpdated(companyId: string, managerUserId: string): void {
+    if (!this.server) return;
+    const payload = { companyId, managerUserId, timestamp: new Date() };
+    this.server.to(`company:${companyId}`).emit('company:updated', payload);
+    this.server.to('admins').emit('company:updated', payload);
+    this.logger.log(`[Companies WS] company:updated émis — ${companyId}`);
+  }
+
+  emitCompanyDeactivated(
+    companyId: string,
+    managerUserId: string,
+    deactivatedBy: string,
+    reason?: string,
+  ): void {
+    if (!this.server) return;
+    const payload = {
+      companyId,
+      managerUserId,
+      deactivatedBy,
+      reason,
+      timestamp: new Date(),
+    };
+    this.server.to(`company:${companyId}`).emit('company:deactivated', payload);
+    this.server.to('admins').emit('company:deactivated', payload);
+    this.logger.log(`[Companies WS] company:deactivated émis — ${companyId}`);
+  }
+
+  emitCompanyReactivated(
+    companyId: string,
+    managerUserId: string,
+    adminId: string,
+  ): void {
+    if (!this.server) return;
+    const payload = {
+      companyId,
+      managerUserId,
+      adminId,
+      timestamp: new Date(),
+    };
+    this.server.to(`company:${companyId}`).emit('company:reactivated', payload);
+    this.server.to('admins').emit('company:reactivated', payload);
+    this.logger.log(`[Companies WS] company:reactivated émis — ${companyId}`);
+  }
+
+  emitCompanyDeleted(companyId: string): void {
+    if (!this.server) return;
+    this.server.to('admins').emit('company:deleted', {
+      companyId,
+      timestamp: new Date(),
+    });
+    this.logger.log(`[Companies WS] company:deleted émis — ${companyId}`);
+  }
+
+  // ==========================================================================
+  // UTILITAIRES
+  // ==========================================================================
+
+  private getUserFromSocket(
+    client: Socket,
+  ): { id: string; email: string; role: UserRole } | null {
+    const user = (
+      client as unknown as {
+        user?: { id: string; email: string; role: UserRole };
+      }
+    ).user;
+    return user ?? null;
   }
 }

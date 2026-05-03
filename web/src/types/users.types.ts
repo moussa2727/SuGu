@@ -2,8 +2,7 @@
  * Types pour les utilisateurs
  * Correspondance stricte avec les DTOs du backend
  */
-
-import { UserRole } from "./auth.types";
+import { UserRole } from './auth.types';
 
 /**
  * User Response DTO Interface
@@ -66,7 +65,7 @@ export interface UpdateUserData {
 
 /**
  * Update Profile Data Interface
- * Correspondance stricte avec UpdateProfileDto du backend
+ * Correspondance stricte avec UpdateProfileDto du backend (ADMIN uniquement)
  */
 export interface UpdateProfileData {
   firstName?: string;
@@ -108,7 +107,7 @@ export interface UserQueryData {
   page?: number;
   limit?: number;
   sortBy?: string;
-  sortOrder?: "asc" | "desc";
+  sortOrder?: 'asc' | 'desc';
 }
 
 /**
@@ -265,14 +264,16 @@ export interface UserStatisticsEntity {
  */
 export interface UserPreferencesEntity {
   userId: string;
-  language: "fr" | "en";
+  language: 'fr' | 'en';
   timezone: string;
   notifications: {
     email: boolean;
     push: boolean;
     sms: boolean;
   };
-  theme: "light" | "dark" | "system";
+  theme: 'light' | 'dark' | 'system';
   dashboardLayout?: Record<string, unknown>;
   updatedAt: Date;
 }
+
+export { UserRole };

@@ -1,27 +1,64 @@
+// company.service.ts
+// ============================================================================
+// COMPANY SERVICE
+//
+// Workflow respecté :
+//
+// Création :
+//   - MANAGER uniquement crée sa propre company
+//   - commissionRate obligatoire (min 2.5%)
+//   - Un manager ne peut avoir qu'une seule company
+//
+// Désactivation cascade admin désactive manager :
+//   - user.isActive = false
+//   - managerProfile.companyIsActive = false + managerProfile.isActive = false
+//   - tous les produits.isActive = false
+//   - sessions et refreshTokens révoqués
+//
+// Désactivation cascade admin désactive company :
+//   - managerProfile.companyIsActive = false + managerProfile.isActive = false
+//   - user.isActive = false
+//   - tous les produits.isActive = false
+//   - sessions et refreshTokens révoqués
+//
+// Désactivation company par le MANAGER lui-même :
+//   - managerProfile.companyIsActive = false UNIQUEMENT
+//   - user.isActive reste true (compte manager intact)
+//   - tous les produits.isActive = false
+//   - PAS de révocation de sessions
+//
+// Récupération par défaut :
+//   - exclut les companies avec companyIsActive = false
+//   - exclut les managers avec isActive = false
+//   - s'applique y compris pour l'admin
+//
+// Suppression : ADMIN uniquement — supprime les produits en cascade dans la transaction
+//
+// Taux de commission : défini à la création, modifiable uniquement par l'ADMIN
+// ============================================================================
+
 import {
   Injectable,
   NotFoundException,
   ForbiddenException,
   ConflictException,
+  BadRequestException,
   Logger,
 } from '@nestjs/common';
-import { PrismaService } from '../database/prisma.service';
-import { Prisma, ManagerProfile } from '@prisma/client';
-import { CreateCompanyDto } from './dto/create-company.dto';
+import { AppEventsService } from '@/common/events/app-events.service';
+import { PrismaService } from '@/database/prisma.service';
+import { Prisma, ManagerProfile, UserRole } from '@prisma/client';
 import {
+  CreateCompanyDto,
   UpdateCompanyDto,
   UpdateCompanyStatusDto,
-} from './dto/update-company.dto';
-import { CompanyQueryDto } from './dto/company-query.dto';
-import {
+  CompanyQueryDto,
   CompanyResponseDto,
   CompanyListResponseDto,
   CompanyStatsDto,
-} from './dto/company-response.dto';
-import { CloudinaryService } from '../common/cloudinary/cloudinary.service';
-import { UserRole } from '@prisma/client';
-import { RedisService } from '../cache/redis.service';
-import { QueueService } from '../queue/queue.service';
+} from './dto';
+import { CloudinaryService } from '@/common/cloudinary/cloudinary.service';
+import { RedisService } from '@/cache/redis.service';
 
 @Injectable()
 export class CompanyService {
@@ -31,55 +68,38 @@ export class CompanyService {
     private readonly prisma: PrismaService,
     private readonly cloudinaryService: CloudinaryService,
     private readonly redisService: RedisService,
-    private readonly queueService: QueueService,
+    private readonly appEvents: AppEventsService,
   ) {}
 
-  /**
-   * Créer une société (ManagerProfile)
-   * - Un MANAGER crée son propre profil
-   * - ADMIN peut créer pour un manager
-   */
+  // ==========================================================================
+  // CRÉATION — MANAGER uniquement
+  // ==========================================================================
+
   async create(
     createDto: CreateCompanyDto,
     userId: string,
+    userRole: UserRole,
   ): Promise<CompanyResponseDto> {
-    // Vérifier le cache pour les profils existants
-    const profileCacheKey = `profile:${userId}`;
-    let existing = await this.redisService.get(profileCacheKey);
-
-    if (!existing) {
-      existing = await this.prisma.managerProfile.findUnique({
-        where: { userId },
-      });
-      if (existing) {
-        // Mettre en cache pour 15 minutes
-        await this.redisService.set(profileCacheKey, existing, 900);
-      }
+    if (userRole !== UserRole.MANAGER) {
+      throw new ForbiddenException('Seul un manager peut créer une société');
     }
+
+    const existing = await this.prisma.managerProfile.findUnique({
+      where: { userId },
+    });
 
     if (existing) {
-      throw new ConflictException('Ce manager possède déjà un profil société');
+      throw new ConflictException('Ce manager possède déjà une société');
     }
 
-    // Générer le slug si non fourni
     let companySlug = createDto.companySlug;
     if (!companySlug) {
       companySlug = this.generateSlug(createDto.companyName);
     }
 
-    // Vérifier l'unicité du slug depuis cache
-    const slugCacheKey = `slug:${companySlug}`;
-    let slugExists = await this.redisService.get(slugCacheKey);
-
-    if (!slugExists) {
-      slugExists = await this.prisma.managerProfile.findUnique({
-        where: { companySlug },
-      });
-      if (slugExists) {
-        // Mettre en cache pour 1 heure
-        await this.redisService.set(slugCacheKey, slugExists, 3600);
-      }
-    }
+    const slugExists = await this.prisma.managerProfile.findUnique({
+      where: { companySlug },
+    });
 
     if (slugExists) {
       throw new ConflictException('Ce slug est déjà utilisé');
@@ -94,13 +114,17 @@ export class CompanyService {
         description: createDto.description ?? null,
         address: createDto.address ?? null,
         city: createDto.city ?? null,
-        country: createDto.country ?? undefined,
+        country: createDto.country ?? 'MA',
         website: createDto.website ?? null,
         siret: createDto.siret ?? null,
+        commissionRate: createDto.commissionRate,
+        isActive: true,
+        companyIsActive: true,
       },
       include: {
         user: {
           select: {
+            id: true,
             email: true,
             firstName: true,
             lastName: true,
@@ -110,52 +134,52 @@ export class CompanyService {
       },
     });
 
-    this.logger.log(`Société créée: ${profile.companyName}`);
+    await this.invalidateCompanyCaches();
 
-    // Invalider le cache de la liste des sociétés
-    await this.redisService.delPattern('companies:list:*');
-    this.logger.log('Company list cache invalidated after create');
-
+    this.logger.log(
+      `Company créée: ${profile.companyName} par manager ${userId}`,
+    );
     return this.mapToResponse(profile);
   }
 
-  /**
-   * Liste des sociétés (ManagerProfiles) avec cache
-   */
-  async findAll(query: CompanyQueryDto): Promise<CompanyListResponseDto> {
-    const { page = 1, limit = 10, search, city, isVerified } = query;
-    const skip = (page - 1) * limit;
+  // ==========================================================================
+  // LECTURE
+  // ==========================================================================
 
-    // Cache pour les requêtes simples (désactivé pour éviter l'incohérence)
-    // Le cache est invalidé dans create(), update(), updateStatus() et remove()
-    const cacheKey = `companies:list:${JSON.stringify({ city, isVerified })}`;
-    if (page === 1 && limit <= 20 && !search) {
-      const cached =
-        await this.redisService.get<CompanyListResponseDto>(cacheKey);
-      if (cached) {
-        this.logger.log(`Company list served from cache`);
-        return cached;
-      }
-    }
+  async findAll(query: CompanyQueryDto): Promise<CompanyListResponseDto> {
+    const {
+      page = 1,
+      limit = 10,
+      search,
+      city,
+      isVerified,
+      includeInactive = false,
+    } = query;
+    const skip = (page - 1) * limit;
 
     const where: Prisma.ManagerProfileWhereInput = {};
 
+    if (!includeInactive) {
+      where.isActive = true;
+      where.companyIsActive = true;
+      where.user = { isActive: true };
+    }
+
     if (search) {
-      where.companyName = {
-        contains: search,
-        mode: 'insensitive',
-      };
+      where.companyName = { contains: search, mode: 'insensitive' };
     }
-
     if (city) {
-      where.city = {
-        contains: city,
-        mode: 'insensitive',
-      };
+      where.city = { contains: city, mode: 'insensitive' };
     }
-
     if (isVerified !== undefined) {
       where.isVerified = isVerified;
+    }
+
+    const cacheKey = `companies:list:${JSON.stringify({ page, limit, city, isVerified, includeInactive })}`;
+    if (page === 1 && limit <= 20 && !search) {
+      const cached =
+        await this.redisService.get<CompanyListResponseDto>(cacheKey);
+      if (cached) return cached;
     }
 
     const [data, total] = await Promise.all([
@@ -167,85 +191,71 @@ export class CompanyService {
         include: {
           user: {
             select: {
+              id: true,
               email: true,
               firstName: true,
               lastName: true,
               isActive: true,
             },
           },
-          products: {
-            select: {
-              id: true,
-              isActive: true,
-            },
+          _count: {
+            select: { products: { where: { isDeleted: false } } },
           },
         },
       }),
       this.prisma.managerProfile.count({ where }),
     ]);
 
-    return {
-      data: data.map((profile) => this.mapToResponse(profile)),
-      meta: {
-        total,
-        page,
-        limit,
-        totalPages: Math.ceil(total / limit),
-      },
+    const result: CompanyListResponseDto = {
+      data: data.map((p) => this.mapToResponse(p)),
+      meta: { total, page, limit, totalPages: Math.ceil(total / limit) },
     };
+
+    if (page === 1 && limit <= 20 && !search) {
+      await this.redisService.set(cacheKey, result, 600);
+    }
+
+    return result;
   }
 
-  /**
-   * Trouver une société par ID
-   */
   async findOne(id: string): Promise<CompanyResponseDto> {
     const profile = await this.prisma.managerProfile.findUnique({
       where: { id },
       include: {
         user: {
           select: {
+            id: true,
             email: true,
             firstName: true,
             lastName: true,
             isActive: true,
           },
         },
-        products: {
-          select: {
-            id: true,
-            isActive: true,
-          },
+        _count: {
+          select: { products: { where: { isDeleted: false } } },
         },
       },
     });
 
-    if (!profile) {
-      throw new NotFoundException('Société non trouvée');
-    }
-
+    if (!profile) throw new NotFoundException('Société non trouvée');
     return this.mapToResponse(profile);
   }
 
-  /**
-   * Trouver une société par userId
-   */
   async findByUserId(userId: string): Promise<CompanyResponseDto | null> {
     const profile = await this.prisma.managerProfile.findUnique({
       where: { userId },
       include: {
         user: {
           select: {
+            id: true,
             email: true,
             firstName: true,
             lastName: true,
             isActive: true,
           },
         },
-        products: {
-          select: {
-            id: true,
-            isActive: true,
-          },
+        _count: {
+          select: { products: { where: { isDeleted: false } } },
         },
       },
     });
@@ -253,9 +263,10 @@ export class CompanyService {
     return profile ? this.mapToResponse(profile) : null;
   }
 
-  /**
-   * Mettre à jour une société
-   */
+  // ==========================================================================
+  // MODIFICATION
+  // ==========================================================================
+
   async update(
     id: string,
     updateDto: UpdateCompanyDto,
@@ -264,23 +275,22 @@ export class CompanyService {
   ): Promise<CompanyResponseDto> {
     const profile = await this.prisma.managerProfile.findUnique({
       where: { id },
-      include: {
-        user: { select: { id: true } },
-      },
     });
 
-    if (!profile) {
-      throw new NotFoundException('Société non trouvée');
-    }
+    if (!profile) throw new NotFoundException('Société non trouvée');
 
-    // Vérifier les permissions
     if (userRole === UserRole.MANAGER && profile.userId !== userId) {
       throw new ForbiddenException(
         'Vous ne pouvez modifier que votre propre société',
       );
     }
 
-    // Vérifier l'unicité du slug si modifié
+    if (updateDto.commissionRate !== undefined && userRole !== UserRole.ADMIN) {
+      throw new ForbiddenException(
+        "Seul l'admin peut modifier le taux de commission",
+      );
+    }
+
     if (
       updateDto.companySlug &&
       updateDto.companySlug !== profile.companySlug
@@ -288,12 +298,9 @@ export class CompanyService {
       const slugExists = await this.prisma.managerProfile.findUnique({
         where: { companySlug: updateDto.companySlug },
       });
-      if (slugExists) {
-        throw new ConflictException('Ce slug est déjà utilisé');
-      }
+      if (slugExists) throw new ConflictException('Ce slug est déjà utilisé');
     }
 
-    // Construire data uniquement avec les champs définis (respect Prisma UpdateInput)
     const data: Prisma.ManagerProfileUpdateInput = {};
     if (updateDto.companyName !== undefined)
       data.companyName = updateDto.companyName;
@@ -310,6 +317,8 @@ export class CompanyService {
     if (updateDto.website !== undefined)
       data.website = updateDto.website ?? null;
     if (updateDto.siret !== undefined) data.siret = updateDto.siret ?? null;
+    if (updateDto.commissionRate !== undefined)
+      data.commissionRate = updateDto.commissionRate;
 
     const updated = await this.prisma.managerProfile.update({
       where: { id },
@@ -317,35 +326,31 @@ export class CompanyService {
       include: {
         user: {
           select: {
+            id: true,
             email: true,
             firstName: true,
             lastName: true,
             isActive: true,
           },
         },
-        products: {
-          select: {
-            id: true,
-            isActive: true,
-          },
+        _count: {
+          select: { products: { where: { isDeleted: false } } },
         },
       },
     });
 
-    this.logger.log(`Société mise à jour: ${updated.companyName}`);
+    await this.invalidateCompanyCaches(profile.userId);
 
-    // Invalider le cache de la liste des sociétés et du profile
-    await this.redisService.delPattern('companies:list:*');
-    await this.redisService.delPattern(`profile:*`);
-    await this.redisService.delPattern(`slug:*`);
-    this.logger.log('Company caches invalidated after update');
+    this.appEvents.emitCompany({
+      type: 'company:updated',
+      companyId: updated.id,
+      managerUserId: updated.userId,
+    });
 
+    this.logger.log(`Company mise à jour: ${updated.companyName}`);
     return this.mapToResponse(updated);
   }
 
-  /**
-   * Mettre à jour le statut vérifié (ADMIN uniquement)
-   */
   async updateStatus(
     id: string,
     statusDto: UpdateCompanyStatusDto,
@@ -354,10 +359,7 @@ export class CompanyService {
     const profile = await this.prisma.managerProfile.findUnique({
       where: { id },
     });
-
-    if (!profile) {
-      throw new NotFoundException('Société non trouvée');
-    }
+    if (!profile) throw new NotFoundException('Société non trouvée');
 
     const updated = await this.prisma.managerProfile.update({
       where: { id },
@@ -369,77 +371,330 @@ export class CompanyService {
       include: {
         user: {
           select: {
+            id: true,
             email: true,
             firstName: true,
             lastName: true,
             isActive: true,
           },
         },
-        products: {
-          select: {
-            id: true,
-            isActive: true,
-          },
-        },
       },
     });
 
+    await this.invalidateCompanyCaches(profile.userId);
+
     this.logger.log(
-      `Statut société mis à jour: ${updated.companyName} -> ${updated.isVerified}`,
+      `Company statut vérifié mis à jour: ${id} -> ${statusDto.isVerified}`,
     );
-
-    // Invalider le cache de la liste des sociétés
-    await this.redisService.delPattern('companies:list:*');
-    await this.redisService.delPattern(`profile:*`);
-    await this.redisService.delPattern(`slug:*`);
-    this.logger.log('Company caches invalidated after status update');
-
     return this.mapToResponse(updated);
   }
 
+  // ==========================================================================
+  // DÉSACTIVATION — trois cas distincts
+  // ==========================================================================
+
   /**
-   * Supprimer une société (suppression définitive)
-   * - Supprime aussi le ManagerProfile et ses produits en cascade (Prisma onDelete: Cascade)
+   * CAS 1 : Admin désactive un manager.
+   * Cascade complète :
+   *   user.isActive=false
+   *   managerProfile.isActive=false + companyIsActive=false
+   *   produits.isActive=false
+   *   sessions + refreshTokens révoqués
+   *
+   * Le count de produits désactivés est récupéré directement depuis updateMany
+   * (count retourné par la transaction) pour être exact et atomique.
    */
-  async remove(id: string, userId: string, userRole: UserRole): Promise<void> {
+  async deactivateManagerByAdmin(
+    managerUserId: string,
+    adminId: string,
+    reason?: string,
+  ): Promise<{ productsDeactivated: number }> {
+    const profile = await this.prisma.managerProfile.findUnique({
+      where: { userId: managerUserId },
+    });
+
+    if (!profile) throw new NotFoundException('Société non trouvée');
+
+    const productsDeactivated = await this.prisma.$transaction(async (tx) => {
+      await tx.user.update({
+        where: { id: managerUserId },
+        data: {
+          isActive: false,
+          deactivatedByAdmin: { connect: { id: adminId } },
+          deactivationReason: reason ?? `Désactivé par admin`,
+          deactivatedAt: new Date(),
+        },
+      });
+
+      await tx.managerProfile.update({
+        where: { id: profile.id },
+        data: {
+          isActive: false,
+          companyIsActive: false,
+          companyDeactivatedAt: new Date(),
+          companyDeactivatedBy: adminId,
+          deactivationReason: reason,
+        },
+      });
+
+      // count retourné directement par updateMany — source unique et atomique
+      const { count } = await tx.product.updateMany({
+        where: {
+          managerProfileId: profile.id,
+          isDeleted: false,
+          isActive: true,
+        },
+        data: {
+          isActive: false,
+          deactivatedAt: new Date(),
+          deactivatedBy: adminId,
+          updatedBy: adminId,
+        },
+      });
+
+      await tx.session.updateMany({
+        where: { userId: managerUserId, isActive: true },
+        data: {
+          isActive: false,
+          deactivatedAt: new Date(),
+          revocationReason: 'ADMIN_REVOKE',
+        },
+      });
+
+      await tx.refreshToken.updateMany({
+        where: { userId: managerUserId, isActive: true },
+        data: {
+          isActive: false,
+          deactivatedAt: new Date(),
+          revocationReason: 'ADMIN_REVOKE',
+        },
+      });
+
+      return count;
+    });
+
+    await this.invalidateCompanyCaches(managerUserId);
+
+    this.appEvents.emitCompany({
+      type: 'company:deactivated',
+      companyId: profile.id,
+      managerUserId,
+      deactivatedBy: adminId,
+      reason,
+    });
+
+    this.logger.log(
+      `Manager désactivé par admin: ${managerUserId}, ${productsDeactivated} produits désactivés`,
+    );
+    return { productsDeactivated };
+  }
+
+  /**
+   * CAS 2 : Admin désactive une company par son ID.
+   * Délègue à deactivateManagerByAdmin (DRY) — la cascade est identique.
+   */
+  async deactivateCompanyByAdmin(
+    companyId: string,
+    adminId: string,
+    reason?: string,
+  ): Promise<{ productsDeactivated: number }> {
+    const profile = await this.prisma.managerProfile.findUnique({
+      where: { id: companyId },
+    });
+
+    if (!profile) throw new NotFoundException('Société non trouvée');
+
+    return this.deactivateManagerByAdmin(profile.userId, adminId, reason);
+  }
+
+  /**
+   * CAS 3 : Manager désactive sa propre company.
+   * Cascade partielle : companyIsActive=false + produits=false.
+   * Le compte manager (user.isActive) reste actif — pas de révocation de sessions.
+   */
+  async deactivateCompanyByManager(
+    managerUserId: string,
+    reason?: string,
+  ): Promise<{ productsDeactivated: number }> {
+    const profile = await this.prisma.managerProfile.findUnique({
+      where: { userId: managerUserId },
+    });
+
+    if (!profile) throw new NotFoundException('Société non trouvée');
+
+    if (!profile.companyIsActive) {
+      throw new BadRequestException('La société est déjà désactivée');
+    }
+
+    const productsDeactivated = await this.prisma.$transaction(async (tx) => {
+      await tx.managerProfile.update({
+        where: { id: profile.id },
+        data: {
+          companyIsActive: false,
+          companyDeactivatedAt: new Date(),
+          companyDeactivatedBy: managerUserId,
+          deactivationReason: reason,
+        },
+      });
+
+      const { count } = await tx.product.updateMany({
+        where: {
+          managerProfileId: profile.id,
+          isDeleted: false,
+          isActive: true,
+        },
+        data: {
+          isActive: false,
+          deactivatedAt: new Date(),
+          deactivatedBy: managerUserId,
+          updatedBy: managerUserId,
+        },
+      });
+
+      return count;
+    });
+
+    await this.invalidateCompanyCaches(managerUserId);
+
+    this.appEvents.emitCompany({
+      type: 'company:deactivated',
+      companyId: profile.id,
+      managerUserId,
+      deactivatedBy: managerUserId,
+      reason,
+    });
+
+    this.logger.log(
+      `Company désactivée par manager: ${managerUserId}, ${productsDeactivated} produits désactivés`,
+    );
+    return { productsDeactivated };
+  }
+
+  // ==========================================================================
+  // RÉACTIVATION — ADMIN uniquement
+  // ==========================================================================
+
+  async reactivateCompany(
+    companyId: string,
+    adminId: string,
+  ): Promise<{ productsReactivated: number }> {
+    const profile = await this.prisma.managerProfile.findUnique({
+      where: { id: companyId },
+    });
+
+    if (!profile) throw new NotFoundException('Société non trouvée');
+
+    const productsReactivated = await this.prisma.$transaction(async (tx) => {
+      await tx.user.update({
+        where: { id: profile.userId },
+        data: {
+          isActive: true,
+          deactivatedByAdmin: { disconnect: true },
+          deactivationReason: null,
+          deactivatedAt: null,
+        },
+      });
+
+      await tx.managerProfile.update({
+        where: { id: profile.id },
+        data: {
+          isActive: true,
+          companyIsActive: true,
+          companyDeactivatedAt: null,
+          companyDeactivatedBy: null,
+          deactivationReason: null,
+        },
+      });
+
+      const { count } = await tx.product.updateMany({
+        where: {
+          managerProfileId: profile.id,
+          isDeleted: false,
+          isActive: false,
+          deactivatedBy: adminId,
+        },
+        data: {
+          isActive: true,
+          activatedAt: new Date(),
+          deactivatedAt: null,
+          deactivatedBy: null,
+          updatedBy: adminId,
+        },
+      });
+
+      return count;
+    });
+
+    await this.invalidateCompanyCaches(profile.userId);
+    this.appEvents.emitCompany({
+      type: 'company:reactivated',
+      companyId: profile.id,
+      managerUserId: profile.userId,
+      adminId,
+    });
+
+    this.logger.log(
+      `Company réactivée par admin: ${companyId}, ${productsReactivated} produits réactivés`,
+    );
+    return { productsReactivated };
+  }
+
+  // ==========================================================================
+  // SUPPRESSION — ADMIN uniquement
+  // ==========================================================================
+
+  /**
+   * Supprime une company définitivement.
+   * La suppression des produits, sessions et refreshTokens est faite en transaction
+   * avant la suppression du managerProfile pour respecter les foreign key constraints.
+   * Le logo Cloudinary est supprimé en dehors de la transaction (opération externe).
+   */
+  async remove(id: string): Promise<void> {
     const profile = await this.prisma.managerProfile.findUnique({
       where: { id },
     });
 
-    if (!profile) {
-      throw new NotFoundException('Société non trouvée');
-    }
+    if (!profile) throw new NotFoundException('Société non trouvée');
 
-    // Seul l'admin ou le propriétaire peut supprimer
-    if (userRole === UserRole.MANAGER && profile.userId !== userId) {
-      throw new ForbiddenException(
-        'Vous ne pouvez supprimer que votre propre société',
-      );
-    }
-
-    // Supprimer le logo Cloudinary si existe
+    // Suppression du logo Cloudinary en dehors de la transaction (I/O externe)
     if (profile.logoUrl) {
       try {
-        // Extraire le public_id de l'URL Cloudinary si applicable
         const publicId = this.extractPublicId(profile.logoUrl);
-        if (publicId) {
-          await this.cloudinaryService.deleteFile(publicId);
-        }
+        if (publicId) await this.cloudinaryService.deleteFile(publicId);
       } catch (error) {
-        this.logger.warn('Erreur suppression logo:', error);
+        this.logger.warn('Erreur suppression logo Cloudinary:', error);
       }
     }
 
-    await this.prisma.managerProfile.delete({
-      where: { id },
+    // Transaction pour respecter l'ordre des foreign key constraints :
+    // 1. Suppression des sessions et refreshTokens du manager
+    // 2. Soft-delete ou suppression des produits liés
+    // 3. Suppression du managerProfile
+    await this.prisma.$transaction(async (tx) => {
+      // Révoquer les sessions actives
+      await tx.session.deleteMany({ where: { userId: profile.userId } });
+      await tx.refreshToken.deleteMany({ where: { userId: profile.userId } });
+
+      // Supprimer les produits liés (hard delete en cascade)
+      await tx.product.deleteMany({
+        where: { managerProfileId: id },
+      });
+
+      // Supprimer le profil manager
+      await tx.managerProfile.delete({ where: { id } });
     });
 
-    this.logger.log(`Société supprimée: ${id}`);
+    await this.invalidateCompanyCaches(profile.userId);
+
+    this.appEvents.emitCompany({ type: 'company:deleted', companyId: id });
+
+    this.logger.log(`Company supprimée définitivement: ${id}`);
   }
 
-  /**
-   * Upload un logo pour la société
-   */
+  // ==========================================================================
+  // UPLOAD LOGO
+  // ==========================================================================
+
   async uploadLogo(
     id: string,
     file: Express.Multer.File,
@@ -449,49 +704,43 @@ export class CompanyService {
     const profile = await this.prisma.managerProfile.findUnique({
       where: { id },
     });
+    if (!profile) throw new NotFoundException('Société non trouvée');
 
-    if (!profile) {
-      throw new NotFoundException('Société non trouvée');
-    }
-
-    // Vérifier les permissions
     if (userRole === UserRole.MANAGER && profile.userId !== userId) {
       throw new ForbiddenException(
         'Vous ne pouvez modifier que votre propre société',
       );
     }
 
-    // Supprimer l'ancien logo si existe
     if (profile.logoUrl) {
       const oldPublicId = this.extractPublicId(profile.logoUrl);
-      if (oldPublicId) {
-        await this.cloudinaryService.deleteFile(oldPublicId);
-      }
+      if (oldPublicId) await this.cloudinaryService.deleteFile(oldPublicId);
     }
 
-    // Upload nouveau logo
     const result = await this.cloudinaryService.uploadFile(file, {
       folder: 'company-logos',
       transformations: [{ width: 400, height: 400, crop: 'fill' }],
     });
 
-    // Mettre à jour le profile
     await this.prisma.managerProfile.update({
       where: { id },
       data: { logoUrl: result.url },
     });
 
+    await this.invalidateCompanyCaches(profile.userId);
     return { logoUrl: result.url, publicId: result.publicId };
   }
 
-  /**
-   * Obtenir les statistiques d'une société
-   */
+  // ==========================================================================
+  // STATISTIQUES
+  // ==========================================================================
+
   async getStats(id: string): Promise<CompanyStatsDto> {
     const profile = await this.prisma.managerProfile.findUnique({
       where: { id },
       include: {
         products: {
+          where: { isDeleted: false },
           select: {
             id: true,
             isActive: true,
@@ -504,27 +753,24 @@ export class CompanyService {
       },
     });
 
-    if (!profile) {
-      throw new NotFoundException('Société non trouvée');
-    }
+    if (!profile) throw new NotFoundException('Société non trouvée');
 
-    const totalProducts = profile.totalProducts;
-    const activeProducts = profile.activeProducts;
-    const lowStockProducts = profile.products.filter(
-      (p) => p.stockQuantity <= p.lowStockThreshold,
+    const activeProducts = profile.products.filter((p) => p.isActive);
+    const lowStockProducts = activeProducts.filter(
+      (p) => p.stockQuantity <= p.lowStockThreshold && !p.isOutOfStock,
     ).length;
-    const outOfStockProducts = profile.products.filter(
+    const outOfStockProducts = activeProducts.filter(
       (p) => p.isOutOfStock,
     ).length;
-    const totalValueHT = profile.products.reduce(
+    const totalValueHT = activeProducts.reduce(
       (sum, p) => sum + p.price * p.stockQuantity,
       0,
     );
 
     return {
       companyId: id,
-      totalProducts,
-      activeProducts,
+      totalProducts: profile.products.length,
+      activeProducts: activeProducts.length,
       lowStockProducts,
       outOfStockProducts,
       totalValueHT,
@@ -532,100 +778,61 @@ export class CompanyService {
     };
   }
 
-  /**
-   * Désactiver une société et tous ses produits (cascade)
-   * Appelé quand un MANAGER est désactivé par un admin
-   */
-  async deactivateCompany(
-    managerUserId: string,
-    adminId: string,
-  ): Promise<{ deactivatedAt: Date; productsDeactivated: number }> {
-    const profile = await this.prisma.managerProfile.findUnique({
-      where: { userId: managerUserId },
-    });
+  // ==========================================================================
+  // UTILITAIRES PRIVÉS
+  // ==========================================================================
 
-    if (!profile) {
-      throw new NotFoundException('Société non trouvée');
+  private async invalidateCompanyCaches(userId?: string): Promise<void> {
+    await this.redisService.delPattern('companies:list:*');
+    if (userId) {
+      await this.redisService.del(`profile:${userId}`);
+      await this.redisService.del(`user:${userId}`);
     }
-
-    // Désactiver tous les produits
-    const result = await this.prisma.product.updateMany({
-      where: {
-        managerProfileId: profile.id,
-        isDeleted: false,
-        isActive: true,
-      },
-      data: {
-        isActive: false,
-        deactivatedAt: new Date(),
-        deactivatedBy: adminId,
-        updatedBy: adminId,
-      },
-    });
-
-    this.logger.log(
-      `Société désactivée: ${profile.companyName}, ${result.count} produits désactivés`,
-    );
-
-    return {
-      deactivatedAt: new Date(),
-      productsDeactivated: result.count,
-    };
   }
 
-  /**
-   * Réactiver une société et tous ses produits (levée de suspension)
-   */
-  async reactivateCompany(
-    managerUserId: string,
-    adminId: string,
-  ): Promise<{ reactivatedAt: Date; productsReactivated: number }> {
+  // Dans company.service.ts
+  async findBySlug(slug: string): Promise<CompanyResponseDto | null> {
     const profile = await this.prisma.managerProfile.findUnique({
-      where: { userId: managerUserId },
+      where: { companySlug: slug },
+      include: {
+        user: {
+          select: {
+            id: true,
+            email: true,
+            firstName: true,
+            lastName: true,
+            isActive: true,
+          },
+        },
+        _count: {
+          select: { products: { where: { isDeleted: false } } },
+        },
+      },
     });
 
-    if (!profile) {
-      throw new NotFoundException('Société non trouvée');
+    if (!profile) return null;
+
+    // Vérifier la règle de visibilité publique
+    if (
+      !profile.companyIsActive ||
+      !profile.isActive ||
+      !profile.user?.isActive
+    ) {
+      return null;
     }
 
-    // Réactiver tous les produits désactivés par l'admin
-    const result = await this.prisma.product.updateMany({
-      where: {
-        managerProfileId: profile.id,
-        isDeleted: false,
-        isActive: false,
-        deactivatedBy: adminId,
-      },
-      data: {
-        isActive: true,
-        activatedAt: new Date(),
-        deactivatedAt: null,
-        deactivatedBy: null,
-        updatedBy: adminId,
-      },
-    });
-
-    this.logger.log(
-      `Société réactivée: ${profile.companyName}, ${result.count} produits réactivés`,
-    );
-
-    return {
-      reactivatedAt: new Date(),
-      productsReactivated: result.count,
-    };
+    return this.mapToResponse(profile);
   }
 
-  /**
-   * Mapper ManagerProfile vers CompanyResponseDto
-   */
   private mapToResponse(
     profile: ManagerProfile & {
+      _count?: { products: number };
       products?: { id: string; isActive: boolean }[];
     },
   ): CompanyResponseDto {
-    const products = profile.products || [];
-    const totalProducts = products.length;
-    const activeProducts = products.filter((p) => p.isActive).length;
+    const totalProducts =
+      profile.totalProducts ?? profile._count?.products ?? 0;
+    const activeProducts = profile.activeProducts ?? 0;
 
     return {
       id: profile.id,
@@ -646,12 +853,14 @@ export class CompanyService {
       activeProducts,
       createdAt: profile.createdAt,
       updatedAt: profile.updatedAt,
+      commissionRate: profile.commissionRate,
+      isActive: profile.isActive,
+      companyIsActive: profile.companyIsActive,
+      averageRating: profile.averageRating ?? 0,
+      ratedProductCount: profile.ratedProductCount ?? 0,
     };
   }
 
-  /**
-   * Générer un slug à partir du nom
-   */
   private generateSlug(name: string): string {
     return (
       name
@@ -665,9 +874,6 @@ export class CompanyService {
     );
   }
 
-  /**
-   * Extraire le public_id d'une URL Cloudinary
-   */
   private extractPublicId(url: string): string | null {
     if (!url.includes('cloudinary.com')) return null;
     const match = url.match(/\/upload\/v\d+\/(.+)\./);

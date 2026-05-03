@@ -3,13 +3,22 @@
  * Différenciation selon le rôle (USER vs ADMIN)
  * Utilisation des validators strictement calqués sur le backend
  */
+import { useCallback, useState } from 'react';
+import { authService } from '@/src/services/auth.service';
+import { uploadService } from '@/src/services/upload.service';
+import { useAuthStore } from '@/src/stores/authStore';
+import { User } from '@/src/types/auth.types';
+import { ApiResponse } from '@/src/types/auth.types';
+import { UserResponseDto } from '@/src/types/users.types';
+import {
+  updateUserSchema,
+  adminUpdateUserSchema,
+} from '@/src/validators/users';
+// ============================================================================
+// Helper pour formater les erreurs Zod
+// ============================================================================
 
-import { useCallback, useState } from "react";
-import { authService } from "@/src/services/auth.service";
-import { useAuthStore } from "@/src/stores/authStore";
-import { User } from "@/src/types/auth.types";
-import { updateUserSchema, adminUpdateUserSchema } from "@/src/validators/users";
-import { ApiResponse } from "@/src/types/auth.types";
+import { ZodError } from 'zod';
 
 // ============================================================================
 // Types
@@ -24,7 +33,7 @@ interface ProfileUpdateData {
 }
 
 interface ProfileUpdateResult {
-  user?: User;
+  user?: UserResponseDto;
   error?: string;
   validationErrors?: Array<{ path: string; message: string }>;
 }
@@ -35,23 +44,17 @@ interface UseProfileReturn {
   updateMyProfile: (data: ProfileUpdateData) => Promise<ProfileUpdateResult>;
   updateUserAsAdmin: (
     userId: string,
-    data: ProfileUpdateData,
+    data: ProfileUpdateData
   ) => Promise<ProfileUpdateResult>;
   uploadAvatar: (file: File) => Promise<{ avatarUrl?: string; error?: string }>;
   clearError: () => void;
 }
 
-// ============================================================================
-// Helper pour formater les erreurs Zod
-// ============================================================================
-
-import { ZodError } from "zod";
-
 function formatZodErrors(
-  error: ZodError,
+  error: ZodError
 ): Array<{ path: string; message: string }> {
-  return error.issues.map((issue) => ({
-    path: issue.path.join("."),
+  return error.issues.map(issue => ({
+    path: issue.path.join('.'),
     message: issue.message,
   }));
 }
@@ -84,7 +87,7 @@ export function useProfile(): UseProfileReturn {
 
         if (!validationResult.success) {
           return {
-            error: "Données de profil invalides",
+            error: 'Données de profil invalides',
             validationErrors: formatZodErrors(validationResult.error),
           };
         }
@@ -93,7 +96,7 @@ export function useProfile(): UseProfileReturn {
         const user = store.user;
         let response: ApiResponse<User>;
 
-        if (user?.role === "ADMIN") {
+        if (user?.role === 'ADMIN') {
           // Les admins utilisent leur endpoint spécifique
           response = await authService.updateProfile(validationResult.data);
         } else {
@@ -103,27 +106,51 @@ export function useProfile(): UseProfileReturn {
 
         if (!response.success) {
           setError(
-            response.error?.message ||
-              "Erreur lors de la mise à jour du profil",
+            response.error?.message || 'Erreur lors de la mise à jour du profil'
           );
           return { error: response.error?.message };
         }
 
-        // Mise à jour du store avec les nouvelles données
+        // Mettre à jour le store avec les nouvelles données
         if (response.data) {
           store.setUser(response.data);
         }
 
-        return { user: response.data };
+        // Convertir User en UserResponseDto pour le retour
+        if (!response.data) {
+          return { error: 'Aucune donnée utilisateur reçue' };
+        }
+
+        const userResponseDto: UserResponseDto = {
+          id: response.data.id,
+          firstName: response.data.firstName,
+          lastName: response.data.lastName,
+          fullName: response.data.fullName,
+          email: response.data.email,
+          phone: response.data.phone,
+          role: response.data.role,
+          isActive: response.data.isActive,
+          canLogin: response.data.canLogin,
+          isTemporarilyLoggedOut: response.data.isTemporarilyLoggedOut,
+          logoutUntil: response.data.logoutUntil?.toISOString() ?? null,
+          lastLogout: response.data.lastLogout?.toISOString() ?? null,
+          lastLogin: response.data.lastLogin?.toISOString() ?? null,
+          loginCount: response.data.loginCount,
+          logoutCount: response.data.logoutCount ?? 0,
+          createdAt: response.data.createdAt?.toISOString() ?? '',
+          updatedAt: response.data.updatedAt?.toISOString() ?? '',
+        };
+
+        return { user: userResponseDto };
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Erreur inconnue";
+        const message = err instanceof Error ? err.message : 'Erreur inconnue';
         setError(message);
         return { error: message };
       } finally {
         setIsLoading(false);
       }
     },
-    [store, clearError],
+    [store, clearError]
   );
 
   // -------------------------------------------------------------------------
@@ -133,7 +160,7 @@ export function useProfile(): UseProfileReturn {
   const updateUserAsAdmin = useCallback(
     async (
       userId: string,
-      data: ProfileUpdateData,
+      data: ProfileUpdateData
     ): Promise<ProfileUpdateResult> => {
       setIsLoading(true);
       clearError();
@@ -144,33 +171,34 @@ export function useProfile(): UseProfileReturn {
 
         if (!validationResult.success) {
           return {
-            error: "Données de mise à jour invalides",
+            error: 'Données de mise à jour invalides',
             validationErrors: formatZodErrors(validationResult.error),
           };
         }
 
         // Appel API via le service users
-        const { usersService } = await import("../services/users.service");
-        const response = await usersService.adminUpdateUser(
+        const { usersService } = await import('../services/users.service');
+        const response = await usersService.updateUser(
           userId,
-          validationResult.data,
+          validationResult.data
         );
 
         if (!response.success) {
-          setError(response.error?.message || "Erreur lors de la mise à jour");
+          setError(response.error?.message || 'Erreur lors de la mise à jour');
           return { error: response.error?.message };
         }
 
-        return { user: response.data as User };
+        // Convertir UserResponseDto pour le retour (usersService retourne déjà UserResponseDto)
+        return { user: response.data };
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Erreur inconnue";
+        const message = err instanceof Error ? err.message : 'Erreur inconnue';
         setError(message);
         return { error: message };
       } finally {
         setIsLoading(false);
       }
     },
-    [clearError],
+    [clearError]
   );
 
   // -------------------------------------------------------------------------
@@ -183,15 +211,15 @@ export function useProfile(): UseProfileReturn {
 
       try {
         // Validation du fichier
-        if (!file.type.startsWith("image/")) {
-          return { error: "Le fichier doit être une image" };
+        if (!file.type.startsWith('image/')) {
+          return { error: 'Le fichier doit être une image' };
         }
 
         if (file.size > 5 * 1024 * 1024) {
           return { error: "L'image ne doit pas dépasser 5 Mo" };
         }
 
-        const response = await authService.uploadAvatar(file);
+        const response = await uploadService.uploadProfilePicture(file);
 
         if (!response.success) {
           setError(response.error?.message || "Erreur lors de l'upload");
@@ -199,20 +227,20 @@ export function useProfile(): UseProfileReturn {
         }
 
         // Mettre à jour l'avatar dans le store
-        if (response.data?.avatarUrl && store.user) {
-          store.updateUser({ avatarUrl: response.data.avatarUrl });
+        if (response.data?.url && store.user) {
+          store.updateUser({ avatarUrl: response.data.url });
         }
 
-        return { avatarUrl: response.data?.avatarUrl };
+        return { avatarUrl: response.data?.url };
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Erreur inconnue";
+        const message = err instanceof Error ? err.message : 'Erreur inconnue';
         setError(message);
         return { error: message };
       } finally {
         setIsLoading(false);
       }
     },
-    [store, clearError],
+    [store, clearError]
   );
 
   return {

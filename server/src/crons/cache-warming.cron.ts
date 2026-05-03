@@ -1,9 +1,9 @@
 // src/crons/cache-warming.cron.ts
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
-import { CacheWarmingService } from '../cache/cache-warming.service';
-import { CircuitBreakerService } from '../cache/circuit-breaker.service';
-import { PrismaService } from '../database/prisma.service';
+import { CacheWarmingService } from '@/cache/cache-warming.service';
+import { CircuitBreakerService } from '@/cache/circuit-breaker.service';
+import { PrismaService } from '@/database/prisma.service';
 
 @Injectable()
 export class CacheWarmingCron {
@@ -256,7 +256,7 @@ ${
 
       for (const circuit of allCircuits) {
         if (circuit.state === 'OPEN' || circuit.state === 'HALF_OPEN') {
-          this.circuitBreakerService.forceClose(circuit.key);
+          void this.circuitBreakerService.forceClose(circuit.key);
           this.logger.log(`Circuit réinitialisé: ${circuit.key}`);
         }
       }

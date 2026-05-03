@@ -127,20 +127,17 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     keys: string[],
   ): Promise<Array<{ key: string; value: T | null }>> {
     const pipeline = this.client.pipeline();
-    keys.forEach((key) => pipeline.get(key));
+    keys.forEach((key) => pipeline.getBuffer(key));
     const results = await pipeline.exec();
 
-    if (!results) {
-      return keys.map((key) => ({
-        key,
-        value: null,
-      }));
-    }
-
-    return results.map(([, value], i) => ({
-      key: keys[i],
-      value: value ? (JSON.parse(value as string) as T) : null,
-    }));
+    return Promise.all(
+      (results ?? []).map(async ([, value], i) => ({
+        key: keys[i],
+        value: value
+          ? ((await this.decompressData(value as Buffer)) as T)
+          : null,
+      })),
+    );
   }
 
   async delPattern(pattern: string): Promise<number> {

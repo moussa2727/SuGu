@@ -2,10 +2,9 @@
  * Service d'authentification avec stratégie Cookie-first + fallback LocalStorage
  * Correspondance stricte avec les endpoints backend
  */
-
 import {
   LoginCredentials,
-  RegisterData,
+  RegisterApiData,
   ForgotPasswordData,
   ResetPasswordData,
   ChangePasswordData,
@@ -14,7 +13,7 @@ import {
   LoginResponseDto,
   RefreshTokenResponseDto,
   TokenPayload,
-} from "@/src/types/auth.types";
+} from '@/src/types/auth.types';
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL;
 
@@ -24,14 +23,14 @@ const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL;
 
 class CookieStorage {
   static set(name: string, value: string, days?: number) {
-    if (typeof document === "undefined") return false;
+    if (typeof document === 'undefined') return false;
 
     try {
       const expires = days
         ? `; expires=${new Date(Date.now() + days * 864e5).toUTCString()}`
-        : "";
-      const secure = window.location.protocol === "https:" ? "; secure" : "";
-      const sameSite = "; samesite=strict";
+        : '';
+      const secure = window.location.protocol === 'https:' ? '; secure' : '';
+      const sameSite = '; samesite=strict';
 
       document.cookie = `${name}=${encodeURIComponent(value)}${expires}; path=/${secure}${sameSite}`;
       return true;
@@ -41,12 +40,12 @@ class CookieStorage {
   }
 
   static get(name: string): string | null {
-    if (typeof document === "undefined") return null;
+    if (typeof document === 'undefined') return null;
 
     try {
-      const cookies = document.cookie.split(";");
+      const cookies = document.cookie.split(';');
       for (const cookie of cookies) {
-        const [cookieName, cookieValue] = cookie.trim().split("=");
+        const [cookieName, cookieValue] = cookie.trim().split('=');
         if (cookieName === name) {
           return decodeURIComponent(cookieValue);
         }
@@ -58,7 +57,7 @@ class CookieStorage {
   }
 
   static remove(name: string) {
-    if (typeof document === "undefined") return;
+    if (typeof document === 'undefined') return;
 
     try {
       document.cookie = `${name}=; expires=Thu, 01 Jan 1970 00:00:00 UTC; path=/;`;
@@ -68,7 +67,7 @@ class CookieStorage {
   }
 
   static isAvailable(): boolean {
-    return typeof document !== "undefined" && navigator.cookieEnabled;
+    return typeof document !== 'undefined' && navigator.cookieEnabled;
   }
 }
 
@@ -88,7 +87,7 @@ class FallbackStorage {
   }
 
   set(name: string, value: string): boolean {
-    if (typeof window === "undefined") return false;
+    if (typeof window === 'undefined') return false;
 
     try {
       this.getStorage().setItem(name, value);
@@ -99,7 +98,7 @@ class FallbackStorage {
   }
 
   get(name: string): string | null {
-    if (typeof window === "undefined") return null;
+    if (typeof window === 'undefined') return null;
 
     try {
       // Try localStorage first, then sessionStorage
@@ -110,7 +109,7 @@ class FallbackStorage {
   }
 
   remove(name: string) {
-    if (typeof window === "undefined") return;
+    if (typeof window === 'undefined') return;
 
     try {
       localStorage.removeItem(name);
@@ -126,15 +125,15 @@ class FallbackStorage {
 // ============================================================================
 
 class HybridTokenStorage {
-  private readonly TOKEN_KEY = "auth_token";
-  private readonly REFRESH_TOKEN_KEY = "refresh_token";
-  private readonly REMEMBER_ME_KEY = "remember_me";
+  private readonly TOKEN_KEY = 'auth_token';
+  private readonly REFRESH_TOKEN_KEY = 'refresh_token';
+  private readonly REMEMBER_ME_KEY = 'remember_me';
   private fallback = new FallbackStorage();
 
   setTokens(
     token: string,
     refreshToken: string,
-    rememberMe: boolean = false,
+    rememberMe: boolean = false
   ): boolean {
     // Essayer d'abord les cookies
     if (CookieStorage.isAvailable()) {
@@ -145,12 +144,12 @@ class HybridTokenStorage {
       const refreshSuccess = CookieStorage.set(
         this.REFRESH_TOKEN_KEY,
         refreshToken,
-        refreshDays,
+        refreshDays
       );
 
       if (tokenSuccess && refreshSuccess) {
         // Marquer que les tokens sont en cookies
-        CookieStorage.set(this.REMEMBER_ME_KEY, rememberMe ? "true" : "false");
+        CookieStorage.set(this.REMEMBER_ME_KEY, rememberMe ? 'true' : 'false');
 
         // Nettoyer le fallback au cas où
         this.fallback.remove(this.TOKEN_KEY);
@@ -164,11 +163,11 @@ class HybridTokenStorage {
     const tokenSuccess = this.fallback.set(this.TOKEN_KEY, token);
     const refreshSuccess = this.fallback.set(
       this.REFRESH_TOKEN_KEY,
-      refreshToken,
+      refreshToken
     );
 
     if (tokenSuccess && refreshSuccess) {
-      this.fallback.set(this.REMEMBER_ME_KEY, rememberMe ? "true" : "false");
+      this.fallback.set(this.REMEMBER_ME_KEY, rememberMe ? 'true' : 'false');
     }
 
     return tokenSuccess && refreshSuccess;
@@ -177,7 +176,7 @@ class HybridTokenStorage {
   getTokens(): {
     token: string | null;
     refreshToken: string | null;
-    source: "cookie" | "fallback";
+    source: 'cookie' | 'fallback';
   } {
     // Priorité aux cookies
     const cookieToken = CookieStorage.get(this.TOKEN_KEY);
@@ -187,7 +186,7 @@ class HybridTokenStorage {
       return {
         token: cookieToken,
         refreshToken: cookieRefresh,
-        source: "cookie",
+        source: 'cookie',
       };
     }
 
@@ -195,7 +194,7 @@ class HybridTokenStorage {
     return {
       token: this.fallback.get(this.TOKEN_KEY),
       refreshToken: this.fallback.get(this.REFRESH_TOKEN_KEY),
-      source: "fallback",
+      source: 'fallback',
     };
   }
 
@@ -211,8 +210,8 @@ class HybridTokenStorage {
 
   isRememberMe(): boolean {
     return (
-      CookieStorage.get(this.REMEMBER_ME_KEY) === "true" ||
-      this.fallback.get(this.REMEMBER_ME_KEY) === "true"
+      CookieStorage.get(this.REMEMBER_ME_KEY) === 'true' ||
+      this.fallback.get(this.REMEMBER_ME_KEY) === 'true'
     );
   }
 }
@@ -235,23 +234,71 @@ class AuthService {
   // HTTP Client
   // -------------------------------------------------------------------------
 
-  private async httpRequest<T>(
+  async httpRequest<T>(
     endpoint: string,
-    options: RequestInit = {},
+    options: RequestInit = {}
   ): Promise<ApiResponse<T>> {
     const { token } = this.getTokens();
 
+    // Liste des endpoints publics qui ne nécessitent pas de token
+    const publicEndpoints = [
+      // Auth
+      '/auth/login',
+      '/auth/register',
+      '/auth/forgot-password',
+      '/auth/reset-password',
+      // Produits (public pour les clients)
+      '/products',
+      '/products/export/csv',
+      // Catégories
+      '/categories',
+      '/categories/tree',
+      // Tags
+      '/tags',
+      // Analytics
+      '/analytics/sales',
+      // Contact
+      '/contacts',
+    ];
+
+    // Vérifier si l'endpoint commence par un endpoint public
+    const isPublicEndpoint = publicEndpoints.some(
+      ep =>
+        endpoint === ep ||
+        endpoint.startsWith(ep + '?') ||
+        endpoint.startsWith(ep + '/') ||
+        endpoint.match(
+          new RegExp(
+            `^${ep.replace(/\//g, '\\/').replace(/\*/g, '.*')}(/|$|\\?|#)`
+          )
+        )
+    );
+
+    // Si aucun token n'est disponible et que l'endpoint n'est pas public,
+    // on retourne une erreur mais sans redirection forcée
+    // (laissez l'UI gérer l'affichage approprié)
+    if (!token && !isPublicEndpoint) {
+      console.log('🔑 Aucun token disponible pour un endpoint protégé');
+      return {
+        success: false,
+        error: {
+          message: 'Aucune session active. Veuillez vous reconnecter.',
+          code: 'NO_SESSION',
+        },
+      };
+    }
+
     const config: RequestInit = {
-      credentials: "include", // Important pour les cookies HTTP-only
+      credentials: 'include', // Important pour les cookies HTTP-only
       headers: {
-        "Content-Type": "application/json",
+        'Content-Type': 'application/json',
         ...(token && { Authorization: `Bearer ${token}` }),
         ...options.headers,
       },
       ...options,
     };
 
-    // L'API_BASE_URL contient déjà /api/v1, donc on ajoute juste l'endpoint
+    // L'API_BASE_URL
     const url = `${API_BASE_URL}${endpoint}`;
 
     try {
@@ -263,6 +310,21 @@ class AuthService {
         if (refreshed.success && refreshed.data) {
           // Retry avec le nouveau token
           return this.httpRequest<T>(endpoint, options);
+        } else {
+          // Forcer la déconnexion si le refresh échoue
+          this.clearTokens();
+          this.tokenCache = null;
+          // Rediriger vers la page de connexion
+          if (typeof window !== 'undefined') {
+            window.location.href = '/auth/connexion';
+          }
+          return {
+            success: false,
+            error: {
+              message: 'Session expirée. Veuillez vous reconnecter.',
+              code: 'SESSION_EXPIRED',
+            },
+          };
         }
       }
 
@@ -288,8 +350,8 @@ class AuthService {
       return {
         success: false,
         error: {
-          message: "Erreur de connexion au serveur",
-          code: "NETWORK_ERROR",
+          message: 'Erreur de connexion au serveur',
+          code: 'NETWORK_ERROR',
           details: error instanceof Error ? error.message : String(error),
         },
       };
@@ -322,34 +384,36 @@ class AuthService {
   // -------------------------------------------------------------------------
 
   async login(
-    credentials: LoginCredentials,
+    credentials: LoginCredentials
   ): Promise<ApiResponse<LoginResponseDto>> {
-    const response = await this.httpRequest<LoginResponseDto>("/auth/login", {
-      method: "POST",
+    const response = await this.httpRequest<LoginResponseDto>('/auth/login', {
+      method: 'POST',
       body: JSON.stringify(credentials),
     });
 
     if (response.success && response.data) {
       const { access_token, refresh_token, remember_me } = response.data;
-      this.storage.setTokens(access_token, refresh_token || "", remember_me);
+      this.storage.setTokens(access_token, refresh_token || '', remember_me);
       this.tokenCache = access_token;
     }
 
     return response;
   }
 
-  async register(data: RegisterData): Promise<ApiResponse<LoginResponseDto>> {
+  async register(
+    data: RegisterApiData
+  ): Promise<ApiResponse<LoginResponseDto>> {
     const response = await this.httpRequest<LoginResponseDto>(
-      "/auth/register",
+      '/auth/register',
       {
-        method: "POST",
+        method: 'POST',
         body: JSON.stringify(data),
-      },
+      }
     );
 
     if (response.success && response.data) {
       const { access_token, refresh_token } = response.data;
-      this.storage.setTokens(access_token, refresh_token || "", true);
+      this.storage.setTokens(access_token, refresh_token || '', true);
       this.tokenCache = access_token;
     }
 
@@ -359,8 +423,8 @@ class AuthService {
   async logout(allDevices?: boolean): Promise<ApiResponse<void>> {
     const { refreshToken } = this.getTokens();
 
-    const response = await this.httpRequest<void>("/auth/logout", {
-      method: "POST",
+    const response = await this.httpRequest<void>('/auth/logout', {
+      method: 'POST',
       body: JSON.stringify({
         allDevices,
         refresh_token: refreshToken,
@@ -371,6 +435,14 @@ class AuthService {
     return response;
   }
 
+  async logoutAll(): Promise<ApiResponse<void>> {
+    const response = await this.httpRequest<void>('/admin/auth/logout-all', {
+      method: 'POST',
+    });
+
+    return response;
+  }
+
   async refreshToken(): Promise<ApiResponse<RefreshTokenResponseDto>> {
     const { refreshToken } = this.getTokens();
 
@@ -378,23 +450,23 @@ class AuthService {
       return {
         success: false,
         error: {
-          message: "Token de rafraîchissement non disponible",
-          code: "NO_REFRESH_TOKEN",
+          message: 'Token de rafraîchissement non disponible',
+          code: 'NO_REFRESH_TOKEN',
         },
       };
     }
 
     const response = await this.httpRequest<RefreshTokenResponseDto>(
-      "/auth/refresh",
+      '/auth/refresh',
       {
-        method: "POST",
+        method: 'POST',
         body: JSON.stringify({ refresh_token: refreshToken }),
-      },
+      }
     );
 
     if (response.success && response.data) {
       const { access_token, refresh_token: newRefreshToken } = response.data;
-      this.storage.setTokens(access_token, newRefreshToken || "", true);
+      this.storage.setTokens(access_token, newRefreshToken || '', true);
       this.tokenCache = access_token;
     }
 
@@ -406,22 +478,22 @@ class AuthService {
   // -------------------------------------------------------------------------
 
   async forgotPassword(data: ForgotPasswordData): Promise<ApiResponse<void>> {
-    return this.httpRequest<void>("/auth/forgot-password", {
-      method: "POST",
+    return this.httpRequest<void>('/auth/forgot-password', {
+      method: 'POST',
       body: JSON.stringify(data),
     });
   }
 
   async resetPassword(data: ResetPasswordData): Promise<ApiResponse<void>> {
-    return this.httpRequest<void>("/auth/reset-password", {
-      method: "POST",
+    return this.httpRequest<void>('/auth/reset-password', {
+      method: 'POST',
       body: JSON.stringify(data),
     });
   }
 
   async changePassword(data: ChangePasswordData): Promise<ApiResponse<void>> {
-    return this.httpRequest<void>("/auth/change-password", {
-      method: "POST",
+    return this.httpRequest<void>('/auth/change-password', {
+      method: 'POST',
       body: JSON.stringify(data),
     });
   }
@@ -431,7 +503,7 @@ class AuthService {
   // -------------------------------------------------------------------------
 
   async getProfile(): Promise<ApiResponse<User>> {
-    return this.httpRequest<User>("/users/me");
+    return this.httpRequest<User>('/user/profile');
   }
 
   // Update profile for regular users (UpdateUserDto)
@@ -442,57 +514,24 @@ class AuthService {
     phone?: string;
     password?: string;
   }): Promise<ApiResponse<User>> {
-    return this.httpRequest<User>("/users/me", {
-      method: "PATCH",
+    return this.httpRequest<User>('/user/profile', {
+      method: 'PATCH',
       body: JSON.stringify(data),
     });
   }
 
-  async uploadAvatar(file: File): Promise<ApiResponse<{ avatarUrl: string }>> {
+  // -------------------------------------------------------------------------
+  // Token Verification (côté client uniquement)
+  // -------------------------------------------------------------------------
+
+  isTokenValid(): boolean {
     const token = this.getToken();
-    const formData = new FormData();
-    formData.append("avatar", file);
-
-    try {
-      const response = await fetch(`${API_BASE_URL}/api/users/me/avatar`, {
-        method: "POST",
-        credentials: "include",
-        headers: {
-          ...(token && { Authorization: `Bearer ${token}` }),
-        },
-        body: formData,
-      });
-
-      const data = await response.json();
-
-      if (!response.ok) {
-        return {
-          success: false,
-          error: {
-            message: data.message || "Erreur lors de l'upload",
-            code: response.status.toString(),
-          },
-        };
-      }
-
-      return { success: true, data: data.data || data };
-    } catch (error) {
-      return {
-        success: false,
-        error: {
-          message: "Erreur réseau",
-          details: error instanceof Error ? error.message : String(error),
-        },
-      };
-    }
+    return token !== null && !this.isTokenExpired();
   }
 
-  // -------------------------------------------------------------------------
-  // Token Verification
-  // -------------------------------------------------------------------------
-
-  async verifyToken(): Promise<ApiResponse<{ valid: boolean; user?: User }>> {
-    return this.httpRequest<{ valid: boolean; user?: User }>("/auth/verify");
+  isConnected(): boolean {
+    const { token, refreshToken } = this.getTokens();
+    return !!(token || refreshToken);
   }
 
   // -------------------------------------------------------------------------
@@ -504,13 +543,13 @@ class AuthService {
     if (!token) return null;
 
     try {
-      const base64Url = token.split(".")[1];
-      const base64 = base64Url.replace(/-/g, "+").replace(/_/g, "/");
+      const base64Url = token.split('.')[1];
+      const base64 = base64Url.replace(/-/g, '+').replace(/_/g, '/');
       const jsonPayload = decodeURIComponent(
         atob(base64)
-          .split("")
-          .map((c) => "%" + ("00" + c.charCodeAt(0).toString(16)).slice(-2))
-          .join(""),
+          .split('')
+          .map(c => '%' + ('00' + c.charCodeAt(0).toString(16)).slice(-2))
+          .join('')
       );
       return JSON.parse(jsonPayload) as TokenPayload;
     } catch {

@@ -105,10 +105,10 @@ export interface CompanyStats {
 // ============================================================================
 
 export enum AlertFrequency {
-  IMMEDIATE = "IMMEDIATE",
-  HOURLY = "HOURLY",
-  DAILY = "DAILY",
-  WEEKLY = "WEEKLY",
+  IMMEDIATE = 'IMMEDIATE',
+  HOURLY = 'HOURLY',
+  DAILY = 'DAILY',
+  WEEKLY = 'WEEKLY',
 }
 
 export interface StockAlertConfig {

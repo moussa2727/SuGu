@@ -1,5 +1,6 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { IsOptional, IsString, IsInt, Min, Max } from 'class-validator';
+import { Type } from 'class-transformer';
 
 export class NotificationQueryDto {
   @ApiPropertyOptional({ description: 'Filter by notification type' })
@@ -23,6 +24,7 @@ export class NotificationQueryDto {
 
   @ApiPropertyOptional({ description: 'Page number', minimum: 1, default: 1 })
   @IsOptional()
+  @Type(() => Number)
   @IsInt()
   @Min(1)
   page?: number = 1;
@@ -34,6 +36,7 @@ export class NotificationQueryDto {
     default: 10,
   })
   @IsOptional()
+  @Type(() => Number)
   @IsInt()
   @Min(1)
   @Max(100)

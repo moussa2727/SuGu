@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { PrismaService } from '../database/prisma.service';
+import { PrismaService } from '@/database/prisma.service';
 import { Prisma, UserRole, User } from '@prisma/client';
 
 @Injectable()
@@ -85,6 +85,8 @@ export class UsersRepository {
         deletedAt: true,
         createdAt: true,
         updatedAt: true,
+        avatarUrl: true,
+        avatarPublicId: true,
       },
     });
   }
@@ -149,6 +151,21 @@ export class UsersRepository {
     });
   }
 
+  async findManagerProfile(userId: string): Promise<{
+    id: string;
+    isActive: boolean;
+    companyIsActive: boolean;
+  } | null> {
+    return this.prisma.managerProfile.findUnique({
+      where: { userId },
+      select: {
+        id: true,
+        isActive: true,
+        companyIsActive: true,
+      },
+    });
+  }
+
   async count(where?: Prisma.UserWhereInput): Promise<number> {
     return this.prisma.user.count({
       where: {
@@ -165,6 +182,22 @@ export class UsersRepository {
         loginCount: { increment: 1 },
       },
     });
+  }
+
+  /**
+   * Batch update loginCount pour haute fréquence
+   * Optimise les performances en cas de pic de connexions
+   */
+  async batchIncrementLoginCount(userIds: string[]): Promise<number> {
+    const result = await this.prisma.user.updateMany({
+      where: {
+        id: { in: userIds },
+      },
+      data: {
+        loginCount: { increment: 1 },
+      },
+    });
+    return result.count;
   }
 
   async decrementLoginCount(id: string): Promise<void> {

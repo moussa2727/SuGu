@@ -7,6 +7,8 @@ import {
   IsArray,
   ValidateNested,
   Min,
+  IsEmail,
+  MinLength,
 } from 'class-validator';
 import { Type } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
@@ -47,18 +49,20 @@ export class CreateOrderDto {
   clientId!: string;
 
   @ApiProperty({ example: 'John Doe', description: 'Nom du client' })
-  @IsString()
+  @IsString({ message: 'Le nom du client doit être une chaîne' })
+  @MinLength(1, { message: 'Le nom du client est requis' })
   clientName!: string;
 
   @ApiProperty({ example: '+212600000000', description: 'Téléphone du client' })
-  @IsString()
+  @IsString({ message: 'Le téléphone doit être une chaîne' })
+  @MinLength(1, { message: 'Le téléphone du client est requis' })
   clientPhone!: string;
 
   @ApiProperty({
     example: 'client@example.com',
     description: 'Email du client',
   })
-  @IsString()
+  @IsEmail({}, { message: 'Email du client invalide' })
   clientEmail!: string;
 
   @ApiPropertyOptional({ example: 0, description: 'Frais de livraison' })

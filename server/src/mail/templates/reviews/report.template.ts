@@ -108,7 +108,7 @@ export const reportTemplate = (data: ReportTemplateData): string => {
   `;
 
   return baseTemplate({
-    title: `Signalement ${severityLabel} - LogiTrack`,
+    title: `Signalement ${severityLabel} - SuGu`,
     content,
     ctaText: 'Gérer le signalement',
     ctaLink: data.dashboardUrl,

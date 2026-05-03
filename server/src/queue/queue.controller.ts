@@ -23,7 +23,7 @@ export class QueueController {
 
   constructor(private readonly queueService: QueueService) {}
 
-  @Get('/all')
+  @Get('all')
   @HttpCode(200)
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.ADMIN)

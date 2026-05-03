@@ -1,7 +1,6 @@
 import { Module, ValidationPipe } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
-import { ScheduleModule } from '@nestjs/schedule';
 
 // Modules
 import { AuthModule } from './auth/auth.module';
@@ -11,10 +10,8 @@ import { UploadModule } from './upload/upload.module';
 import { PrismaModule } from './database/prisma.module';
 import { MailModule } from './mail/mail.module';
 import { CronModule } from './crons/cron.module';
-import { LoggerModule } from './common/logger/logger.module';
 import { TokensModule } from './tokens/tokens.module';
 import { QueueModule } from './queue/queue.module';
-import { SessionModule } from './common/middlewares/session.module';
 
 // Common
 import { JwtAuthGuard } from './common/guards/jwt-auth.guard';
@@ -34,11 +31,13 @@ import { ReviewsModule } from './reviews/reviews.module';
 import { ProductsModule } from './products/products.module';
 import { OrdersModule } from './orders/orders.module';
 import { CompanyModule } from './company/company.module';
-import { WebhooksModule } from './webhooks/webhooks.module';
-import { PaymentsModule } from './payments/payments.module';
+import { NotificationsModule } from './notifications/notifications.module';
 import { AnalyticsModule } from './analytics/analytics.module';
 import { CacheModule } from './cache/cache.module';
 import { CartModule } from './cart/cart.module';
+import { CategoriesModule } from './categories/categories.module';
+import { StockModule } from './stock/stock.module';
+import { CommonModule } from './common/common.module';
 
 @Module({
   imports: [
@@ -67,31 +66,28 @@ import { CartModule } from './cart/cart.module';
       }),
     }),
 
-    // ==================== SCHEDULER (CRON) ====================
-    ScheduleModule.forRoot(),
-
     // ==================== MODULES MÉTIER ====================
     PrismaModule,
-    LoggerModule,
+    CommonModule,
     TokensModule,
     ContactsModule,
     QueueModule,
     MailModule,
     CronModule,
     CacheModule,
-    SessionModule,
 
-    // Modules fonctionnels
+    // Modules fonctionnels - ordre métier issu de .windsurf/readme.md
     AuthModule,
     UsersModule,
     UploadModule,
-    ReviewsModule,
+    CompanyModule,
+    CategoriesModule,
     ProductsModule,
+    StockModule,
     CartModule,
     OrdersModule,
-    CompanyModule,
-    WebhooksModule,
-    PaymentsModule,
+    ReviewsModule,
+    NotificationsModule,
     AnalyticsModule,
   ],
 

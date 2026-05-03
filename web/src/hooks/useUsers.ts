@@ -3,26 +3,32 @@
  * Correspondance stricte avec les endpoints backend
  * Utilisation des validators calqués sur le backend
  */
-
-import { useCallback, useState } from "react";
-import { usersService } from "@/src/services/users.service";
-import { useAuthStore } from "@/src/stores/authStore";
+import { useCallback, useState } from 'react';
+import { usersService } from '@/src/services/users.service';
+import { useAuthStore } from '@/src/stores/authStore';
+import { UpdateRoleData, UserRole } from '@/src/types/auth.types';
 import {
   UserResponseDto,
   UsersListResponseDto,
   CreateUserData,
   UpdateUserData,
+  UpdateProfileData,
   AdminUpdateUserData,
   UpdateUserStatusData,
   UserQueryData,
-} from "@/src/types/users.types";
+} from '@/src/types/users.types';
 import {
   createUserSchema,
   updateUserSchema,
   adminUpdateUserSchema,
   updateUserStatusSchema,
   userQuerySchema,
-} from "@/src/validators/users";
+} from '@/src/validators/users';
+// ============================================================================
+// Helper pour formater les erreurs Zod
+// ============================================================================
+
+import { ZodError } from 'zod';
 
 // ============================================================================
 // Types
@@ -43,17 +49,11 @@ interface MutationResult<T = unknown> {
   validationErrors?: Array<{ path: string; message: string }>;
 }
 
-// ============================================================================
-// Helper pour formater les erreurs Zod
-// ============================================================================
-
-import { ZodError } from "zod";
-
 function formatZodErrors(
-  error: ZodError,
+  error: ZodError
 ): Array<{ path: string; message: string }> {
-  return error.issues.map((issue) => ({
-    path: issue.path.join("."),
+  return error.issues.map(issue => ({
+    path: issue.path.join('.'),
     message: issue.message,
   }));
 }
@@ -74,11 +74,11 @@ export function useUsers() {
   });
 
   const setLoading = useCallback((isLoading: boolean) => {
-    setState((prev) => ({ ...prev, isLoading }));
+    setState(prev => ({ ...prev, isLoading }));
   }, []);
 
   const setError = useCallback((error: string | null) => {
-    setState((prev) => ({ ...prev, error }));
+    setState(prev => ({ ...prev, error }));
   }, []);
 
   const clearError = useCallback(() => {
@@ -86,17 +86,17 @@ export function useUsers() {
   }, [setError]);
 
   // Vérifier si l'utilisateur est admin
-  const isAdmin = currentUser?.role === "ADMIN";
+  const isAdmin = currentUser?.role === 'ADMIN';
 
   // -------------------------------------------------------------------------
   // Lister tous les utilisateurs avec pagination et filtres
   // -------------------------------------------------------------------------
   const fetchUsers = useCallback(
     async (
-      query?: UserQueryData,
+      query?: UserQueryData
     ): Promise<MutationResult<UsersListResponseDto>> => {
       if (!isAdmin) {
-        return { error: "Accès réservé aux administrateurs" };
+        return { error: 'Accès réservé aux administrateurs' };
       }
 
       setLoading(true);
@@ -108,7 +108,7 @@ export function useUsers() {
 
         if (!validationResult.success) {
           return {
-            error: "Paramètres de requête invalides",
+            error: 'Paramètres de requête invalides',
             validationErrors: formatZodErrors(validationResult.error),
           };
         }
@@ -118,16 +118,20 @@ export function useUsers() {
         if (!response.success) {
           setError(
             response.error?.message ||
-              "Erreur lors de la récupération des utilisateurs",
+              'Erreur lors de la récupération des utilisateurs'
           );
           return { error: response.error?.message };
         }
 
         if (response.data) {
-          setState((prev) => ({
+          setState(prev => ({
             ...prev,
-            users: response.data?.data || [],
-            total: response.data?.total || 0,
+            users: Array.isArray(response.data)
+              ? response.data
+              : response.data?.data || [],
+            total: Array.isArray(response.data)
+              ? response.data.length
+              : response.data?.total || 0,
             page: query?.page || 1,
             limit: query?.limit || 10,
           }));
@@ -135,14 +139,14 @@ export function useUsers() {
 
         return { data: response.data };
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Erreur inconnue";
+        const message = err instanceof Error ? err.message : 'Erreur inconnue';
         setError(message);
         return { error: message };
       } finally {
         setLoading(false);
       }
     },
-    [isAdmin, setLoading, clearError, setError],
+    [isAdmin, setLoading, clearError, setError]
   );
 
   // -------------------------------------------------------------------------
@@ -151,7 +155,7 @@ export function useUsers() {
   const getUser = useCallback(
     async (id: string): Promise<MutationResult<UserResponseDto>> => {
       if (!isAdmin) {
-        return { error: "Accès réservé aux administrateurs" };
+        return { error: 'Accès réservé aux administrateurs' };
       }
 
       setLoading(true);
@@ -161,20 +165,20 @@ export function useUsers() {
         const response = await usersService.getUserById(id);
 
         if (!response.success) {
-          setError(response.error?.message || "Utilisateur non trouvé");
+          setError(response.error?.message || 'Utilisateur non trouvé');
           return { error: response.error?.message };
         }
 
         return { data: response.data };
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Erreur inconnue";
+        const message = err instanceof Error ? err.message : 'Erreur inconnue';
         setError(message);
         return { error: message };
       } finally {
         setLoading(false);
       }
     },
-    [isAdmin, setLoading, clearError, setError],
+    [isAdmin, setLoading, clearError, setError]
   );
 
   // -------------------------------------------------------------------------
@@ -183,7 +187,7 @@ export function useUsers() {
   const createUser = useCallback(
     async (data: CreateUserData): Promise<MutationResult<UserResponseDto>> => {
       if (!isAdmin) {
-        return { error: "Accès réservé aux administrateurs" };
+        return { error: 'Accès réservé aux administrateurs' };
       }
 
       setLoading(true);
@@ -195,7 +199,7 @@ export function useUsers() {
 
         if (!validationResult.success) {
           return {
-            error: "Données de création invalides",
+            error: 'Données de création invalides',
             validationErrors: formatZodErrors(validationResult.error),
           };
         }
@@ -203,7 +207,7 @@ export function useUsers() {
         const response = await usersService.createUser(validationResult.data);
 
         if (!response.success) {
-          setError(response.error?.message || "Erreur lors de la création");
+          setError(response.error?.message || 'Erreur lors de la création');
           return { error: response.error?.message };
         }
 
@@ -212,7 +216,7 @@ export function useUsers() {
 
         return { data: response.data };
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Erreur inconnue";
+        const message = err instanceof Error ? err.message : 'Erreur inconnue';
         setError(message);
         return { error: message };
       } finally {
@@ -227,7 +231,7 @@ export function useUsers() {
       clearError,
       setError,
       fetchUsers,
-    ],
+    ]
   );
 
   // -------------------------------------------------------------------------
@@ -236,10 +240,10 @@ export function useUsers() {
   const updateUser = useCallback(
     async (
       id: string,
-      data: UpdateUserData,
+      data: UpdateUserData
     ): Promise<MutationResult<UserResponseDto>> => {
       if (!isAdmin) {
-        return { error: "Accès réservé aux administrateurs" };
+        return { error: 'Accès réservé aux administrateurs' };
       }
 
       setLoading(true);
@@ -251,39 +255,39 @@ export function useUsers() {
 
         if (!validationResult.success) {
           return {
-            error: "Données de mise à jour invalides",
+            error: 'Données de mise à jour invalides',
             validationErrors: formatZodErrors(validationResult.error),
           };
         }
 
         const response = await usersService.updateUser(
           id,
-          validationResult.data,
+          validationResult.data
         );
 
         if (!response.success) {
-          setError(response.error?.message || "Erreur lors de la mise à jour");
+          setError(response.error?.message || 'Erreur lors de la mise à jour');
           return { error: response.error?.message };
         }
 
         // Mettre à jour la liste locale
-        setState((prev) => ({
+        setState(prev => ({
           ...prev,
-          users: prev.users.map((u) =>
-            u.id === id ? (response.data as UserResponseDto) : u,
+          users: prev.users.map(u =>
+            u.id === id ? (response.data as UserResponseDto) : u
           ),
         }));
 
         return { data: response.data };
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Erreur inconnue";
+        const message = err instanceof Error ? err.message : 'Erreur inconnue';
         setError(message);
         return { error: message };
       } finally {
         setLoading(false);
       }
     },
-    [isAdmin, setLoading, clearError, setError],
+    [isAdmin, setLoading, clearError, setError]
   );
 
   // -------------------------------------------------------------------------
@@ -292,10 +296,10 @@ export function useUsers() {
   const adminUpdateUser = useCallback(
     async (
       id: string,
-      data: AdminUpdateUserData,
+      data: AdminUpdateUserData
     ): Promise<MutationResult<UserResponseDto>> => {
       if (!isAdmin) {
-        return { error: "Accès réservé aux administrateurs" };
+        return { error: 'Accès réservé aux administrateurs' };
       }
 
       setLoading(true);
@@ -307,41 +311,41 @@ export function useUsers() {
 
         if (!validationResult.success) {
           return {
-            error: "Données de mise à jour admin invalides",
+            error: 'Données de mise à jour admin invalides',
             validationErrors: formatZodErrors(validationResult.error),
           };
         }
 
-        const response = await usersService.adminUpdateUser(
+        const response = await usersService.updateUser(
           id,
-          validationResult.data,
+          validationResult.data
         );
 
         if (!response.success) {
           setError(
-            response.error?.message || "Erreur lors de la mise à jour admin",
+            response.error?.message || 'Erreur lors de la mise à jour admin'
           );
           return { error: response.error?.message };
         }
 
         // Mettre à jour la liste locale
-        setState((prev) => ({
+        setState(prev => ({
           ...prev,
-          users: prev.users.map((u) =>
-            u.id === id ? (response.data as UserResponseDto) : u,
+          users: prev.users.map(u =>
+            u.id === id ? (response.data as UserResponseDto) : u
           ),
         }));
 
         return { data: response.data };
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Erreur inconnue";
+        const message = err instanceof Error ? err.message : 'Erreur inconnue';
         setError(message);
         return { error: message };
       } finally {
         setLoading(false);
       }
     },
-    [isAdmin, setLoading, clearError, setError],
+    [isAdmin, setLoading, clearError, setError]
   );
 
   // -------------------------------------------------------------------------
@@ -350,7 +354,7 @@ export function useUsers() {
   const deleteUser = useCallback(
     async (id: string): Promise<MutationResult<void>> => {
       if (!isAdmin) {
-        return { error: "Accès réservé aux administrateurs" };
+        return { error: 'Accès réservé aux administrateurs' };
       }
 
       setLoading(true);
@@ -360,27 +364,27 @@ export function useUsers() {
         const response = await usersService.deleteUser(id);
 
         if (!response.success) {
-          setError(response.error?.message || "Erreur lors de la suppression");
+          setError(response.error?.message || 'Erreur lors de la suppression');
           return { error: response.error?.message };
         }
 
         // Retirer de la liste locale
-        setState((prev) => ({
+        setState(prev => ({
           ...prev,
-          users: prev.users.filter((u) => u.id !== id),
+          users: prev.users.filter(u => u.id !== id),
           total: prev.total - 1,
         }));
 
         return {};
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Erreur inconnue";
+        const message = err instanceof Error ? err.message : 'Erreur inconnue';
         setError(message);
         return { error: message };
       } finally {
         setLoading(false);
       }
     },
-    [isAdmin, setLoading, clearError, setError],
+    [isAdmin, setLoading, clearError, setError]
   );
 
   // -------------------------------------------------------------------------
@@ -389,10 +393,10 @@ export function useUsers() {
   const updateUserStatus = useCallback(
     async (
       id: string,
-      data: UpdateUserStatusData,
+      data: UpdateUserStatusData
     ): Promise<MutationResult<UserResponseDto>> => {
       if (!isAdmin) {
-        return { error: "Accès réservé aux administrateurs" };
+        return { error: 'Accès réservé aux administrateurs' };
       }
 
       setLoading(true);
@@ -404,42 +408,41 @@ export function useUsers() {
 
         if (!validationResult.success) {
           return {
-            error: "Données de statut invalides",
+            error: 'Données de statut invalides',
             validationErrors: formatZodErrors(validationResult.error),
           };
         }
 
         const response = await usersService.updateUserStatus(
           id,
-          validationResult.data,
+          validationResult.data
         );
 
         if (!response.success) {
           setError(
-            response.error?.message ||
-              "Erreur lors de la mise à jour du statut",
+            response.error?.message || 'Erreur lors de la mise à jour du statut'
           );
           return { error: response.error?.message };
         }
 
         // Mettre à jour la liste locale
-        setState((prev) => ({
+        setState(prev => ({
           ...prev,
-          users: prev.users.map((u) =>
-            u.id === id ? (response.data as UserResponseDto) : u,
+          users: prev.users.map(u =>
+            u.id === id ? (response.data as UserResponseDto) : u
           ),
         }));
 
         return { data: response.data };
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Erreur inconnue";
+        const message = err instanceof Error ? err.message : 'Erreur inconnue';
         setError(message);
         return { error: message };
       } finally {
         setLoading(false);
       }
     },
-    [isAdmin, setLoading, clearError, setError],
+    [isAdmin, setLoading, clearError, setError]
   );
 
   // -------------------------------------------------------------------------
@@ -449,14 +452,14 @@ export function useUsers() {
     async (id: string, reason?: string) => {
       return updateUserStatus(id, { isActive: true, reason });
     },
-    [updateUserStatus],
+    [updateUserStatus]
   );
 
   const deactivateUser = useCallback(
     async (id: string, reason?: string) => {
       return updateUserStatus(id, { isActive: false, reason });
     },
-    [updateUserStatus],
+    [updateUserStatus]
   );
 
   const suspendUserTemporarily = useCallback(
@@ -467,7 +470,7 @@ export function useUsers() {
         reason,
       });
     },
-    [updateUserStatus],
+    [updateUserStatus]
   );
 
   // -------------------------------------------------------------------------
@@ -475,10 +478,10 @@ export function useUsers() {
   // -------------------------------------------------------------------------
   const bulkActivate = useCallback(
     async (
-      userIds: string[],
-    ): Promise<MutationResult<{ modified: number }>> => {
+      userIds: string[]
+    ): Promise<MutationResult<{ activated: number }>> => {
       if (!isAdmin) {
-        return { error: "Accès réservé aux administrateurs" };
+        return { error: 'Accès réservé aux administrateurs' };
       }
 
       setLoading(true);
@@ -489,7 +492,7 @@ export function useUsers() {
 
         if (!response.success) {
           setError(
-            response.error?.message || "Erreur lors de l'activation en masse",
+            response.error?.message || "Erreur lors de l'activation en masse"
           );
           return { error: response.error?.message };
         }
@@ -497,9 +500,9 @@ export function useUsers() {
         // Rafraîchir la liste
         await fetchUsers({ page: state.page, limit: state.limit });
 
-        return { data: response.data };
+        return { data: { activated: response.data?.count || 0 } };
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Erreur inconnue";
+        const message = err instanceof Error ? err.message : 'Erreur inconnue';
         setError(message);
         return { error: message };
       } finally {
@@ -514,16 +517,16 @@ export function useUsers() {
       clearError,
       setError,
       fetchUsers,
-    ],
+    ]
   );
 
   const bulkDeactivate = useCallback(
     async (
       userIds: string[],
-      reason?: string,
-    ): Promise<MutationResult<{ modified: number }>> => {
+      reason?: string
+    ): Promise<MutationResult<{ deactivated: number }>> => {
       if (!isAdmin) {
-        return { error: "Accès réservé aux administrateurs" };
+        return { error: 'Accès réservé aux administrateurs' };
       }
 
       setLoading(true);
@@ -535,7 +538,7 @@ export function useUsers() {
         if (!response.success) {
           setError(
             response.error?.message ||
-              "Erreur lors de la désactivation en masse",
+              'Erreur lors de la désactivation en masse'
           );
           return { error: response.error?.message };
         }
@@ -543,9 +546,9 @@ export function useUsers() {
         // Rafraîchir la liste
         await fetchUsers({ page: state.page, limit: state.limit });
 
-        return { data: response.data };
+        return { data: { deactivated: response.data?.count || 0 } };
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Erreur inconnue";
+        const message = err instanceof Error ? err.message : 'Erreur inconnue';
         setError(message);
         return { error: message };
       } finally {
@@ -560,13 +563,13 @@ export function useUsers() {
       clearError,
       setError,
       fetchUsers,
-    ],
+    ]
   );
 
   const bulkDelete = useCallback(
     async (userIds: string[]): Promise<MutationResult<{ deleted: number }>> => {
       if (!isAdmin) {
-        return { error: "Accès réservé aux administrateurs" };
+        return { error: 'Accès réservé aux administrateurs' };
       }
 
       setLoading(true);
@@ -577,7 +580,7 @@ export function useUsers() {
 
         if (!response.success) {
           setError(
-            response.error?.message || "Erreur lors de la suppression en masse",
+            response.error?.message || 'Erreur lors de la suppression en masse'
           );
           return { error: response.error?.message };
         }
@@ -585,9 +588,9 @@ export function useUsers() {
         // Rafraîchir la liste
         await fetchUsers({ page: state.page, limit: state.limit });
 
-        return { data: response.data };
+        return { data: { deleted: response.data?.count || 0 } };
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Erreur inconnue";
+        const message = err instanceof Error ? err.message : 'Erreur inconnue';
         setError(message);
         return { error: message };
       } finally {
@@ -602,7 +605,83 @@ export function useUsers() {
       clearError,
       setError,
       fetchUsers,
-    ],
+    ]
+  );
+
+  // -------------------------------------------------------------------------
+  // Mise à jour du profil admin (endpoint /admin/profile)
+  // -------------------------------------------------------------------------
+  const updateAdminProfile = useCallback(
+    async (
+      data: UpdateProfileData
+    ): Promise<MutationResult<UserResponseDto>> => {
+      if (!isAdmin) {
+        return { error: 'Accès réservé aux administrateurs' };
+      }
+
+      setLoading(true);
+      clearError();
+
+      try {
+        // Validation avec UpdateProfileSchema (profil admin)
+        const validationResult = updateUserSchema.safeParse(data);
+
+        if (!validationResult.success) {
+          return {
+            error: 'Données de profil admin invalides',
+            validationErrors: formatZodErrors(validationResult.error),
+          };
+        }
+
+        const response = await usersService.updateAdminProfile(
+          validationResult.data
+        );
+
+        if (!response.success) {
+          setError(
+            response.error?.message || 'Erreur lors de la mise à jour du profil'
+          );
+          return { error: response.error?.message };
+        }
+
+        // Mettre à jour l'utilisateur courant si c'est le même
+        if (
+          currentUser &&
+          response.data &&
+          currentUser.id === response.data.id
+        ) {
+          // Convertir UserResponseDto vers Partial<User> pour le store
+          const userDataForStore = {
+            ...response.data,
+            logoutUntil: response.data.logoutUntil
+              ? new Date(response.data.logoutUntil)
+              : null,
+            lastLogin: response.data.lastLogin
+              ? new Date(response.data.lastLogin)
+              : null,
+            lastLogout: response.data.lastLogout
+              ? new Date(response.data.lastLogout)
+              : null,
+            createdAt: response.data.createdAt
+              ? new Date(response.data.createdAt)
+              : undefined,
+            updatedAt: response.data.updatedAt
+              ? new Date(response.data.updatedAt)
+              : undefined,
+          };
+          useAuthStore.getState().updateUser(userDataForStore);
+        }
+
+        return { data: response.data };
+      } catch (err) {
+        const message = err instanceof Error ? err.message : 'Erreur inconnue';
+        setError(message);
+        return { error: message };
+      } finally {
+        setLoading(false);
+      }
+    },
+    [isAdmin, setLoading, clearError, setError, currentUser]
   );
 
   // -------------------------------------------------------------------------
@@ -617,7 +696,7 @@ export function useUsers() {
     }>
   > => {
     if (!isAdmin) {
-      return { error: "Accès réservé aux administrateurs" };
+      return { error: 'Accès réservé aux administrateurs' };
     }
 
     try {
@@ -627,12 +706,87 @@ export function useUsers() {
         return { error: response.error?.message };
       }
 
-      return { data: response.data };
+      // Mapper les propriétés de l'API vers le format attendu
+      const mappedData = response.data
+        ? {
+            total: response.data.totalUsers,
+            active: response.data.activeUsers,
+            inactive: response.data.inactiveUsers,
+            byRole: {
+              ADMIN: response.data.adminUsers,
+              CLIENT: response.data.clientUsers,
+              MANAGER:
+                response.data.totalUsers -
+                (response.data.adminUsers + response.data.clientUsers),
+            },
+          }
+        : undefined;
+
+      return { data: mappedData };
     } catch (err) {
-      const message = err instanceof Error ? err.message : "Erreur inconnue";
+      const message = err instanceof Error ? err.message : 'Erreur inconnue';
       return { error: message };
     }
   }, [isAdmin]);
+
+  // -------------------------------------------------------------------------
+  // Mettre à jour le rôle d'un utilisateur (promotion/rétrogradation)
+  // -------------------------------------------------------------------------
+  const updateUserRole = useCallback(
+    async (
+      id: string,
+      data: UpdateRoleData
+    ): Promise<MutationResult<UserResponseDto>> => {
+      if (!isAdmin) {
+        return { error: 'Accès réservé aux administrateurs' };
+      }
+
+      setLoading(true);
+      clearError();
+
+      try {
+        // Validation : le rôle doit être CLIENT ou MANAGER
+        if (data.role !== UserRole.CLIENT && data.role !== UserRole.MANAGER) {
+          return {
+            error: 'Le rôle doit être CLIENT ou MANAGER',
+          };
+        }
+
+        // Validation : la raison est obligatoire pour la rétrogradation
+        if (data.role === UserRole.CLIENT && !data.reason) {
+          return {
+            error: 'Une raison est requise pour rétrograder un manager',
+          };
+        }
+
+        const response = await usersService.updateUserRole(id, data);
+
+        if (!response.success) {
+          setError(
+            response.error?.message || 'Erreur lors de la mise à jour du rôle'
+          );
+          return { error: response.error?.message };
+        }
+
+        // Mettre à jour la liste locale
+        setState(prev => ({
+          ...prev,
+          users: prev.users.map(u =>
+            u.id === id ? (response.data as UserResponseDto) : u
+          ),
+        }));
+
+        return { data: response.data };
+      } catch (err) {
+        const message = err instanceof Error ? err.message : 'Erreur inconnue';
+        setError(message);
+        return { error: message };
+      } finally {
+        setLoading(false);
+      }
+    },
+    [isAdmin, setLoading, clearError, setError]
+  );
 
   return {
     // État
@@ -650,8 +804,10 @@ export function useUsers() {
     createUser,
     updateUser,
     adminUpdateUser,
+    updateAdminProfile,
     deleteUser,
     updateUserStatus,
+    updateUserRole,
     activateUser,
     deactivateUser,
     suspendUserTemporarily,

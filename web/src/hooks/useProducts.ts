@@ -2,11 +2,10 @@
  * Hook de gestion des produits
  * Intégration avec Zustand store et validation Zod
  */
-
-import { useCallback, useState } from "react";
-import { productsService } from "@/src/services/products.service";
-import { useProductsStore } from "@/src/stores/productsStore";
-import { useAuthStore } from "@/src/stores/authStore";
+import { useCallback, useState } from 'react';
+import { productsService } from '@/src/services/products.service';
+import { useAuthStore } from '@/src/stores/authStore';
+import { useProductsStore } from '@/src/stores/productsStore';
 import {
   CreateProductData,
   UpdateProductData,
@@ -23,25 +22,25 @@ import {
   ManagerDeactivationResult,
   CheckAvailabilityResult,
   PaginatedStockAlertResponse,
-} from "@/src/types/products.types";
+} from '@/src/types/products.types';
 import {
   createProductSchema,
   updateProductSchema,
   updateStockSchema,
   updateProductStatusSchema,
   productQuerySchema,
-} from "@/src/validators/products";
-import { ZodError } from "zod";
+} from '@/src/validators/products';
+import { ZodError } from 'zod';
 
 // ============================================================================
 // Helper pour formater les erreurs Zod
 // ============================================================================
 
 function formatZodErrors(
-  error: ZodError,
+  error: ZodError
 ): Array<{ path: string; message: string }> {
-  return error.issues.map((issue) => ({
-    path: issue.path.join("."),
+  return error.issues.map(issue => ({
+    path: issue.path.join('.'),
     message: issue.message,
   }));
 }
@@ -62,8 +61,8 @@ export function useProducts() {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const isAdmin = user?.role === "ADMIN";
-  const isManager = user?.role === "MANAGER";
+  const isAdmin = user?.role === 'ADMIN';
+  const isManager = user?.role === 'MANAGER';
   const canManageProducts = isAdmin || isManager;
 
   const clearError = useCallback(() => {
@@ -75,10 +74,10 @@ export function useProducts() {
   // -------------------------------------------------------------------------
   const createProduct = useCallback(
     async (
-      data: CreateProductData,
+      data: CreateProductData
     ): Promise<MutationResult<ProductResponse>> => {
       if (!canManageProducts) {
-        return { error: "Accès réservé aux administrateurs et gestionnaires" };
+        return { error: 'Accès réservé aux administrateurs et gestionnaires' };
       }
 
       setIsLoading(true);
@@ -89,17 +88,17 @@ export function useProducts() {
 
         if (!validationResult.success) {
           return {
-            error: "Données de création invalides",
+            error: 'Données de création invalides',
             validationErrors: formatZodErrors(validationResult.error),
           };
         }
 
         const response = await productsService.createProduct(
-          validationResult.data,
+          validationResult.data
         );
 
         if (!response.success) {
-          setError(response.error?.message || "Erreur lors de la création");
+          setError(response.error?.message || 'Erreur lors de la création');
           return { error: response.error?.message };
         }
 
@@ -109,14 +108,14 @@ export function useProducts() {
 
         return { data: response.data };
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Erreur inconnue";
+        const message = err instanceof Error ? err.message : 'Erreur inconnue';
         setError(message);
         return { error: message };
       } finally {
         setIsLoading(false);
       }
     },
-    [canManageProducts, store, clearError],
+    [canManageProducts, store, clearError]
   );
 
   // -------------------------------------------------------------------------
@@ -124,7 +123,7 @@ export function useProducts() {
   // -------------------------------------------------------------------------
   const fetchProducts = useCallback(
     async (
-      query?: ProductQuery,
+      query?: ProductQuery
     ): Promise<MutationResult<ProductListResponse>> => {
       setIsLoading(true);
       clearError();
@@ -134,17 +133,17 @@ export function useProducts() {
 
         if (!validationResult.success) {
           return {
-            error: "Paramètres de requête invalides",
+            error: 'Paramètres de requête invalides',
             validationErrors: formatZodErrors(validationResult.error),
           };
         }
 
         const response = await productsService.getAllProducts(
-          validationResult.data,
+          validationResult.data
         );
 
         if (!response.success) {
-          setError(response.error?.message || "Erreur lors de la récupération");
+          setError(response.error?.message || 'Erreur lors de la récupération');
           return { error: response.error?.message };
         }
 
@@ -154,14 +153,14 @@ export function useProducts() {
 
         return { data: response.data };
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Erreur inconnue";
+        const message = err instanceof Error ? err.message : 'Erreur inconnue';
         setError(message);
         return { error: message };
       } finally {
         setIsLoading(false);
       }
     },
-    [store, clearError],
+    [store, clearError]
   );
 
   // -------------------------------------------------------------------------
@@ -176,7 +175,7 @@ export function useProducts() {
         const response = await productsService.getProductById(id);
 
         if (!response.success) {
-          setError(response.error?.message || "Produit non trouvé");
+          setError(response.error?.message || 'Produit non trouvé');
           return { error: response.error?.message };
         }
 
@@ -186,14 +185,14 @@ export function useProducts() {
 
         return { data: response.data };
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Erreur inconnue";
+        const message = err instanceof Error ? err.message : 'Erreur inconnue';
         setError(message);
         return { error: message };
       } finally {
         setIsLoading(false);
       }
     },
-    [store, clearError],
+    [store, clearError]
   );
 
   // -------------------------------------------------------------------------
@@ -202,10 +201,10 @@ export function useProducts() {
   const updateProduct = useCallback(
     async (
       id: string,
-      data: UpdateProductData,
+      data: UpdateProductData
     ): Promise<MutationResult<ProductResponse>> => {
       if (!canManageProducts) {
-        return { error: "Accès réservé aux administrateurs et gestionnaires" };
+        return { error: 'Accès réservé aux administrateurs et gestionnaires' };
       }
 
       setIsLoading(true);
@@ -216,18 +215,18 @@ export function useProducts() {
 
         if (!validationResult.success) {
           return {
-            error: "Données de mise à jour invalides",
+            error: 'Données de mise à jour invalides',
             validationErrors: formatZodErrors(validationResult.error),
           };
         }
 
         const response = await productsService.updateProduct(
           id,
-          validationResult.data,
+          validationResult.data
         );
 
         if (!response.success) {
-          setError(response.error?.message || "Erreur lors de la mise à jour");
+          setError(response.error?.message || 'Erreur lors de la mise à jour');
           return { error: response.error?.message };
         }
 
@@ -237,14 +236,14 @@ export function useProducts() {
 
         return { data: response.data };
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Erreur inconnue";
+        const message = err instanceof Error ? err.message : 'Erreur inconnue';
         setError(message);
         return { error: message };
       } finally {
         setIsLoading(false);
       }
     },
-    [canManageProducts, store, clearError],
+    [canManageProducts, store, clearError]
   );
 
   // -------------------------------------------------------------------------
@@ -253,7 +252,7 @@ export function useProducts() {
   const deleteProduct = useCallback(
     async (id: string): Promise<MutationResult<void>> => {
       if (!canManageProducts) {
-        return { error: "Accès réservé aux administrateurs et gestionnaires" };
+        return { error: 'Accès réservé aux administrateurs et gestionnaires' };
       }
 
       setIsLoading(true);
@@ -263,7 +262,7 @@ export function useProducts() {
         const response = await productsService.deleteProduct(id);
 
         if (!response.success) {
-          setError(response.error?.message || "Erreur lors de la suppression");
+          setError(response.error?.message || 'Erreur lors de la suppression');
           return { error: response.error?.message };
         }
 
@@ -271,14 +270,14 @@ export function useProducts() {
 
         return {};
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Erreur inconnue";
+        const message = err instanceof Error ? err.message : 'Erreur inconnue';
         setError(message);
         return { error: message };
       } finally {
         setIsLoading(false);
       }
     },
-    [canManageProducts, store, clearError],
+    [canManageProducts, store, clearError]
   );
 
   // -------------------------------------------------------------------------
@@ -287,10 +286,10 @@ export function useProducts() {
   const updateStock = useCallback(
     async (
       id: string,
-      data: UpdateStockData,
+      data: UpdateStockData
     ): Promise<MutationResult<ProductResponse>> => {
       if (!canManageProducts) {
-        return { error: "Accès réservé aux administrateurs et gestionnaires" };
+        return { error: 'Accès réservé aux administrateurs et gestionnaires' };
       }
 
       setIsLoading(true);
@@ -301,19 +300,19 @@ export function useProducts() {
 
         if (!validationResult.success) {
           return {
-            error: "Données de stock invalides",
+            error: 'Données de stock invalides',
             validationErrors: formatZodErrors(validationResult.error),
           };
         }
 
         const response = await productsService.updateStock(
           id,
-          validationResult.data,
+          validationResult.data
         );
 
         if (!response.success) {
           setError(
-            response.error?.message || "Erreur lors de la mise à jour du stock",
+            response.error?.message || 'Erreur lors de la mise à jour du stock'
           );
           return { error: response.error?.message };
         }
@@ -324,14 +323,14 @@ export function useProducts() {
 
         return { data: response.data };
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Erreur inconnue";
+        const message = err instanceof Error ? err.message : 'Erreur inconnue';
         setError(message);
         return { error: message };
       } finally {
         setIsLoading(false);
       }
     },
-    [canManageProducts, store, clearError],
+    [canManageProducts, store, clearError]
   );
 
   // -------------------------------------------------------------------------
@@ -340,10 +339,10 @@ export function useProducts() {
   const updateProductStatus = useCallback(
     async (
       id: string,
-      data: UpdateProductStatusData,
+      data: UpdateProductStatusData
     ): Promise<MutationResult<ProductResponse>> => {
       if (!canManageProducts) {
-        return { error: "Accès réservé aux administrateurs et gestionnaires" };
+        return { error: 'Accès réservé aux administrateurs et gestionnaires' };
       }
 
       setIsLoading(true);
@@ -354,20 +353,19 @@ export function useProducts() {
 
         if (!validationResult.success) {
           return {
-            error: "Données de statut invalides",
+            error: 'Données de statut invalides',
             validationErrors: formatZodErrors(validationResult.error),
           };
         }
 
         const response = await productsService.updateProductStatus(
           id,
-          validationResult.data,
+          validationResult.data
         );
 
         if (!response.success) {
           setError(
-            response.error?.message ||
-              "Erreur lors de la mise à jour du statut",
+            response.error?.message || 'Erreur lors de la mise à jour du statut'
           );
           return { error: response.error?.message };
         }
@@ -378,14 +376,14 @@ export function useProducts() {
 
         return { data: response.data };
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Erreur inconnue";
+        const message = err instanceof Error ? err.message : 'Erreur inconnue';
         setError(message);
         return { error: message };
       } finally {
         setIsLoading(false);
       }
     },
-    [canManageProducts, store, clearError],
+    [canManageProducts, store, clearError]
   );
 
   // -------------------------------------------------------------------------
@@ -393,20 +391,20 @@ export function useProducts() {
   // -------------------------------------------------------------------------
   const getMyProducts = useCallback(
     async (
-      query?: ProductQuery,
+      query?: ProductQuery
     ): Promise<MutationResult<ProductListResponse>> => {
       if (!isManager) {
-        return { error: "Accès réservé aux gestionnaires" };
+        return { error: 'Accès réservé aux gestionnaires' };
       }
 
       setIsLoading(true);
       clearError();
 
       try {
-        const response = await productsService.getMyProducts(query);
+        const response = await productsService.getAllProducts(query);
 
         if (!response.success) {
-          setError(response.error?.message || "Erreur lors de la récupération");
+          setError(response.error?.message || 'Erreur lors de la récupération');
           return { error: response.error?.message };
         }
 
@@ -416,14 +414,14 @@ export function useProducts() {
 
         return { data: response.data };
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Erreur inconnue";
+        const message = err instanceof Error ? err.message : 'Erreur inconnue';
         setError(message);
         return { error: message };
       } finally {
         setIsLoading(false);
       }
     },
-    [isManager, store, clearError],
+    [isManager, store, clearError]
   );
 
   // -------------------------------------------------------------------------
@@ -433,27 +431,58 @@ export function useProducts() {
     MutationResult<ManagerProductsSummary>
   > => {
     if (!isManager) {
-      return { error: "Accès réservé aux gestionnaires" };
+      return { error: 'Accès réservé aux gestionnaires' };
     }
 
     setIsLoading(true);
     clearError();
 
     try {
-      const response = await productsService.getManagerProductsSummary();
+      const response = await productsService.getManagerProducts();
 
       if (!response.success) {
-        setError(response.error?.message || "Erreur lors de la récupération");
+        setError(response.error?.message || 'Erreur lors de la récupération');
         return { error: response.error?.message };
       }
 
       if (response.data) {
-        store.setManagerSummary(response.data);
+        // Convertir ProductResponse[] en ManagerProductsSummary
+        const summary: ManagerProductsSummary = {
+          totalProducts: response.data.length,
+          activeProducts: response.data.filter(p => p.isActive).length,
+          inactiveProducts: response.data.filter(p => !p.isActive).length,
+          lowStockProducts: response.data.filter(
+            p => (p.stockQuantity || 0) < 10
+          ).length,
+          outOfStockProducts: response.data.filter(
+            p => (p.stockQuantity || 0) === 0
+          ).length,
+          totalValue: response.data.reduce((sum, p) => sum + (p.price || 0), 0),
+        };
+        store.setManagerSummary(summary);
       }
 
-      return { data: response.data };
+      return {
+        data: response.data
+          ? ({
+              totalProducts: response.data.length,
+              activeProducts: response.data.filter(p => p.isActive).length,
+              inactiveProducts: response.data.filter(p => !p.isActive).length,
+              lowStockProducts: response.data.filter(
+                p => (p.stockQuantity || 0) < 10
+              ).length,
+              outOfStockProducts: response.data.filter(
+                p => (p.stockQuantity || 0) === 0
+              ).length,
+              totalValue: response.data.reduce(
+                (sum, p) => sum + (p.price || 0),
+                0
+              ),
+            } as ManagerProductsSummary)
+          : undefined,
+      };
     } catch (err) {
-      const message = err instanceof Error ? err.message : "Erreur inconnue";
+      const message = err instanceof Error ? err.message : 'Erreur inconnue';
       setError(message);
       return { error: message };
     } finally {
@@ -466,16 +495,16 @@ export function useProducts() {
   // -------------------------------------------------------------------------
   const searchProducts = useCallback(
     async (
-      query: SearchProductsQuery,
+      query: SearchProductsQuery
     ): Promise<MutationResult<ProductListResponse>> => {
       setIsLoading(true);
       clearError();
 
       try {
-        const response = await productsService.searchProducts(query);
+        const response = await productsService.getAllProducts(query);
 
         if (!response.success) {
-          setError(response.error?.message || "Erreur lors de la recherche");
+          setError(response.error?.message || 'Erreur lors de la recherche');
           return { error: response.error?.message };
         }
 
@@ -485,14 +514,14 @@ export function useProducts() {
 
         return { data: response.data };
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Erreur inconnue";
+        const message = err instanceof Error ? err.message : 'Erreur inconnue';
         setError(message);
         return { error: message };
       } finally {
         setIsLoading(false);
       }
     },
-    [store, clearError],
+    [store, clearError]
   );
 
   // -------------------------------------------------------------------------
@@ -500,16 +529,16 @@ export function useProducts() {
   // -------------------------------------------------------------------------
   const filterProducts = useCallback(
     async (
-      filters: FilterProductsQuery,
+      filters: FilterProductsQuery
     ): Promise<MutationResult<ProductListResponse>> => {
       setIsLoading(true);
       clearError();
 
       try {
-        const response = await productsService.filterProducts(filters);
+        const response = await productsService.getAllProducts(filters);
 
         if (!response.success) {
-          setError(response.error?.message || "Erreur lors du filtrage");
+          setError(response.error?.message || 'Erreur lors du filtrage');
           return { error: response.error?.message };
         }
 
@@ -519,14 +548,14 @@ export function useProducts() {
 
         return { data: response.data };
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Erreur inconnue";
+        const message = err instanceof Error ? err.message : 'Erreur inconnue';
         setError(message);
         return { error: message };
       } finally {
         setIsLoading(false);
       }
     },
-    [store, clearError],
+    [store, clearError]
   );
 
   // -------------------------------------------------------------------------
@@ -535,10 +564,10 @@ export function useProducts() {
   const uploadProductImage = useCallback(
     async (
       file: File,
-      productId?: string,
+      productId?: string
     ): Promise<MutationResult<{ url: string }>> => {
       if (!canManageProducts) {
-        return { error: "Accès réservé aux administrateurs et gestionnaires" };
+        return { error: 'Accès réservé aux administrateurs et gestionnaires' };
       }
 
       setIsLoading(true);
@@ -546,8 +575,8 @@ export function useProducts() {
 
       try {
         const response = await productsService.uploadProductImage(
-          file,
-          productId,
+          productId || '',
+          file || ('' as string)
         );
 
         if (!response.success) {
@@ -555,16 +584,16 @@ export function useProducts() {
           return { error: response.error?.message };
         }
 
-        return { data: { url: response.data?.url || "" } };
+        return { data: { url: response.data?.url || '' } };
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Erreur inconnue";
+        const message = err instanceof Error ? err.message : 'Erreur inconnue';
         setError(message);
         return { error: message };
       } finally {
         setIsLoading(false);
       }
     },
-    [canManageProducts, clearError],
+    [canManageProducts, clearError]
   );
 
   // -------------------------------------------------------------------------
@@ -574,7 +603,7 @@ export function useProducts() {
     MutationResult<ProductDashboard>
   > => {
     if (!isManager) {
-      return { error: "Accès réservé aux gestionnaires" };
+      return { error: 'Accès réservé aux gestionnaires' };
     }
 
     setIsLoading(true);
@@ -586,14 +615,14 @@ export function useProducts() {
       if (!response.success) {
         setError(
           response.error?.message ||
-            "Erreur lors de la récupération du dashboard",
+            'Erreur lors de la récupération du dashboard'
         );
         return { error: response.error?.message };
       }
 
       return { data: response.data };
     } catch (err) {
-      const message = err instanceof Error ? err.message : "Erreur inconnue";
+      const message = err instanceof Error ? err.message : 'Erreur inconnue';
       setError(message);
       return { error: message };
     } finally {
@@ -605,7 +634,7 @@ export function useProducts() {
     MutationResult<ManagerProductsSummary>
   > => {
     if (!isManager) {
-      return { error: "Accès réservé aux gestionnaires" };
+      return { error: 'Accès réservé aux gestionnaires' };
     }
 
     setIsLoading(true);
@@ -617,7 +646,7 @@ export function useProducts() {
       if (!response.success) {
         setError(
           response.error?.message ||
-            "Erreur lors de la récupération des statistiques",
+            'Erreur lors de la récupération des statistiques'
         );
         return { error: response.error?.message };
       }
@@ -628,7 +657,7 @@ export function useProducts() {
 
       return { data: response.data };
     } catch (err) {
-      const message = err instanceof Error ? err.message : "Erreur inconnue";
+      const message = err instanceof Error ? err.message : 'Erreur inconnue';
       setError(message);
       return { error: message };
     } finally {
@@ -638,10 +667,10 @@ export function useProducts() {
 
   const getManagerProducts = useCallback(
     async (
-      includeInactive?: boolean,
+      includeInactive?: boolean
     ): Promise<MutationResult<ProductResponse[]>> => {
       if (!isManager) {
-        return { error: "Accès réservé aux gestionnaires" };
+        return { error: 'Accès réservé aux gestionnaires' };
       }
 
       setIsLoading(true);
@@ -654,7 +683,7 @@ export function useProducts() {
         if (!response.success) {
           setError(
             response.error?.message ||
-              "Erreur lors de la récupération des produits",
+              'Erreur lors de la récupération des produits'
           );
           return { error: response.error?.message };
         }
@@ -665,22 +694,22 @@ export function useProducts() {
 
         return { data: response.data };
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Erreur inconnue";
+        const message = err instanceof Error ? err.message : 'Erreur inconnue';
         setError(message);
         return { error: message };
       } finally {
         setIsLoading(false);
       }
     },
-    [isManager, store, clearError],
+    [isManager, store, clearError]
   );
 
   const getManagerAlerts = useCallback(
     async (
-      threshold?: number,
+      threshold?: number
     ): Promise<MutationResult<PaginatedStockAlertResponse>> => {
       if (!isManager) {
-        return { error: "Accès réservé aux gestionnaires" };
+        return { error: 'Accès réservé aux gestionnaires' };
       }
 
       setIsLoading(true);
@@ -692,7 +721,7 @@ export function useProducts() {
         if (!response.success) {
           setError(
             response.error?.message ||
-              "Erreur lors de la récupération des alertes",
+              'Erreur lors de la récupération des alertes'
           );
           return { error: response.error?.message };
         }
@@ -703,14 +732,14 @@ export function useProducts() {
 
         return { data: response.data };
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Erreur inconnue";
+        const message = err instanceof Error ? err.message : 'Erreur inconnue';
         setError(message);
         return { error: message };
       } finally {
         setIsLoading(false);
       }
     },
-    [isManager, store, clearError],
+    [isManager, store, clearError]
   );
 
   // -------------------------------------------------------------------------
@@ -719,10 +748,10 @@ export function useProducts() {
   const getProductsByManager = useCallback(
     async (
       managerId: string,
-      includeInactive?: boolean,
+      includeInactive?: boolean
     ): Promise<MutationResult<ProductResponse[]>> => {
       if (!isAdmin) {
-        return { error: "Accès réservé aux administrateurs" };
+        return { error: 'Accès réservé aux administrateurs' };
       }
 
       setIsLoading(true);
@@ -731,35 +760,35 @@ export function useProducts() {
       try {
         const response = await productsService.getProductsByManager(
           managerId,
-          includeInactive,
+          includeInactive
         );
 
         if (!response.success) {
           setError(
             response.error?.message ||
-              "Erreur lors de la récupération des produits",
+              'Erreur lors de la récupération des produits'
           );
           return { error: response.error?.message };
         }
 
         return { data: response.data };
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Erreur inconnue";
+        const message = err instanceof Error ? err.message : 'Erreur inconnue';
         setError(message);
         return { error: message };
       } finally {
         setIsLoading(false);
       }
     },
-    [isAdmin, clearError],
+    [isAdmin, clearError]
   );
 
   const deactivateManagerProducts = useCallback(
     async (
-      managerId: string,
+      managerId: string
     ): Promise<MutationResult<ManagerDeactivationResult>> => {
       if (!isAdmin) {
-        return { error: "Accès réservé aux administrateurs" };
+        return { error: 'Accès réservé aux administrateurs' };
       }
 
       setIsLoading(true);
@@ -771,29 +800,29 @@ export function useProducts() {
 
         if (!response.success) {
           setError(
-            response.error?.message || "Erreur lors de la désactivation",
+            response.error?.message || 'Erreur lors de la désactivation'
           );
           return { error: response.error?.message };
         }
 
         return { data: response.data };
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Erreur inconnue";
+        const message = err instanceof Error ? err.message : 'Erreur inconnue';
         setError(message);
         return { error: message };
       } finally {
         setIsLoading(false);
       }
     },
-    [isAdmin, clearError],
+    [isAdmin, clearError]
   );
 
   const reactivateManagerProducts = useCallback(
     async (
-      managerId: string,
+      managerId: string
     ): Promise<MutationResult<ManagerDeactivationResult>> => {
       if (!isAdmin) {
-        return { error: "Accès réservé aux administrateurs" };
+        return { error: 'Accès réservé aux administrateurs' };
       }
 
       setIsLoading(true);
@@ -804,28 +833,28 @@ export function useProducts() {
           await productsService.reactivateManagerProducts(managerId);
 
         if (!response.success) {
-          setError(response.error?.message || "Erreur lors de la réactivation");
+          setError(response.error?.message || 'Erreur lors de la réactivation');
           return { error: response.error?.message };
         }
 
         return { data: response.data };
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Erreur inconnue";
+        const message = err instanceof Error ? err.message : 'Erreur inconnue';
         setError(message);
         return { error: message };
       } finally {
         setIsLoading(false);
       }
     },
-    [isAdmin, clearError],
+    [isAdmin, clearError]
   );
 
   const getGlobalLowStockAlerts = useCallback(
     async (
-      threshold?: number,
+      threshold?: number
     ): Promise<MutationResult<PaginatedStockAlertResponse>> => {
       if (!isAdmin) {
-        return { error: "Accès réservé aux administrateurs" };
+        return { error: 'Accès réservé aux administrateurs' };
       }
 
       setIsLoading(true);
@@ -838,21 +867,21 @@ export function useProducts() {
         if (!response.success) {
           setError(
             response.error?.message ||
-              "Erreur lors de la récupération des alertes",
+              'Erreur lors de la récupération des alertes'
           );
           return { error: response.error?.message };
         }
 
         return { data: response.data };
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Erreur inconnue";
+        const message = err instanceof Error ? err.message : 'Erreur inconnue';
         setError(message);
         return { error: message };
       } finally {
         setIsLoading(false);
       }
     },
-    [isAdmin, clearError],
+    [isAdmin, clearError]
   );
 
   // -------------------------------------------------------------------------
@@ -869,27 +898,27 @@ export function useProducts() {
         if (!response.success) {
           setError(
             response.error?.message ||
-              "Erreur lors de la récupération des détails",
+              'Erreur lors de la récupération des détails'
           );
           return { error: response.error?.message };
         }
 
         return { data: response.data };
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Erreur inconnue";
+        const message = err instanceof Error ? err.message : 'Erreur inconnue';
         setError(message);
         return { error: message };
       } finally {
         setIsLoading(false);
       }
     },
-    [clearError],
+    [clearError]
   );
 
   const checkAvailability = useCallback(
     async (
       id: string,
-      quantity?: number,
+      quantity?: number
     ): Promise<MutationResult<CheckAvailabilityResult>> => {
       setIsLoading(true);
       clearError();
@@ -898,20 +927,20 @@ export function useProducts() {
         const response = await productsService.checkAvailability(id, quantity);
 
         if (!response.success) {
-          setError(response.error?.message || "Erreur lors de la vérification");
+          setError(response.error?.message || 'Erreur lors de la vérification');
           return { error: response.error?.message };
         }
 
         return { data: response.data };
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Erreur inconnue";
+        const message = err instanceof Error ? err.message : 'Erreur inconnue';
         setError(message);
         return { error: message };
       } finally {
         setIsLoading(false);
       }
     },
-    [clearError],
+    [clearError]
   );
 
   // -------------------------------------------------------------------------
@@ -920,7 +949,7 @@ export function useProducts() {
   const hardDeleteProduct = useCallback(
     async (id: string): Promise<MutationResult<void>> => {
       if (!isAdmin) {
-        return { error: "Accès réservé aux administrateurs" };
+        return { error: 'Accès réservé aux administrateurs' };
       }
 
       setIsLoading(true);
@@ -930,21 +959,21 @@ export function useProducts() {
         const response = await productsService.hardDeleteProduct(id);
 
         if (!response.success) {
-          setError(response.error?.message || "Erreur lors de la suppression");
+          setError(response.error?.message || 'Erreur lors de la suppression');
           return { error: response.error?.message };
         }
 
         store.removeProduct(id);
         return { data: undefined };
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Erreur inconnue";
+        const message = err instanceof Error ? err.message : 'Erreur inconnue';
         setError(message);
         return { error: message };
       } finally {
         setIsLoading(false);
       }
     },
-    [isAdmin, store, clearError],
+    [isAdmin, store, clearError]
   );
 
   return {

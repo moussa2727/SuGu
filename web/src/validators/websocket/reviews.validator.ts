@@ -1,9 +1,9 @@
-import { z } from "zod";
+import { UserRole } from '@/src/types/auth.types';
 import {
   createReviewSchema,
   updateReviewSchema,
-} from "@/src/validators/reviews/reviews.validator";
-import { UserRole } from "@/src/types/auth.types";
+} from '@/src/validators/reviews/reviews.validator';
+import { z } from 'zod';
 
 /**
  * Schéma pour la création d'un avis via WebSocket
@@ -11,7 +11,7 @@ import { UserRole } from "@/src/types/auth.types";
  */
 export const createReviewPayloadSchema = z.object({
   dto: createReviewSchema,
-  userId: z.string().uuid("ID utilisateur invalide"),
+  userId: z.string().uuid('ID utilisateur invalide'),
 });
 
 /**
@@ -20,7 +20,7 @@ export const createReviewPayloadSchema = z.object({
 export const updateReviewPayloadSchema = z.object({
   id: z.string().uuid("ID d'avis invalide"),
   dto: updateReviewSchema,
-  userId: z.string().uuid("ID utilisateur invalide"),
+  userId: z.string().uuid('ID utilisateur invalide'),
   userRole: z.nativeEnum(UserRole),
 });
 
@@ -29,7 +29,7 @@ export const updateReviewPayloadSchema = z.object({
  */
 export const removeReviewPayloadSchema = z.object({
   id: z.string().uuid("ID d'avis invalide"),
-  userId: z.string().uuid("ID utilisateur invalide"),
+  userId: z.string().uuid('ID utilisateur invalide'),
   userRole: z.nativeEnum(UserRole),
 });
 

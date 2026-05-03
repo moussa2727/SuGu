@@ -1,3 +1,12 @@
+// ============================================================================
+// AUTH CONTROLLER - Gestion des endpoints d'authentification
+// ============================================================================
+// Ordre des routes:
+// 1. PUBLIC (inscription, connexion, refresh, réinitialisation)
+// 2. PROTECTED (déconnexion, changement mot de passe)
+// 3. ADMIN (déconnexion globale)
+// ============================================================================
+
 import {
   Controller,
   Post,
@@ -18,25 +27,47 @@ import {
   ApiBearerAuth,
 } from '@nestjs/swagger';
 import type { Request as ExpressRequest, Response } from 'express';
+
+// Guards
+import { LocalAuthGuard } from '@/common/guards/local-auth.guard';
+import { JwtAuthGuard } from '@/common/guards/jwt-auth.guard';
+import { RefreshTokenGuard } from '@/common/guards/refresh-token.guard';
+import { RolesGuard } from '@/common/guards/roles.guard';
+
+// Décorateurs
+import { Public } from '@/common/decorators/public.decorator';
+import { Roles } from '@/common/decorators/roles.decorator';
+import { CurrentUser } from '@/common/decorators/current-user.decorator';
+
+// Types
+import type { CurrentUser as CurrentUserType } from '@/interfaces/current-user.interface';
 import { UserRole } from '@prisma/client';
 
-import { AuthService } from './auth.service';
-import { LocalAuthGuard } from '../common/guards/local-auth.guard';
-import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
-import { RefreshTokenGuard } from '../common/guards/refresh-token.guard';
-import { RolesGuard } from '../common/guards/roles.guard';
-import { Public } from '../common/decorators/public.decorator';
-import { Roles } from '../common/decorators/roles.decorator';
-import { CurrentUser } from '../common/decorators/current-user.decorator';
-import type { CurrentUser as CurrentUserType } from '../interfaces/current-user.interface';
-import { AuthConstants } from '../common/constants/auth.constants';
+// DTOs
+import {
+  RegisterDto,
+  LoginDto,
+  ResetPasswordDto,
+  ChangePasswordDto,
+  ForgotPasswordDto,
+  LogoutDto,
+  RefreshTokenDto,
+  LoginResponseDto,
+} from './dto';
 
-import { RegisterDto, LoginDto, ResetPasswordDto } from './dto';
-import { ChangePasswordDto } from './dto/change-password.dto';
-import { ForgotPasswordDto } from './dto/forgot-password.dto';
-import { LogoutDto } from './dto/logout.dto';
-import { RefreshTokenDto } from './dto/refresh-token.dto';
-import { LoginResponseDto } from './dto/login-response.dto';
+// Service
+import { AuthService } from './auth.service';
+import { AuthConstants } from '@/common/constants/auth.constants';
+
+declare module 'express' {
+  interface Request {
+    cookies: {
+      [key: string]: string | undefined;
+      access_token?: string;
+      refresh_token?: string;
+    };
+  }
+}
 
 @ApiTags('auth')
 @Controller('')
@@ -45,21 +76,25 @@ export class AuthController {
 
   private readonly cookieOptions = {
     httpOnly: true,
-    secure: true,
-    sameSite: 'none' as const,
+    secure: process.env.NODE_ENV === 'production',
+    sameSite: 'lax' as const,
     path: '/',
   };
 
   constructor(private readonly authService: AuthService) {}
 
+  // ==========================================================================
+  // SECTION 1: ROUTES PUBLIQUES
+  // ==========================================================================
+
   @Public()
   @Post('auth/register')
   @ApiOperation({ summary: "Inscription d'un nouvel utilisateur" })
-  @ApiResponse({ status: 201, description: 'Utilisateur créé avec succès' })
+  @ApiResponse({ status: 201, description: 'Utilisateur créé' })
   @ApiResponse({ status: 400, description: 'Données invalides' })
   @ApiResponse({ status: 409, description: 'Email déjà utilisé' })
   async register(@Body() registerDto: RegisterDto) {
-    this.logger.log('POST /auth/register -> 201');
+    this.logger.log('POST /auth/register');
     return this.authService.register(registerDto);
   }
 
@@ -67,17 +102,19 @@ export class AuthController {
   @UseGuards(LocalAuthGuard)
   @Post('auth/login')
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: "Connexion de l'utilisateur" })
+  @ApiOperation({ summary: 'Connexion utilisateur' })
   @ApiResponse({ status: 200, type: LoginResponseDto })
   async login(
     @Request() req: ExpressRequest & { user: CurrentUserType },
     @Body() loginDto: LoginDto,
     @Res({ passthrough: true }) response: Response,
   ): Promise<LoginResponseDto> {
-    this.logger.log('POST /auth/login -> 200');
+    this.logger.log('POST /auth/login');
+
     const loginResponse = await this.authService.login(
       req.user,
       loginDto.remember_me ?? false,
+      { ip: req.ip, userAgent: req.headers['user-agent'] },
     );
 
     response.cookie('access_token', loginResponse.access_token, {
@@ -95,10 +132,6 @@ export class AuthController {
     return loginResponse;
   }
 
-  /**
-   * Le refresh_token est lu depuis req.cookies en priorité (cookie httpOnly),
-   * puis depuis le body en fallback (Safari ITP, dev HTTP).
-   */
   @Public()
   @UseGuards(RefreshTokenGuard)
   @Post('auth/refresh')
@@ -110,13 +143,21 @@ export class AuthController {
     @Req() req: ExpressRequest,
     @Res({ passthrough: true }) response: Response,
   ) {
-    this.logger.log('POST /auth/refresh -> 200');
-    const cookies = req.cookies as Record<string, string | undefined>;
+    this.logger.log('POST /auth/refresh');
+
+    // Accès sécurisé aux cookies sans any
+    const cookieHeader = req.headers.cookie;
+    const refreshTokenFromCookie = cookieHeader
+      ? cookieHeader
+          .split(';')
+          .find((c) => c.trim().startsWith('refresh_token='))
+          ?.split('=')[1]
+      : undefined;
+
     const refreshToken =
-      cookies['refresh_token'] ?? refreshTokenDto.refresh_token;
+      refreshTokenFromCookie ?? refreshTokenDto.refresh_token;
 
     if (!refreshToken) {
-      this.logger.warn('POST /auth/refresh -> 401');
       throw new UnauthorizedException('Refresh token manquant');
     }
 
@@ -140,18 +181,43 @@ export class AuthController {
     };
   }
 
+  @Public()
+  @Post('auth/forgot-password')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Demande de réinitialisation' })
+  async forgotPassword(@Body() forgotPasswordDto: ForgotPasswordDto) {
+    this.logger.log('POST /auth/forgot-password');
+    return this.authService.forgotPassword(forgotPasswordDto.email);
+  }
+
+  @Public()
+  @Post('auth/reset-password')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Réinitialisation du mot de passe' })
+  async resetPassword(@Body() resetPasswordDto: ResetPasswordDto) {
+    this.logger.log('POST /auth/reset-password');
+    return this.authService.resetPassword(
+      resetPasswordDto.token,
+      resetPasswordDto.new_password,
+    );
+  }
+
+  // ==========================================================================
+  // SECTION 2: ROUTES PROTECTEES
+  // ==========================================================================
+
   @UseGuards(JwtAuthGuard)
   @Post('auth/logout')
   @HttpCode(HttpStatus.OK)
   @ApiBearerAuth()
-  @ApiOperation({ summary: "Déconnexion de l'utilisateur" })
-  @ApiResponse({ status: 200, description: 'Déconnexion réussie' })
+  @ApiOperation({ summary: 'Déconnexion' })
   async logout(
     @CurrentUser() user: CurrentUserType,
     @Body() logoutDto: LogoutDto,
     @Res({ passthrough: true }) response: Response,
   ) {
-    this.logger.log('POST /auth/logout -> 200');
+    this.logger.log('POST /auth/logout');
+
     await this.authService.logout(user.id, logoutDto.refresh_token);
 
     response.clearCookie('access_token', this.cookieOptions);
@@ -160,69 +226,41 @@ export class AuthController {
     return { message: 'Déconnexion réussie' };
   }
 
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(UserRole.ADMIN)
-  @Post('admin/auth/logout-all')
-  @HttpCode(HttpStatus.OK)
-  @ApiBearerAuth()
-  @ApiOperation({ summary: 'Déconnexion de toutes les sessions (admin)' })
-  @ApiResponse({ status: 200, description: 'Déconnexion globale réussie' })
-  async logoutAll(
-    @CurrentUser() user: CurrentUserType,
-    @Res({ passthrough: true }) response: Response,
-  ) {
-    this.logger.log('POST /admin/auth/logout-all -> 200');
-    const result = await this.authService.logoutAll(user.id);
-
-    response.clearCookie('access_token', this.cookieOptions);
-    response.clearCookie('refresh_token', this.cookieOptions);
-
-    return result;
-  }
-
-  @Public()
-  @Post('auth/forgot-password')
-  @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Demande de réinitialisation de mot de passe' })
-  @ApiResponse({ status: 200, description: 'Email envoyé si le compte existe' })
-  async forgotPassword(@Body() forgotPasswordDto: ForgotPasswordDto) {
-    this.logger.log('POST /auth/forgot-password -> 200');
-    return this.authService.forgotPassword(forgotPasswordDto.email);
-  }
-
-  @Public()
-  @Post('auth/reset-password')
-  @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Réinitialisation du mot de passe' })
-  @ApiResponse({
-    status: 200,
-    description: 'Mot de passe réinitialisé avec succès',
-  })
-  @ApiResponse({ status: 400, description: 'Token invalide ou expiré' })
-  async resetPassword(@Body() resetPasswordDto: ResetPasswordDto) {
-    this.logger.log('POST /auth/reset-password -> 200');
-    return this.authService.resetPassword(
-      resetPasswordDto.token,
-      resetPasswordDto.new_password,
-    );
-  }
-
   @UseGuards(JwtAuthGuard)
   @Post('auth/change-password')
   @HttpCode(HttpStatus.OK)
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Changement de mot de passe' })
-  @ApiResponse({ status: 200, description: 'Mot de passe changé avec succès' })
-  @ApiResponse({ status: 400, description: 'Ancien mot de passe incorrect' })
   async changePassword(
     @CurrentUser() user: CurrentUserType,
     @Body() changePasswordDto: ChangePasswordDto,
   ) {
-    this.logger.log('POST /auth/change-password -> 200');
+    this.logger.log('POST /auth/change-password');
     return this.authService.changePassword(
       user.id,
       changePasswordDto.old_password,
       changePasswordDto.new_password,
     );
+  }
+
+  // ==========================================================================
+  // SECTION 3: ROUTES ADMIN
+  // ==========================================================================
+
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.ADMIN)
+  @Post('admin/auth/logout-all')
+  @HttpCode(HttpStatus.OK)
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: "Déconnexion de toutes les sessions sauf l'admin (ADMIN)",
+  })
+  async logoutAll(@CurrentUser() user: CurrentUserType) {
+    this.logger.log('POST /admin/auth/logout-all');
+
+    const result = await this.authService.logoutAll(user.id);
+
+    // L'admin reste connecté, pas de clearCookie
+    return result;
   }
 }

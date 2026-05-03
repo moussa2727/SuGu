@@ -1,14 +1,13 @@
 /**
  * Store Zustand pour la gestion des commandes
  */
-
-import { create } from "zustand";
-import { persist, createJSONStorage } from "zustand/middleware";
 import {
   OrderResponse,
   OrderListResponse,
   OrderStatus,
-} from "@/src/types/orders.types";
+} from '@/src/types/orders.types';
+import { create } from 'zustand';
+import { persist, createJSONStorage } from 'zustand/middleware';
 
 interface OrdersState {
   // Liste des commandes
@@ -43,7 +42,7 @@ interface OrdersState {
   setOrders: (data: OrderListResponse) => void;
   setMyOrders: (data: OrderListResponse) => void;
   setSelectedOrder: (order: OrderResponse | null) => void;
-  setStatistics: (stats: OrdersState["statistics"]) => void;
+  setStatistics: (stats: OrdersState['statistics']) => void;
   addOrder: (order: OrderResponse) => void;
   updateOrder: (id: string, updates: Partial<OrderResponse>) => void;
   updateOrderStatus: (id: string, status: OrderStatus) => void;
@@ -70,10 +69,10 @@ const initialState = {
 
 export const useOrdersStore = create<OrdersState>()(
   persist(
-    (set) => ({
+    set => ({
       ...initialState,
 
-      setOrders: (data) =>
+      setOrders: data =>
         set({
           orders: data.data,
           total: data.meta.total,
@@ -82,24 +81,24 @@ export const useOrdersStore = create<OrdersState>()(
           totalPages: data.meta.totalPages,
         }),
 
-      setMyOrders: (data) =>
+      setMyOrders: data =>
         set({
           myOrders: data.data,
           myOrdersTotal: data.meta.total,
         }),
 
-      setSelectedOrder: (order) =>
+      setSelectedOrder: order =>
         set({
           selectedOrder: order,
         }),
 
-      setStatistics: (stats) =>
+      setStatistics: stats =>
         set({
           statistics: stats,
         }),
 
-      addOrder: (order) =>
-        set((state) => ({
+      addOrder: order =>
+        set(state => ({
           orders: [order, ...state.orders],
           myOrders: [order, ...state.myOrders],
           total: state.total + 1,
@@ -107,12 +106,12 @@ export const useOrdersStore = create<OrdersState>()(
         })),
 
       updateOrder: (id, updates) =>
-        set((state) => ({
-          orders: state.orders.map((o) =>
-            o.id === id ? { ...o, ...updates } : o,
+        set(state => ({
+          orders: state.orders.map(o =>
+            o.id === id ? { ...o, ...updates } : o
           ),
-          myOrders: state.myOrders.map((o) =>
-            o.id === id ? { ...o, ...updates } : o,
+          myOrders: state.myOrders.map(o =>
+            o.id === id ? { ...o, ...updates } : o
           ),
           selectedOrder:
             state.selectedOrder?.id === id
@@ -121,14 +120,14 @@ export const useOrdersStore = create<OrdersState>()(
         })),
 
       updateOrderStatus: (id, status) =>
-        set((state) => {
+        set(state => {
           const updates = { orderStatus: status };
           return {
-            orders: state.orders.map((o) =>
-              o.id === id ? { ...o, ...updates } : o,
+            orders: state.orders.map(o =>
+              o.id === id ? { ...o, ...updates } : o
             ),
-            myOrders: state.myOrders.map((o) =>
-              o.id === id ? { ...o, ...updates } : o,
+            myOrders: state.myOrders.map(o =>
+              o.id === id ? { ...o, ...updates } : o
             ),
             selectedOrder:
               state.selectedOrder?.id === id
@@ -137,35 +136,44 @@ export const useOrdersStore = create<OrdersState>()(
           };
         }),
 
-      removeOrder: (id) =>
-        set((state) => ({
-          orders: state.orders.filter((o) => o.id !== id),
-          myOrders: state.myOrders.filter((o) => o.id !== id),
+      removeOrder: id =>
+        set(state => ({
+          orders: state.orders.filter(o => o.id !== id),
+          myOrders: state.myOrders.filter(o => o.id !== id),
           total: state.total - 1,
           myOrdersTotal: state.myOrdersTotal - 1,
           selectedOrder:
             state.selectedOrder?.id === id ? null : state.selectedOrder,
         })),
 
-      setLoading: (isLoading) => set({ isLoading }),
+      setLoading: isLoading => set({ isLoading }),
 
-      setError: (error) => set({ error }),
+      setError: error => set({ error }),
 
       clearError: () => set({ error: null }),
 
       reset: () => set(initialState),
     }),
     {
-      name: "orders-storage",
-      storage: createJSONStorage(() => localStorage),
-      partialize: (state) => ({
+      name: 'orders-storage',
+      storage: createJSONStorage(() => {
+        if (typeof window !== 'undefined') {
+          return localStorage;
+        }
+        return {
+          getItem: () => null,
+          setItem: () => {},
+          removeItem: () => {},
+        };
+      }),
+      partialize: state => ({
         // Ne persister que les données essentielles
         myOrders: state.myOrders,
         myOrdersTotal: state.myOrdersTotal,
         selectedOrder: state.selectedOrder,
       }),
-    },
-  ),
+    }
+  )
 );
 
 // Hook helper pour accéder au store
@@ -179,10 +187,10 @@ export function useOrdersStoreHook() {
     // Getters dérivés
     hasOrders: store.orders.length > 0,
     hasMyOrders: store.myOrders.length > 0,
-    pendingOrdersCount: store.orders.filter((o) => o.orderStatus === "PENDING")
+    pendingOrdersCount: store.orders.filter(o => o.orderStatus === 'PENDING')
       .length,
     completedOrdersCount: store.orders.filter(
-      (o) => o.orderStatus === "DELIVERED",
+      o => o.orderStatus === 'DELIVERED'
     ).length,
   };
 }

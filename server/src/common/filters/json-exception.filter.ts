@@ -49,7 +49,7 @@ export class JsonExceptionFilter implements ExceptionFilter {
         if (responseObj.details) {
           errorDetails = responseObj.details;
         } else if (responseObj.errors) {
-          errorDetails = responseObj.errors as Record<string, unknown>;
+          errorDetails = responseObj.errors;
         }
       }
     } else if (exception instanceof Error) {

@@ -32,20 +32,6 @@ enum RevocationReason {
   REVOKED_BY_ADMIN @map("revoked_by_admin")
 }
 
-enum PaymentProvider {
-  STRIPE           @map("stripe")
-  ORANGE_MONEY     @map("orange_money")
-  PAYPAL           @map("paypal")
-  CASH_ON_DELIVERY @map("cash_on_delivery")
-  BANK_TRANSFER    @map("bank_transfer")
-}
-
-enum PaymentMethod {
-  CASH     @map("cash")
-  CARD     @map("card")
-  TRANSFER @map("transfer")
-}
-
 enum PaymentStatus {
   PENDING  @map("pending")
   PAID     @map("paid")
@@ -63,12 +49,11 @@ enum OrderStatus {
 }
 
 enum StockMovementType {
-  ADD     @map("add")
-  REMOVE  @map("remove")
-  ORDER   @map("order")
-  RETURN  @map("return")
-  RESTOCK @map("restock")
-  ADJUST  @map("adjust")
+  ORDER      @map("order")
+  RETURN     @map("return")
+  ADJUSTMENT @map("adjustment")
+  LOSS       @map("loss")
+  IMPORT     @map("import")
 }
 
 enum AlertFrequency {
@@ -79,26 +64,29 @@ enum AlertFrequency {
 }
 
 enum NotificationChannel {
-  EMAIL    @map("email")
-  /* SMS      @map("sms")
-  PUSH     @map("push")
-  IN_APP   @map("in_app")
-  */
+  EMAIL  @map("email")
+  SMS    @map("sms")
+  PUSH   @map("push")
+  IN_APP @map("in_app")
 }
 
 enum NotificationType {
-  DELIVERY      @map("delivery")
-  ORDER_STATUS  @map("order_status")
-  STOCK_ALERT   @map("stock_alert")
-  SYSTEM        @map("system")
-  MARKETING     @map("marketing")
+  DELIVERY          @map("delivery")
+  ORDER_STATUS      @map("order_status")
+  STOCK_ALERT       @map("stock_alert")
+  SYSTEM            @map("system")
+  MARKETING         @map("marketing")
+  COMMISSION        @map("commission")
+  REVIEW            @map("review")
+  COMPANY_STATUS    @map("company_status")
+  BROADCAST         @map("broadcast")
 }
 
 enum NotificationStatus {
-  PENDING   @map("pending")
-  SENT      @map("sent")
-  FAILED    @map("failed")
-  READ      @map("read")
+  PENDING @map("pending")
+  SENT    @map("sent")
+  FAILED  @map("failed")
+  READ    @map("read")
 }
 
 // ==================== MODÈLE UTILISATEUR ====================
@@ -110,15 +98,19 @@ model User {
   role     UserRole @default(CLIENT)
 
   firstName String @map("first_name") @db.VarChar(50)
-  lastName  String @map("last_name")  @db.VarChar(50)
+  lastName  String @map("last_name") @db.VarChar(50)
   phone     String @db.VarChar(20)
+  
+  // Avatar fields
+  avatarUrl    String? @map("avatar_url") @db.VarChar(500)
+  avatarPublicId String? @map("avatar_public_id") @db.VarChar(255)
 
-  isActive    Boolean   @default(true)  @map("is_active")
-  lastLogin   DateTime?                 @map("last_login")
-  loginCount  Int       @default(0)     @map("login_count")
-  lastLogout  DateTime?                 @map("last_logout")
-  logoutCount Int       @default(0)     @map("logout_count")
-  logoutUntil DateTime?                 @map("logout_until")
+  isActive    Boolean   @default(true) @map("is_active")
+  lastLogin   DateTime? @map("last_login")
+  loginCount  Int       @default(0) @map("login_count")
+  lastLogout  DateTime? @map("last_logout")
+  logoutCount Int       @default(0) @map("logout_count")
+  logoutUntil DateTime? @map("logout_until")
 
   // Désactivation MANAGER par Admin
   deactivatedByAdminId String?   @map("deactivated_by_admin_id")
@@ -128,10 +120,10 @@ model User {
   managersDeactivated  User[]    @relation("AdminDeactivations")
 
   isDeleted Boolean   @default(false) @map("is_deleted")
-  deletedAt DateTime?                 @map("deleted_at")
+  deletedAt DateTime? @map("deleted_at")
 
   createdAt DateTime @default(now()) @map("created_at")
-  updatedAt DateTime @updatedAt      @map("updated_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
 
   // Relations
   sessions       Session[]
@@ -140,14 +132,17 @@ model User {
   revokedTokens  RevokedToken[]
   loginHistory   LoginHistory[]
   reviews        Review[]
+  reviewLikes    ReviewLike[]
   orders         Order[]         @relation("ClientOrders")
   managerProfile ManagerProfile?
   auditLogs      AuditLog[]
   cart           Cart?
+  notifications  Notification[]
 
   @@index([email])
   @@index([role, isActive])
   @@index([isDeleted])
+  @@index([email, isActive, isDeleted])
   @@map("users")
 }
 
@@ -158,30 +153,50 @@ model ManagerProfile {
   userId String @unique @map("user_id")
   user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  companyName  String  @map("company_name")
-  companySlug  String  @unique @map("company_slug")
-  logoUrl      String? @map("logo_url")
-  description  String? @db.Text
-  address      String? @db.Text
-  city         String? @db.VarChar(100)
-  country      String  @default("MA") @db.VarChar(5)
-  website      String?
-  siret        String? @db.VarChar(20)
+  companyName String  @map("company_name")
+  companySlug String  @unique @map("company_slug")
+  logoUrl     String? @map("logo_url")
+  description String? @db.Text
+  address     String? @db.Text
+  city        String? @db.VarChar(100)
+  country     String  @default("MA") @db.VarChar(5)
+  website     String?
+  siret       String? @db.VarChar(20)
 
   isVerified Boolean   @default(false) @map("is_verified")
-  verifiedAt DateTime?                 @map("verified_at")
-  verifiedBy String?                   @map("verified_by")
+  verifiedAt DateTime? @map("verified_at")
+  verifiedBy String?   @map("verified_by")
 
   // Dénormalisation pour performances
   totalProducts  Int @default(0) @map("total_products")
   activeProducts Int @default(0) @map("active_products")
 
+  // Taux de commission personnalisé (min 2.5%)
+  commissionRate Float @default(2.5) @map("commission_rate")
+
+  // Note moyenne company (moyenne des moyennes produits ayant au moins 1 avis)
+  averageRating Float @default(0) @map("average_rating")
+  ratedProductCount Int @default(0) @map("rated_product_count")
+
+  // Statut activation (cascade depuis admin)
+  isActive          Boolean   @default(true) @map("is_active")
+  deactivatedAt     DateTime? @map("deactivated_at")
+  deactivatedBy     String?   @map("deactivated_by")
+  deactivationReason String?  @map("deactivation_reason")
+
+  // Company activation (séparée du compte manager)
+  companyIsActive   Boolean   @default(true) @map("company_is_active")
+  companyDeactivatedAt DateTime? @map("company_deactivated_at")
+  companyDeactivatedBy String?   @map("company_deactivated_by")
+
   createdAt DateTime @default(now()) @map("created_at")
-  updatedAt DateTime @updatedAt      @map("updated_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
 
   // Relations
   products         Product[]
   stockAlertConfig StockAlertConfig?
+  commissions     Commission[]
+  notifications   Notification[] @relation("ManagerNotifications")
 
   @@index([companySlug])
   @@map("manager_profiles")
@@ -193,10 +208,8 @@ model Category {
   id          String  @id @default(cuid())
   name        String  @unique @db.VarChar(100)
   slug        String  @unique @db.VarChar(120)
-  description String? @db.Text
-  imageUrl    String? @map("image_url")
   isActive    Boolean @default(true) @map("is_active")
-  sortOrder   Int     @default(0)    @map("sort_order")
+  sortOrder   Int     @default(0) @map("sort_order")
 
   parentId String?    @map("parent_id")
   parent   Category?  @relation("CategoryTree", fields: [parentId], references: [id])
@@ -205,7 +218,7 @@ model Category {
   products Product[]
 
   createdAt DateTime @default(now()) @map("created_at")
-  updatedAt DateTime @updatedAt      @map("updated_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
 
   @@index([parentId])
   @@index([isActive])
@@ -225,8 +238,8 @@ model Tag {
 }
 
 model ProductTag {
-  productId String @map("product_id")
-  tagId     String @map("tag_id")
+  productId String  @map("product_id")
+  tagId     String  @map("tag_id")
   product   Product @relation(fields: [productId], references: [id], onDelete: Cascade)
   tag       Tag     @relation(fields: [tagId], references: [id], onDelete: Cascade)
 
@@ -250,7 +263,7 @@ model Product {
   photoMetadata Json?   @map("photo_metadata")
 
   // Promotion
-  discount      Float?    // % ex: 10 pour -10%
+  discount      Float? // % ex: 10 pour -10%
   discountPrice Float?    @map("discount_price")
   discountStart DateTime? @map("discount_start")
   discountEnd   DateTime? @map("discount_end")
@@ -269,26 +282,30 @@ model Product {
   reviewCount   Int   @default(0) @map("review_count")
 
   // Statut
-  isActive      Boolean   @default(true)        @map("is_active")
-  isDeleted     Boolean   @default(false)       @map("is_deleted")
-  activatedAt   DateTime  @default(now())       @map("activated_at")
-  deactivatedAt DateTime?                       @map("deactivated_at")
-  deletedAt     DateTime?                       @map("deleted_at")
-  deactivatedBy String?                         @map("deactivated_by")
+  isActive      Boolean   @default(true) @map("is_active")
+  isDeleted     Boolean   @default(false) @map("is_deleted")
+  activatedAt   DateTime  @default(now()) @map("activated_at")
+  deactivatedAt DateTime? @map("deactivated_at")
+  deletedAt     DateTime? @map("deleted_at")
+  deactivatedBy String?   @map("deactivated_by")
+
 
   // Audit
   createdBy String  @map("created_by")
   updatedBy String? @map("updated_by")
 
   createdAt DateTime @default(now()) @map("created_at")
-  updatedAt DateTime @updatedAt      @map("updated_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
 
   // Relations
-  managerProfileId String        @map("manager_profile_id")
+  managerProfileId String         @map("manager_profile_id")
   managerProfile   ManagerProfile @relation(fields: [managerProfileId], references: [id], onDelete: Cascade)
 
   categoryId String?   @map("category_id")
   category   Category? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+
+  // Chemin de catégorie dénormalisé pour filtrage rapide
+  categoryPath String? @map("category_path")
 
   images         ProductImage[]
   tags           ProductTag[]
@@ -299,6 +316,8 @@ model Product {
   stockAlerts    StockAlert[]
   statusLogs     ProductStatusLog[]
   views          ProductView[]
+  priceHistory   PriceHistory[]
+  promotionView  PromotionView?
 
   @@index([slug])
   @@index([managerProfileId, isActive, isDeleted])
@@ -306,6 +325,7 @@ model Product {
   @@index([totalSold])
   @@index([stockQuantity])
   @@index([createdAt])
+  @@index([name, description])
   @@map("products")
 }
 
@@ -320,7 +340,7 @@ model ProductImage {
   publicId  String? @map("public_id")
   altText   String? @map("alt_text")
   isPrimary Boolean @default(false) @map("is_primary")
-  sortOrder Int     @default(0)     @map("sort_order")
+  sortOrder Int     @default(0) @map("sort_order")
 
   createdAt DateTime @default(now()) @map("created_at")
 
@@ -339,7 +359,7 @@ model ProductStatusLog {
   changedById    String  @map("changed_by_id")
   previousStatus Boolean @map("previous_status")
   newStatus      Boolean @map("new_status")
-  reason         String
+  reason         String? @map("reason") @db.VarChar(500)
   note           String? @db.Text
 
   createdAt DateTime @default(now()) @map("created_at")
@@ -369,8 +389,8 @@ model ProductView {
 // ==================== MOUVEMENTS DE STOCK ====================
 
 model StockMovement {
-  id        String @id @default(cuid())
-  productId String @map("product_id")
+  id        String  @id @default(cuid())
+  productId String  @map("product_id")
   product   Product @relation(fields: [productId], references: [id], onDelete: Cascade)
 
   quantity  Int
@@ -389,6 +409,61 @@ model StockMovement {
   @@map("stock_movements")
 }
 
+// ==================== HISTORIQUE DES PRIX ====================
+
+model PriceHistory {
+  id        String  @id @default(cuid())
+  productId String  @map("product_id")
+  product   Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  oldPrice         Decimal  @map("old_price") @db.Decimal(10, 2)
+  newPrice         Decimal  @map("new_price") @db.Decimal(10, 2)
+  oldDiscountPrice Decimal? @map("old_discount_price") @db.Decimal(10, 2)
+  newDiscountPrice Decimal? @map("new_discount_price") @db.Decimal(10, 2)
+
+  changedBy        String  @map("changed_by")
+  reason           String? @db.VarChar(500)
+  cartImpactAmount Float?  @map("cart_impact_amount")
+
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([productId])
+  @@index([createdAt])
+  @@map("price_history")
+}
+
+// ==================== VUE MATÉRIALISÉE PROMOTIONS ====================
+
+model PromotionView {
+  id        String  @id @default(cuid())
+  productId String  @unique @map("product_id")
+  product   Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  name               String
+  slug               String
+  description        String?
+  price              Decimal @db.Decimal(10, 2)
+  discountPrice      Decimal @db.Decimal(10, 2)
+  discountPercentage Decimal @map("discount_percentage") @db.Decimal(5, 2)
+
+  managerProfileId String  @map("manager_profile_id")
+  categoryId       String? @map("category_id")
+  categoryName     String? @map("category_name")
+
+  photoUrl      String? @map("photo_url")
+  stockQuantity Int     @map("stock_quantity")
+  isOutOfStock  Boolean @default(false) @map("is_out_of_stock")
+
+  validFrom   DateTime @map("valid_from")
+  validUntil  DateTime @map("valid_until")
+  lastRefresh DateTime @default(now()) @map("last_refresh")
+
+  @@index([validUntil])
+  @@index([discountPercentage])
+  @@index([managerProfileId])
+  @@map("promotion_view")
+}
+
 // ==================== ALERTES STOCK ====================
 
 model StockAlert {
@@ -401,8 +476,8 @@ model StockAlert {
   message      String @db.Text
 
   isResolved Boolean   @default(false) @map("is_resolved")
-  resolvedAt DateTime?                 @map("resolved_at")
-  resolvedBy String?                   @map("resolved_by")
+  resolvedAt DateTime? @map("resolved_at")
+  resolvedBy String?   @map("resolved_by")
 
   createdAt DateTime @default(now()) @map("created_at")
 
@@ -414,19 +489,19 @@ model StockAlert {
 // ==================== CONFIGURATION ALERTES STOCK ====================
 
 model StockAlertConfig {
-  id               String @id @default(cuid())
-  managerProfileId String @unique @map("manager_profile_id")
+  id               String         @id @default(cuid())
+  managerProfileId String         @unique @map("manager_profile_id")
   managerProfile   ManagerProfile @relation(fields: [managerProfileId], references: [id], onDelete: Cascade)
 
-  defaultThreshold Int            @default(5)     @map("default_threshold")
-  enableAlerts     Boolean        @default(true)  @map("enable_alerts")
+  defaultThreshold Int            @default(5) @map("default_threshold")
+  enableAlerts     Boolean        @default(true) @map("enable_alerts")
   alertFrequency   AlertFrequency @default(DAILY) @map("alert_frequency")
   notifyEmails     String[]       @map("notify_emails")
 
   lastAlertSent DateTime? @map("last_alert_sent")
 
   createdAt DateTime @default(now()) @map("created_at")
-  updatedAt DateTime @updatedAt      @map("updated_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
 
   @@map("stock_alert_configs")
 }
@@ -445,16 +520,93 @@ model Review {
   title      String? @db.VarChar(150)
   comment    String? @db.Text
   isVerified Boolean @default(false) @map("is_verified")
-  isVisible  Boolean @default(true)  @map("is_visible")
-  likes      Int     @default(0)
+  isVisible  Boolean @default(true) @map("is_visible")
+  likeCount  Int     @default(0) @map("like_count")
+
+  reviewLikes ReviewLike[]
 
   createdAt DateTime @default(now()) @map("created_at")
-  updatedAt DateTime @updatedAt      @map("updated_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
 
   @@unique([userId, productId])
   @@index([productId, isVisible])
   @@index([rating])
   @@map("reviews")
+}
+
+// ==================== REVIEW LIKES ====================
+
+model ReviewLike {
+  id       String @id @default(cuid())
+  reviewId String @map("review_id")
+  review   Review @relation(fields: [reviewId], references: [id], onDelete: Cascade)
+  userId   String @map("user_id")
+  user     User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@unique([reviewId, userId])
+  @@index([reviewId])
+  @@map("review_likes")
+}
+
+// ==================== PANIER ====================
+
+model Cart {
+  id        String  @id @default(cuid())
+  sessionId String? @unique @map("session_id")
+  userId    String? @unique @map("user_id")
+  user      User?   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  status CartStatus @default(ACTIVE)
+
+  totalAmount Float @default(0) @map("total_amount")
+  itemCount   Int   @default(0) @map("item_count")
+
+  lastActivity DateTime @default(now()) @map("last_activity")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  items CartItem[]
+
+  @@index([userId])
+  @@index([sessionId])
+  @@index([status])
+  @@index([lastActivity])
+  @@map("carts")
+}
+
+model CartItem {
+  id     String @id @default(cuid())
+  cartId String @map("cart_id")
+  cart   Cart   @relation(fields: [cartId], references: [id], onDelete: Cascade)
+
+  productId String  @map("product_id")
+  product   Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  quantity   Int   @default(1)
+  unitPrice  Float @map("unit_price") // Snapshot du prix au moment de l'ajout
+  totalPrice Float @map("total_price")
+
+  // Flags pour validation
+  isUnavailable Boolean @default(false) @map("is_unavailable") // Produit désactivé
+  priceChanged  Boolean @default(false) @map("price_changed") // Prix a changé depuis l'ajout
+  stockChanged  Boolean @default(false) @map("stock_changed") // Stock insuffisant
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@unique([cartId, productId])
+  @@index([productId])
+  @@map("cart_items")
+}
+
+enum CartStatus {
+  ACTIVE
+  ABANDONED
+  CONVERTED
+  EXPIRED
 }
 
 // ==================== COMMANDES ====================
@@ -480,14 +632,13 @@ model Order {
   deliveryStatus String?       @map("delivery_status")
 
   isDeleted Boolean   @default(false) @map("is_deleted")
-  deletedAt DateTime?                 @map("deleted_at")
+  deletedAt DateTime? @map("deleted_at")
 
   createdAt DateTime @default(now()) @map("created_at")
-  updatedAt DateTime @updatedAt      @map("updated_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
 
-  items    OrderItem[]
-  payments Payment[]
-  history  OrderHistory[]
+  items   OrderItem[]
+  history OrderHistory[]
 
   @@index([clientId])
   @@index([orderStatus])
@@ -503,17 +654,23 @@ model OrderItem {
   orderId String @map("order_id")
   order   Order  @relation(fields: [orderId], references: [id], onDelete: Cascade)
 
-  productId   String  @map("product_id")
-  product     Product @relation(fields: [productId], references: [id], onDelete: SetNull)
+  productId String  @map("product_id")
+  product   Product @relation(fields: [productId], references: [id], onDelete: Cascade)
 
   // Snapshots pour préserver l'intégrité
-  productName String  @map("product_name")
-  unitPrice   Float   @map("unit_price")
+  productName String @map("product_name")
+  unitPrice   Float  @map("unit_price")
   quantity    Int
-  subtotal    Float   @default(0)
+  subtotal    Float  @default(0)
+
+  // Snapshots manager au moment de la commande
+  managerProfileId String? @map("manager_profile_id")
+  companyName      String? @map("company_name")
+  companySlug      String? @map("company_slug")
 
   @@index([orderId])
   @@index([productId])
+  @@index([managerProfileId])
   @@map("order_items")
 }
 
@@ -535,71 +692,18 @@ model OrderHistory {
   @@map("order_history")
 }
 
-// ==================== PAIEMENTS ====================
-
-model Payment {
-  id      String @id @default(cuid())
-  orderId String @map("order_id")
-  order   Order  @relation(fields: [orderId], references: [id], onDelete: Cascade)
-
-  amount   Float
-  currency String @default("MAD")
-
-  method   PaymentMethod
-  provider PaymentProvider?
-  status   PaymentStatus   @default(PENDING)
-
-  transactionRef String?   @map("transaction_ref")
-  paidAt         DateTime? @map("paid_at")
-  metadata       Json?
-
-  createdAt DateTime @default(now()) @map("created_at")
-
-  @@index([orderId])
-  @@index([status])
-  @@map("payments")
-}
-
-// ==================== PANIER (CART) ====================
-
-model Cart {
-  id        String     @id @default(cuid())
-  userId    String     @unique @map("user_id")
-  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
-  items     CartItem[]
-  createdAt DateTime   @default(now()) @map("created_at")
-  updatedAt DateTime   @updatedAt      @map("updated_at")
-
-  @@index([userId])
-  @@map("carts")
-}
-
-model CartItem {
-  id        String  @id @default(cuid())
-  cartId    String  @map("cart_id")
-  cart      Cart    @relation(fields: [cartId], references: [id], onDelete: Cascade)
-  productId String  @map("product_id")
-  product   Product @relation(fields: [productId], references: [id], onDelete: Cascade)
-  quantity  Int
-  unitPrice Float   @map("unit_price") // snapshot du prix au moment de l'ajout
-
-  createdAt DateTime @default(now()) @map("created_at")
-  updatedAt DateTime @updatedAt      @map("updated_at")
-
-  @@unique([cartId, productId])
-  @@index([cartId])
-  @@index([productId])
-  @@map("cart_items")
-}
-
 // ==================== NOTIFICATIONS ====================
 
 model Notification {
   id     String @id @default(cuid())
   userId String @map("user_id")
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  managerProfileId String? @map("manager_profile_id")
+  managerProfile   ManagerProfile? @relation("ManagerNotifications", fields: [managerProfileId], references: [id], onDelete: Cascade)
 
   title   String
-  message String  @db.Text
+  message String           @db.Text
   type    NotificationType
 
   channel NotificationChannel @default(EMAIL)
@@ -608,12 +712,21 @@ model Notification {
   resourceType String? @map("resource_type")
   resourceId   String? @map("resource_id")
 
-  isRead    Boolean  @default(false) @map("is_read")
-  readAt    DateTime?               @map("read_at")
-  sentAt    DateTime?               @map("sent_at")
-  createdAt DateTime @default(now()) @map("created_at")
+  isRead      Boolean   @default(false) @map("is_read")
+  readAt      DateTime? @map("read_at")
+  sentAt      DateTime? @map("sent_at")
+  retryCount  Int       @default(0) @map("retry_count")
+  lastRetryAt DateTime? @map("last_retry_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  // Soft delete et broadcast
+  isDeleted    Boolean   @default(false) @map("is_deleted")
+  deletedAt    DateTime? @map("deleted_at")
+  isBroadcast  Boolean   @default(false) @map("is_broadcast")
+  broadcastRole UserRole? @map("broadcast_role")
 
   @@index([userId, isRead])
+  @@index([status, channel])
   @@index([createdAt])
   @@map("notifications")
 }
@@ -628,33 +741,39 @@ model Contact {
   message   String  @db.Text
 
   isRead        Boolean   @default(false) @map("is_read")
-  adminResponse String?   @db.Text        @map("admin_response")
-  respondedAt   DateTime?                 @map("responded_at")
+  adminResponse String?   @map("admin_response") @db.Text
+  respondedAt   DateTime? @map("responded_at")
+  respondedBy   String?   @map("responded_by")
+
+  isDeleted Boolean   @default(false) @map("is_deleted")
+  deletedAt DateTime? @map("deleted_at")
 
   createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
 
   @@index([isRead])
+  @@index([isDeleted])
   @@map("contacts")
 }
 
 // ==================== SESSIONS ====================
 
 model Session {
-  id          String @id @default(cuid())
-  userId      String @map("user_id")
-  user        User   @relation(fields: [userId], references: [id], onDelete: Cascade)
-  sessionId   String @unique @map("session_id")
-  socketId    String? @unique @map("socket_id")
-  expiresAt   DateTime @map("expires_at")
-  lastActivity DateTime @default(now()) @map("last_activity")
-  isActive    Boolean  @default(true) @map("is_active")
+  id               String            @id @default(cuid())
+  userId           String            @map("user_id")
+  user             User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  sessionId        String            @unique @map("session_id")
+  socketId         String?           @unique @map("socket_id")
+  expiresAt        DateTime          @map("expires_at")
+  lastActivity     DateTime          @default(now()) @map("last_activity")
+  isActive         Boolean           @default(true) @map("is_active")
   revocationReason RevocationReason?
-  ipAddress   String? @map("ip_address")
-  userAgent   String? @map("user_agent")
-  deviceInfo  Json?   @map("device_info")
-  deactivatedAt DateTime? @map("deactivated_at")
-  createdAt   DateTime @default(now()) @map("created_at")
-  updatedAt   DateTime @updatedAt      @map("updated_at")
+  ipAddress        String?           @map("ip_address")
+  userAgent        String?           @map("user_agent")
+  deviceInfo       Json?             @map("device_info")
+  deactivatedAt    DateTime?         @map("deactivated_at")
+  createdAt        DateTime          @default(now()) @map("created_at")
+  updatedAt        DateTime          @updatedAt @map("updated_at")
 
   @@index([userId, isActive])
   @@index([sessionId])
@@ -665,24 +784,24 @@ model Session {
 // ==================== REFRESH TOKENS ====================
 
 model RefreshToken {
-  id              String   @id @default(cuid())
-  userId          String   @map("user_id")
-  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  token           String   @unique
-  family          String   @default(cuid())
-  sessionId       String   @map("session_id")
-  expiresAt       DateTime @map("expires_at")
-  isActive        Boolean  @default(true)  @map("is_active")
-  rememberMe      Boolean  @default(false) @map("remember_me")
-  rotationCount   Int      @default(0)     @map("rotation_count")
-  previousTokenId String?                  @map("previous_token_id")
-  ipAddress       String?                  @map("ip_address")
-  userAgent       String?                  @map("user_agent")
-  deactivatedAt   DateTime?                @map("deactivated_at")
-  revokedAt       DateTime?                @map("revoked_at")
-  revocationReason String?                 @map("revocation_reason")
-  createdAt       DateTime @default(now()) @map("created_at")
-  updatedAt       DateTime @updatedAt      @map("updated_at")
+  id               String    @id @default(cuid())
+  userId           String    @map("user_id")
+  user             User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  token            String    @unique
+  family           String    @default(cuid())
+  sessionId        String    @map("session_id")
+  expiresAt        DateTime  @map("expires_at")
+  isActive         Boolean   @default(true) @map("is_active")
+  rememberMe       Boolean   @default(false) @map("remember_me")
+  rotationCount    Int       @default(0) @map("rotation_count")
+  previousTokenId  String?   @map("previous_token_id")
+  ipAddress        String?   @map("ip_address")
+  userAgent        String?   @map("user_agent")
+  deactivatedAt    DateTime? @map("deactivated_at")
+  revokedAt        DateTime? @map("revoked_at")
+  revocationReason String?   @map("revocation_reason")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
 
   @@index([token])
   @@index([userId, isActive])
@@ -702,7 +821,7 @@ model ResetToken {
   used      Boolean     @default(false)
   status    TokenStatus @default(PENDING)
   createdAt DateTime    @default(now()) @map("created_at")
-  updatedAt DateTime    @updatedAt      @map("updated_at")
+  updatedAt DateTime    @updatedAt @map("updated_at")
 
   @@index([token])
   @@index([expiresAt])
@@ -734,9 +853,9 @@ model LoginHistory {
   userId        String    @map("user_id")
   user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
   loginAt       DateTime  @default(now()) @map("login_at")
-  logoutAt      DateTime?                 @map("logout_at")
-  ipAddress     String?                   @map("ip_address")
-  userAgent     String?                   @map("user_agent")
+  logoutAt      DateTime? @map("logout_at")
+  ipAddress     String?   @map("ip_address")
+  userAgent     String?   @map("user_agent")
   location      Json?
   successful    Boolean   @default(true)
   failureReason String?   @map("failure_reason")
@@ -745,7 +864,6 @@ model LoginHistory {
   @@index([loginAt])
   @@map("login_history")
 }
-
 
 model AuditLog {
   id String @id @default(cuid())
@@ -771,6 +889,29 @@ model AuditLog {
   @@index([action])
   @@index([createdAt])
   @@map("audit_logs")
+}
+
+// ==================== COMMISSIONS MANAGER ====================
+
+model Commission {
+  id               String @id @default(cuid())
+  managerProfileId String @map("manager_profile_id")
+  managerProfile   ManagerProfile @relation(fields: [managerProfileId], references: [id], onDelete: Cascade)
+
+  // Période glissante 14 jours
+  periodStart DateTime @map("period_start")
+  periodEnd   DateTime @map("period_end")
+
+  totalSales       Float @map("total_sales")
+  commissionRate   Float @map("commission_rate") // Taux appliqué à cette période (snapshot)
+  commissionAmount Float @map("commission_amount")
+  orderCount       Int   @map("order_count")
+
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([managerProfileId])
+  @@index([periodStart, periodEnd])
+  @@map("commissions")
 }
 
 enum AuditAction {

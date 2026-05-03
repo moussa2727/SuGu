@@ -23,6 +23,18 @@ export class CartItemResponseDto {
   subtotal!: number;
 
   @ApiProperty()
+  currentPrice!: number;
+
+  @ApiProperty()
+  priceChanged!: boolean;
+
+  @ApiProperty()
+  isUnavailable!: boolean;
+
+  @ApiProperty()
+  stockChanged!: boolean;
+
+  @ApiProperty()
   createdAt!: Date;
 
   @ApiProperty()
@@ -34,7 +46,7 @@ export class CartResponseDto {
   id!: string;
 
   @ApiProperty()
-  userId!: string;
+  userId?: string;
 
   @ApiProperty({ type: [CartItemResponseDto] })
   items!: CartItemResponseDto[];

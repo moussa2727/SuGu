@@ -1,16 +1,15 @@
 /**
  * Store Zustand pour la gestion des produits
  */
-
-import { create } from "zustand";
-import { persist, createJSONStorage } from "zustand/middleware";
 import {
   ProductResponse,
   ProductListResponse,
   ProductDetailResponse,
   ManagerProductsSummary,
   StockAlert,
-} from "@/src/types/products.types";
+} from '@/src/types/products.types';
+import { create } from 'zustand';
+import { persist, createJSONStorage } from 'zustand/middleware';
 
 interface ProductsState {
   // Liste des produits
@@ -75,10 +74,10 @@ const initialState = {
 
 export const useProductsStore = create<ProductsState>()(
   persist(
-    (set) => ({
+    set => ({
       ...initialState,
 
-      setProducts: (data) =>
+      setProducts: data =>
         set({
           products: data.data,
           total: data.meta.total,
@@ -87,30 +86,30 @@ export const useProductsStore = create<ProductsState>()(
           totalPages: data.meta.totalPages,
         }),
 
-      setMyProducts: (data) =>
+      setMyProducts: data =>
         set({
           myProducts: Array.isArray(data) ? data : data.data,
           myProductsTotal: Array.isArray(data) ? data.length : data.meta.total,
         }),
 
-      setSelectedProduct: (product) =>
+      setSelectedProduct: product =>
         set({
           selectedProduct: product,
         }),
 
-      setManagerSummary: (summary) =>
+      setManagerSummary: summary =>
         set({
           managerSummary: summary,
         }),
 
-      setStockAlerts: (data) =>
+      setStockAlerts: data =>
         set({
           stockAlerts: data.data,
           stockAlertsTotal: data.meta.total,
         }),
 
-      addProduct: (product) =>
-        set((state) => ({
+      addProduct: product =>
+        set(state => ({
           products: [product, ...state.products],
           myProducts: [product, ...state.myProducts],
           total: state.total + 1,
@@ -118,12 +117,12 @@ export const useProductsStore = create<ProductsState>()(
         })),
 
       updateProduct: (id, updates) =>
-        set((state) => ({
-          products: state.products.map((p) =>
-            p.id === id ? { ...p, ...updates } : p,
+        set(state => ({
+          products: state.products.map(p =>
+            p.id === id ? { ...p, ...updates } : p
           ),
-          myProducts: state.myProducts.map((p) =>
-            p.id === id ? { ...p, ...updates } : p,
+          myProducts: state.myProducts.map(p =>
+            p.id === id ? { ...p, ...updates } : p
           ),
           selectedProduct:
             state.selectedProduct?.id === id
@@ -131,10 +130,10 @@ export const useProductsStore = create<ProductsState>()(
               : state.selectedProduct,
         })),
 
-      removeProduct: (id) =>
-        set((state) => ({
-          products: state.products.filter((p) => p.id !== id),
-          myProducts: state.myProducts.filter((p) => p.id !== id),
+      removeProduct: id =>
+        set(state => ({
+          products: state.products.filter(p => p.id !== id),
+          myProducts: state.myProducts.filter(p => p.id !== id),
           total: state.total - 1,
           myProductsTotal: state.myProductsTotal - 1,
           selectedProduct:
@@ -142,21 +141,21 @@ export const useProductsStore = create<ProductsState>()(
         })),
 
       updateProductStock: (id, quantity) =>
-        set((state) => {
+        set(state => {
           const updates = {
             stockQuantity: quantity,
             isOutOfStock: quantity === 0,
             hasLowStock:
               quantity <=
-              (state.products.find((p) => p.id === id)?.lowStockThreshold || 5),
+              (state.products.find(p => p.id === id)?.lowStockThreshold || 5),
           };
 
           return {
-            products: state.products.map((p) =>
-              p.id === id ? { ...p, ...updates } : p,
+            products: state.products.map(p =>
+              p.id === id ? { ...p, ...updates } : p
             ),
-            myProducts: state.myProducts.map((p) =>
-              p.id === id ? { ...p, ...updates } : p,
+            myProducts: state.myProducts.map(p =>
+              p.id === id ? { ...p, ...updates } : p
             ),
             selectedProduct:
               state.selectedProduct?.id === id
@@ -165,26 +164,35 @@ export const useProductsStore = create<ProductsState>()(
           };
         }),
 
-      setLoading: (isLoading) => set({ isLoading }),
+      setLoading: isLoading => set({ isLoading }),
 
-      setError: (error) => set({ error }),
+      setError: error => set({ error }),
 
       clearError: () => set({ error: null }),
 
       reset: () => set(initialState),
     }),
     {
-      name: "products-storage",
-      storage: createJSONStorage(() => localStorage),
-      partialize: (state) => ({
+      name: 'products-storage',
+      storage: createJSONStorage(() => {
+        if (typeof window !== 'undefined') {
+          return localStorage;
+        }
+        return {
+          getItem: () => null,
+          setItem: () => {},
+          removeItem: () => {},
+        };
+      }),
+      partialize: state => ({
         // Ne persister que les données essentielles
         products: state.products,
         myProducts: state.myProducts,
         selectedProduct: state.selectedProduct,
         managerSummary: state.managerSummary,
       }),
-    },
-  ),
+    }
+  )
 );
 
 // Hook helper pour accéder au store
@@ -197,8 +205,8 @@ export function useProductsStoreHook() {
 
     // Getters dérivés
     hasProducts: store.products.length > 0,
-    hasLowStockProducts: store.products.some((p) => p.hasLowStock),
-    outOfStockCount: store.products.filter((p) => p.isOutOfStock).length,
-    activeProductsCount: store.products.filter((p) => p.isActive).length,
+    hasLowStockProducts: store.products.some(p => p.hasLowStock),
+    outOfStockCount: store.products.filter(p => p.isOutOfStock).length,
+    activeProductsCount: store.products.filter(p => p.isActive).length,
   };
 }

@@ -1,0 +1,76 @@
+stock-workflow:
+  version: 1.0
+  description: Workflow complet des mouvements de stock avec règles de déclenchement, traçabilité, seuils d'alerte et interdiction du stock négatif
+
+  mouvements_stock:
+    declencheurs:
+      - Les mouvements de stock sont déclenchés par le manager manuellement
+      - Les mouvements de stock sont déclenchés automatiquement par le système
+
+    types_mouvements:
+      ORDER:
+        description: Décrémentation automatique
+        declencheur: À chaque commande validée
+      RETURN:
+        description: Incrémentation automatique
+        declencheur: À chaque annulation avant expédition
+      ADJUSTMENT:
+        description: Correction manuelle
+        auteur: Manager
+      LOSS:
+        description: Perte déclarée
+        auteur: Manager
+      IMPORT:
+        description: Entrée de stock en masse
+        auteur: Manager
+
+    tracabilite:
+      - Chaque mouvement trace l'ancien stock
+      - Chaque mouvement trace le nouveau stock
+      - Chaque mouvement trace la quantité
+      - Chaque mouvement trace le type
+      - Chaque mouvement trace la raison
+      - Chaque mouvement trace l'auteur
+
+  droits_manager_stock:
+    - Un manager ne peut effectuer des mouvements que sur les produits liés à sa propre company
+
+  regle_stock_negatif:
+    - Le stock ne peut jamais être négatif
+    - Toute opération qui amènerait le stock en dessous de zéro est rejetée
+
+  gestion_rupture:
+    condition:
+      - Un produit avec un stock à zéro est automatiquement marqué en rupture
+    consequence_commande:
+      - Le produit en rupture est bloqué à la commande en transaction
+    consequence_visibilite:
+      - Le produit en rupture n'est plus retourné par défaut dans le catalogue
+
+  seuils_alerte:
+    definition_par_manager:
+      - Chaque manager définit son propre seuil d'alerte de stock bas
+      - Le seuil est défini par produit
+      - La configuration d'un manager n'affecte pas les autres
+      - Les alertes sont propres à chaque tenant
+
+    seuil_par_defaut:
+      - Le seuil par défaut est de 12 unités
+      - Ce seuil s'applique aux managers qui ne personnalisent pas leur configuration
+
+    declenchement_alerte:
+      condition:
+        - Lorsque le stock d'un produit passe en dessous du seuil défini
+      destinataires:
+        - Le manager concerné reçoit une alerte en temps réel via WebSocket
+        - L'admin reçoit toutes les alertes de stock de l'ensemble des managers en temps réel
+
+  recapitulatif_regles:
+    - Les mouvements de stock sont traçables avec ancien stock, nouveau stock, quantité, type, raison et auteur
+    - Un manager ne peut agir que sur les produits de sa propre company
+    - Le stock négatif est strictement interdit et toute opération l'entraînant est rejetée
+    - Un produit à zéro est automatiquement marqué en rupture
+    - Un produit en rupture est bloqué à la commande et n'apparaît plus par défaut dans le catalogue
+    - Chaque manager a ses propres seuils d'alerte personnalisables par produit
+    - Le seuil d'alerte par défaut est de 5 unités
+    - Les alertes de stock bas sont envoyées en temps réel au manager concerné et à l'admin

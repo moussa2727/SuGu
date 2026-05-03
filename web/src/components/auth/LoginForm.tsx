@@ -1,9 +1,23 @@
-"use client";
+'use client';
 
-import { useState } from "react";
-import { useAuth } from "@/src/hooks/useAuth";
-import { LoginCredentials } from "@/src/types/auth.types";
-import { loginSchema } from "@/src/validators";
+import { useState } from 'react';
+import Link from 'next/link';
+import { Mail, Lock, AlertCircle } from 'lucide-react';
+import { useAuth } from '@/src/hooks/useAuth';
+import { LoginCredentials } from '@/src/types/auth.types';
+import { loginSchema } from '@/src/validators';
+import { Alert, AlertDescription } from '../ui/alert';
+import { Button } from '../ui/button';
+import {
+  Card,
+  CardContent,
+  CardHeader,
+  CardTitle,
+  CardDescription,
+} from '../ui/card';
+import { Checkbox } from '../ui/checkbox';
+import { Input } from '../ui/input';
+import { Label } from '../ui/label';
 
 interface LoginFormProps {
   onSuccess?: () => void;
@@ -11,26 +25,31 @@ interface LoginFormProps {
 }
 
 export function LoginForm({ onSuccess, onError }: LoginFormProps) {
-  const { login, isLoading, error } = useAuth();
+  const { login, isLoading, error, clearError } = useAuth();
   const [formData, setFormData] = useState<LoginCredentials>({
-    email: "",
-    password: "",
-    rememberMe: false,
+    email: '',
+    password: '',
+    remember_me: false,
   });
 
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
-  const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const { name, value, type, checked } = e.target;
-
-    setFormData((prev) => ({
+  const handleChange = (
+    field: keyof LoginCredentials,
+    value: string | boolean
+  ) => {
+    setFormData(prev => ({
       ...prev,
-      [name]: type === "checkbox" ? checked : value,
+      [field]: value,
     }));
 
     // Effacer l'erreur du champ lorsque l'utilisateur tape
-    if (fieldErrors[name]) {
-      setFieldErrors((prev) => ({ ...prev, [name]: "" }));
+    if (fieldErrors[field]) {
+      setFieldErrors(prev => ({ ...prev, [field]: '' }));
+    }
+    // Effacer l'erreur globale
+    if (error) {
+      clearError();
     }
   };
 
@@ -39,11 +58,11 @@ export function LoginForm({ onSuccess, onError }: LoginFormProps) {
 
     try {
       // Validation avec Zod
-      const validation = await loginSchema.safeParseAsync(formData);
+      const validation = loginSchema.safeParse(formData);
 
       if (!validation.success) {
         const errors: Record<string, string> = {};
-        validation.error.issues.forEach((issue) => {
+        validation.error.issues.forEach(issue => {
           const pathKey = String(issue.path[0]);
           errors[pathKey] = issue.message;
         });
@@ -51,104 +70,112 @@ export function LoginForm({ onSuccess, onError }: LoginFormProps) {
         return;
       }
 
-      await login(validation.data);
+      const result = await login(validation.data);
+
+      if (result.error) {
+        onError?.(result.error);
+        return;
+      }
+
       onSuccess?.();
     } catch (err) {
       const errorMessage =
-        err instanceof Error ? err.message : "Erreur de connexion";
+        err instanceof Error ? err.message : 'Erreur de connexion';
       onError?.(errorMessage);
     }
   };
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-6">
-      {error && (
-        <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded">
-          {error}
-        </div>
-      )}
+    <Card className='w-full shadow-xl' animated>
+      <CardHeader className='space-y-1 text-center'>
+        <CardTitle className='text-2xl font-bold tracking-tight'>
+          Connexion
+        </CardTitle>
+        <CardDescription>
+          Entrez vos identifiants pour accéder à votre compte
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        <form onSubmit={handleSubmit} className='space-y-4'>
+          {error && (
+            <Alert variant='destructive'>
+              <AlertCircle className='h-4 w-4' />
+              <AlertDescription>
+                {typeof error === 'string'
+                  ? error
+                  : (error as { message?: string })?.message ||
+                    'Une erreur est survenue'}
+              </AlertDescription>
+            </Alert>
+          )}
 
-      <div>
-        <label
-          htmlFor="email"
-          className="block text-sm font-medium text-gray-700"
-        >
-          Email
-        </label>
-        <input
-          type="email"
-          id="email"
-          name="email"
-          value={formData.email}
-          onChange={handleChange}
-          className={`mt-1 block w-full px-3 py-2 border rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 ${
-            fieldErrors.email ? "border-red-500" : "border-gray-300"
-          }`}
-          placeholder="vous@exemple.com"
-        />
-        {fieldErrors.email && (
-          <p className="mt-1 text-sm text-red-600">{fieldErrors.email}</p>
-        )}
-      </div>
+          <Input
+            label='Email'
+            type='email'
+            placeholder='vous@exemple.com'
+            value={formData.email}
+            onChange={e => handleChange('email', e.target.value)}
+            error={!!fieldErrors.email}
+            helperText={fieldErrors.email}
+            startIcon={<Mail className='h-4 w-4' />}
+            disabled={isLoading}
+            required
+          />
 
-      <div>
-        <label
-          htmlFor="password"
-          className="block text-sm font-medium text-gray-700"
-        >
-          Mot de passe
-        </label>
-        <input
-          type="password"
-          id="password"
-          name="password"
-          value={formData.password}
-          onChange={handleChange}
-          className={`mt-1 block w-full px-3 py-2 border rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 ${
-            fieldErrors.password ? "border-red-500" : "border-gray-300"
-          }`}
-          placeholder="********"
-        />
-        {fieldErrors.password && (
-          <p className="mt-1 text-sm text-red-600">{fieldErrors.password}</p>
-        )}
-      </div>
+          <Input
+            label='Mot de passe'
+            type='password'
+            placeholder='********'
+            value={formData.password}
+            onChange={e => handleChange('password', e.target.value)}
+            error={!!fieldErrors.password}
+            helperText={fieldErrors.password}
+            startIcon={<Lock className='h-4 w-4' />}
+            disabled={isLoading}
+            required
+          />
 
-      <div className="flex items-center">
-        <input
-          type="checkbox"
-          id="rememberMe"
-          name="rememberMe"
-          checked={formData.rememberMe}
-          onChange={handleChange}
-          className="h-4 w-4 text-blue-600 focus:ring-blue-500 border-gray-300 rounded"
-        />
-        <label
-          htmlFor="rememberMe"
-          className="ml-2 block text-sm text-gray-900"
-        >
-          Se souvenir de moi
-        </label>
-      </div>
+          <div className='flex items-center justify-between'>
+            <div className='flex items-center space-x-2'>
+              <Checkbox
+                id='remember_me'
+                checked={formData.remember_me}
+                onCheckedChange={(checked: boolean | 'indeterminate') =>
+                  handleChange('remember_me', checked === true)
+                }
+                disabled={isLoading}
+              />
+              <Label
+                htmlFor='remember_me'
+                className='text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70'
+              >
+                Se souvenir de moi
+              </Label>
+            </div>
 
-      <div>
-        <button
-          type="submit"
-          disabled={isLoading}
-          className="w-full flex justify-center py-2 px-4 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 disabled:opacity-50 disabled:cursor-not-allowed"
-        >
-          {isLoading ? "Connexion..." : "Se connecter"}
-        </button>
-      </div>
+            <Link
+              href='/auth/mot-de-passe-oublie'
+              className='text-sm text-blue-600 hover:text-blue-500 transition-colors'
+            >
+              Mot de passe oublié ?
+            </Link>
+          </div>
 
-      <div className="text-center">
-        <a
-          href="/auth/mot-de-passe-oublie"
-          className="text-sm text-blue-600 hover:text-blue-500"
-        >
-          Mot de passe oublié ?
-        </a>
-      </div>
-    </form>
+          <Button type='submit' loading={isLoading} fullWidth size='lg'>
+            {isLoading ? 'Connexion en cours...' : 'Se connecter'}
+          </Button>
+
+          <div className='text-center text-sm'>
+            <span className='text-gray-600'>Pas encore de compte ? </span>
+            <Link
+              href='/auth/inscription'
+              className='text-blue-600 hover:text-blue-500 font-medium transition-colors'
+            >
+              S&apos;inscrire
+            </Link>
+          </div>
+        </form>
+      </CardContent>
+    </Card>
   );
 }

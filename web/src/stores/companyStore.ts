@@ -1,15 +1,14 @@
 /**
  * Store Zustand pour la gestion des entreprises
  */
-
-import { create } from "zustand";
-import { persist, createJSONStorage } from "zustand/middleware";
 import {
   CompanyResponse,
   CompanyListResponse,
   CompanyStats,
   StockAlertConfig,
-} from "@/src/types/company.types";
+} from '@/src/types/company.types';
+import { create } from 'zustand';
+import { persist, createJSONStorage } from 'zustand/middleware';
 
 interface CompanyState {
   // Entreprise actuelle (my-company)
@@ -36,18 +35,18 @@ interface CompanyState {
   error: string | null;
 
   // Actions
-  setMyCompany: (company: CompanyResponse | null) => void;
-  setCompanies: (data: CompanyListResponse) => void;
-  setSelectedCompany: (company: CompanyResponse | null) => void;
-  setStats: (stats: CompanyStats | null) => void;
-  addCompany: (company: CompanyResponse) => void;
-  updateCompany: (id: string, updates: Partial<CompanyResponse>) => void;
-  removeCompany: (id: string) => void;
-  updateMyCompany: (updates: Partial<CompanyResponse>) => void;
-  updateCompanyLogo: (id: string, logoUrl: string) => void;
-  setStockAlertConfig: (config: StockAlertConfig | null) => void;
-  setLoading: (loading: boolean) => void;
-  setError: (error: string | null) => void;
+  setMyCompany: (_company: CompanyResponse | null) => void;
+  setCompanies: (_data: CompanyListResponse) => void;
+  setSelectedCompany: (_company: CompanyResponse | null) => void;
+  setStats: (_stats: CompanyStats | null) => void;
+  addCompany: (_company: CompanyResponse) => void;
+  updateCompany: (_id: string, _updates: Partial<CompanyResponse>) => void;
+  removeCompany: (_id: string) => void;
+  updateMyCompany: (_updates: Partial<CompanyResponse>) => void;
+  updateCompanyLogo: (_id: string, _logoUrl: string) => void;
+  setStockAlertConfig: (_config: StockAlertConfig | null) => void;
+  setLoading: (_loading: boolean) => void;
+  setError: (_error: string | null) => void;
   clearError: () => void;
   reset: () => void;
 }
@@ -68,109 +67,118 @@ const initialState = {
 
 export const useCompanyStore = create<CompanyState>()(
   persist(
-    (set) => ({
+    set => ({
       ...initialState,
 
-      setMyCompany: (company) =>
+      setMyCompany: _company =>
         set({
-          myCompany: company,
+          myCompany: _company,
         }),
 
-      setCompanies: (data) =>
+      setCompanies: _data =>
         set({
-          companies: data.data,
-          total: data.meta.total,
-          page: data.meta.page,
-          limit: data.meta.limit,
-          totalPages: data.meta.totalPages,
+          companies: _data?.data ?? [],
+          total: _data?.meta?.total ?? 0,
+          page: _data?.meta?.page ?? 1,
+          limit: _data?.meta?.limit ?? 10,
+          totalPages: _data?.meta?.totalPages ?? 1,
         }),
 
-      setSelectedCompany: (company) =>
+      setSelectedCompany: _company =>
         set({
-          selectedCompany: company,
+          selectedCompany: _company,
         }),
 
-      setStats: (stats) =>
+      setStats: _stats =>
         set({
-          stats,
+          stats: _stats,
         }),
 
-      addCompany: (company) =>
-        set((state) => ({
-          companies: [company, ...state.companies],
+      addCompany: _company =>
+        set(state => ({
+          companies: [_company, ...state.companies],
           total: state.total + 1,
         })),
 
-      updateCompany: (id, updates) =>
-        set((state) => ({
-          companies: state.companies.map((c) =>
-            c.id === id ? { ...c, ...updates } : c,
+      updateCompany: (_id, _updates) =>
+        set(state => ({
+          companies: state.companies.map(c =>
+            c.id === _id ? { ...c, ..._updates } : c
           ),
           selectedCompany:
-            state.selectedCompany?.id === id
-              ? { ...state.selectedCompany, ...updates }
+            state.selectedCompany?.id === _id
+              ? { ...state.selectedCompany, ..._updates }
               : state.selectedCompany,
           myCompany:
-            state.myCompany?.id === id
-              ? { ...state.myCompany, ...updates }
+            state.myCompany?.id === _id
+              ? { ...state.myCompany, ..._updates }
               : state.myCompany,
         })),
 
-      removeCompany: (id) =>
-        set((state) => ({
-          companies: state.companies.filter((c) => c.id !== id),
+      removeCompany: _id =>
+        set(state => ({
+          companies: state.companies.filter(c => c.id !== _id),
           total: state.total - 1,
           selectedCompany:
-            state.selectedCompany?.id === id ? null : state.selectedCompany,
-          myCompany: state.myCompany?.id === id ? null : state.myCompany,
+            state.selectedCompany?.id === _id ? null : state.selectedCompany,
+          myCompany: state.myCompany?.id === _id ? null : state.myCompany,
         })),
 
-      updateMyCompany: (updates) =>
-        set((state) => ({
+      updateMyCompany: _updates =>
+        set(state => ({
           myCompany: state.myCompany
-            ? { ...state.myCompany, ...updates }
+            ? { ...state.myCompany, ..._updates }
             : null,
         })),
 
-      updateCompanyLogo: (id, logoUrl) =>
-        set((state) => ({
-          companies: state.companies.map((c) =>
-            c.id === id ? { ...c, logoUrl } : c,
+      updateCompanyLogo: (_id, _logoUrl) =>
+        set(state => ({
+          companies: state.companies.map(c =>
+            c.id === _id ? { ...c, logoUrl: _logoUrl } : c
           ),
           selectedCompany:
-            state.selectedCompany?.id === id
-              ? { ...state.selectedCompany, logoUrl }
+            state.selectedCompany?.id === _id
+              ? { ...state.selectedCompany, logoUrl: _logoUrl }
               : state.selectedCompany,
           myCompany:
-            state.myCompany?.id === id
-              ? { ...state.myCompany, logoUrl }
+            state.myCompany?.id === _id
+              ? { ...state.myCompany, logoUrl: _logoUrl }
               : state.myCompany,
         })),
 
-      setStockAlertConfig: (config) =>
+      setStockAlertConfig: _config =>
         set({
-          stockAlertConfig: config,
+          stockAlertConfig: _config,
         }),
 
-      setLoading: (isLoading) => set({ isLoading }),
+      setLoading: _loading => set({ isLoading: _loading }),
 
-      setError: (error) => set({ error }),
+      setError: _error => set({ error: _error }),
 
       clearError: () => set({ error: null }),
 
       reset: () => set(initialState),
     }),
     {
-      name: "company-storage",
-      storage: createJSONStorage(() => localStorage),
-      partialize: (state) => ({
+      name: 'company-storage',
+      storage: createJSONStorage(() => {
+        if (typeof window !== 'undefined') {
+          return localStorage;
+        }
+        return {
+          getItem: () => null,
+          setItem: () => {},
+          removeItem: () => {},
+        };
+      }),
+      partialize: state => ({
         // Ne persister que les données essentielles
         myCompany: state.myCompany,
         companies: state.companies,
         total: state.total,
       }),
-    },
-  ),
+    }
+  )
 );
 
 // Hook helper pour accéder au store

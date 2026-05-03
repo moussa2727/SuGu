@@ -1,10 +1,5 @@
-import { LoginForm } from "../../../src/components/auth/LoginForm";
-import { AuthProvider } from "../../../src/contexts/AuthContext";
+import { LoginForm } from '@/src/components/auth/LoginForm';
 
 export default function Connexion() {
-  return (
-    <AuthProvider>
-      <LoginForm />
-    </AuthProvider>
-  );
+  return <LoginForm />;
 }

@@ -3,25 +3,23 @@ import { ApiProperty } from '@nestjs/swagger';
 
 export class ResetPasswordDto {
   @ApiProperty({ description: 'Token de réinitialisation' })
-  @IsString({ message: 'Le token doit être une chaîne de caractères' })
-  @IsNotEmpty({ message: 'Le token est requis' })
+  @IsString()
+  @IsNotEmpty()
   token!: string;
 
   @ApiProperty({
     example: 'NewPassword123!',
     description: 'Nouveau mot de passe',
   })
-  @IsString({ message: 'Le mot de passe doit être une chaîne de caractères' })
-  @MinLength(8, {
-    message: 'Le mot de passe doit contenir au moins 8 caractères',
-  })
+  @IsString()
+  @MinLength(8)
   @Matches(
     /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[@$!%*?&])[A-Za-z\d@$!%*?&]{8,}$/,
     {
       message:
-        'Le mot de passe doit contenir au moins une majuscule, une minuscule, un chiffre et un caractère spécial',
+        'Le mot de passe doit contenir majuscule, minuscule, chiffre et caractère spécial',
     },
   )
-  @IsNotEmpty({ message: 'Le mot de passe est requis' })
+  @IsNotEmpty()
   new_password!: string;
 }

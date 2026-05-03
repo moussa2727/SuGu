@@ -1,15 +1,14 @@
 /**
  * Store Zustand pour la gestion des analytics/statistiques
  */
-
-import { create } from "zustand";
-import { persist, createJSONStorage } from "zustand/middleware";
 import {
   DashboardStats,
   SalesReport,
   TopProduct,
   ManagerStats,
-} from "@/src/types/analytics.types";
+} from '@/src/types/analytics.types';
+import { create } from 'zustand';
+import { persist, createJSONStorage } from 'zustand/middleware';
 
 interface AnalyticsState {
   // Données
@@ -24,12 +23,12 @@ interface AnalyticsState {
   lastUpdated: string | null;
 
   // Actions
-  setDashboard: (data: DashboardStats) => void;
-  setSalesReport: (data: SalesReport[]) => void;
-  setTopProducts: (data: TopProduct[]) => void;
-  setManagerStats: (data: ManagerStats[]) => void;
-  setLoading: (loading: boolean) => void;
-  setError: (error: string | null) => void;
+  setDashboard: (_data: DashboardStats) => void;
+  setSalesReport: (_data: SalesReport[]) => void;
+  setTopProducts: (_data: TopProduct[]) => void;
+  setManagerStats: (_data: ManagerStats[]) => void;
+  setLoading: (_loading: boolean) => void;
+  setError: (_error: string | null) => void;
   clearError: () => void;
   reset: () => void;
 }
@@ -46,45 +45,54 @@ const initialState = {
 
 export const useAnalyticsStore = create<AnalyticsState>()(
   persist(
-    (set) => ({
+    set => ({
       ...initialState,
 
-      setDashboard: (data) =>
+      setDashboard: data =>
         set({
           dashboard: data,
           lastUpdated: new Date().toISOString(),
         }),
 
-      setSalesReport: (data) =>
+      setSalesReport: data =>
         set({
           salesReport: data,
           lastUpdated: new Date().toISOString(),
         }),
 
-      setTopProducts: (data) =>
+      setTopProducts: data =>
         set({
           topProducts: data,
           lastUpdated: new Date().toISOString(),
         }),
 
-      setManagerStats: (data) =>
+      setManagerStats: data =>
         set({
           managerStats: data,
           lastUpdated: new Date().toISOString(),
         }),
 
-      setLoading: (isLoading) => set({ isLoading }),
+      setLoading: isLoading => set({ isLoading }),
 
-      setError: (error) => set({ error }),
+      setError: error => set({ error }),
 
       clearError: () => set({ error: null }),
 
       reset: () => set(initialState),
     }),
     {
-      name: "analytics-storage",
-      storage: createJSONStorage(() => localStorage),
-      partialize: (state) => ({
+      name: 'analytics-storage',
+      storage: createJSONStorage(() => {
+        if (typeof window !== 'undefined') {
+          return localStorage;
+        }
+        return {
+          getItem: () => null,
+          setItem: () => {},
+          removeItem: () => {},
+        };
+      }),
+      partialize: state => ({
         // Ne persister que les données essentielles
         dashboard: state.dashboard,
         salesReport: state.salesReport,
@@ -92,8 +100,8 @@ export const useAnalyticsStore = create<AnalyticsState>()(
         managerStats: state.managerStats,
         lastUpdated: state.lastUpdated,
       }),
-    },
-  ),
+    }
+  )
 );
 
 // Hook helper pour accéder au store

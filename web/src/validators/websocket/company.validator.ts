@@ -1,9 +1,9 @@
-import { z } from "zod";
+import { UserRole } from '@/src/types/auth.types';
 import {
   createCompanySchema,
   updateCompanySchema,
-} from "@/src/validators//company/company.validator";
-import { UserRole } from "@/src/types/auth.types";
+} from '@/src/validators//company/company.validator';
+import { z } from 'zod';
 
 /**
  * Schéma pour la création d'une société via WebSocket
@@ -11,16 +11,16 @@ import { UserRole } from "@/src/types/auth.types";
  */
 export const createCompanyPayloadSchema = z.object({
   dto: createCompanySchema,
-  userId: z.string().uuid("ID utilisateur invalide"),
+  userId: z.string().uuid('ID utilisateur invalide'),
 });
 
 /**
  * Schéma pour la mise à jour d'une société via WebSocket
  */
 export const updateCompanyPayloadSchema = z.object({
-  id: z.string().uuid("ID de société invalide"),
+  id: z.string().uuid('ID de société invalide'),
   dto: updateCompanySchema,
-  userId: z.string().uuid("ID utilisateur invalide"),
+  userId: z.string().uuid('ID utilisateur invalide'),
   userRole: z.nativeEnum(UserRole),
 });
 
@@ -28,8 +28,8 @@ export const updateCompanyPayloadSchema = z.object({
  * Schéma pour la suppression d'une société via WebSocket
  */
 export const removeCompanyPayloadSchema = z.object({
-  id: z.string().uuid("ID de société invalide"),
-  userId: z.string().uuid("ID utilisateur invalide"),
+  id: z.string().uuid('ID de société invalide'),
+  userId: z.string().uuid('ID utilisateur invalide'),
   userRole: z.nativeEnum(UserRole),
 });
 

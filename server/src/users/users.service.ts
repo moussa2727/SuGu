@@ -1,43 +1,81 @@
-// src/users/users.service.ts
+// ============================================================================
+// USERS SERVICE - Service unique pour la gestion des utilisateurs
+// ============================================================================
+// Ordre des sections:
+// 1. Méthodes PUBLIQUES (inscription, vérification)
+// 2. Méthodes USER (profil, mot de passe)
+// 3. Méthodes ADMIN (gestion complète)
+// 4. MÉTHODES PRIVÉES (helpers)
+// ============================================================================
+
 import {
   Injectable,
   NotFoundException,
   ConflictException,
   ForbiddenException,
+  BadRequestException,
+  Logger,
 } from '@nestjs/common';
-import { AuditAction, User, UserRole } from '@prisma/client';
-import * as bcrypt from 'bcrypt';
-
-import { UpdateUserDto } from './dto/update-user.dto';
-import { UpdateUserStatusDto } from './dto/update-user-status.dto';
-import { UpdateProfileDto } from './dto/update-user.dto';
-import { UserResponseDto } from './dto/user-response.dto';
-import { UsersRepository } from './users.repository';
 import { ConfigService } from '@nestjs/config';
-import { PrismaService } from '../database/prisma.service';
-import { AuditService } from '../common/logger/audit.service';
-import { Prisma } from '@prisma/client';
-import { MailService } from '../mail/mail.service';
-import { ProductsService } from '../products/products.service';
-import { RedisService } from '../cache/redis.service';
-import { RedisSessionService } from '../cache/redis-session.service';
+import * as bcrypt from 'bcrypt';
+import { User, UserRole, Prisma, AuditAction } from '@prisma/client';
+
+// Repository
+import { UsersRepository } from './users.repository';
+
+// DTOs
+import {
+  CreateUserDto,
+  UpdateUserDto,
+  UpdateUserStatusDto,
+  UserResponseDto,
+  UsersListResponseDto,
+  UpdateProfileDto,
+  UpdateRoleDto,
+  AdminUpdateUserDto,
+  UserQueryDto,
+  UserStatsResponseDto,
+  UserSearchResultDto,
+} from './dto';
+
+// Services externes
+import { PrismaService } from '@/database/prisma.service';
+import { RedisService } from '@/cache/redis.service';
+import { RedisSessionService } from '@/cache/redis-session.service';
+import { CloudinaryService } from '@/common/cloudinary/cloudinary.service';
+import { MailService } from '@/mail/mail.service';
+import { AuditService } from '@/common/logger/audit.service';
+import { CompanyGateway } from '@/company/company.gateway';
+
+// ============================================================================
+// SERVICE PRINCIPAL
+// ============================================================================
 
 @Injectable()
 export class UsersService {
+  private readonly logger = new Logger(UsersService.name);
+
   constructor(
     private readonly usersRepository: UsersRepository,
-    private readonly configService: ConfigService,
-    private readonly auditService: AuditService,
     private readonly prisma: PrismaService,
-    private readonly mailService: MailService,
-    private readonly productsService: ProductsService,
+    private readonly configService: ConfigService,
     private readonly redisService: RedisService,
     private readonly redisSessionService: RedisSessionService,
+    private readonly cloudinaryService: CloudinaryService,
+    private readonly mailService: MailService,
+    private readonly auditService: AuditService,
+    private readonly companyGateway: CompanyGateway,
   ) {}
 
-  // Add this method to UsersService
-  public toResponseDto(user: User): UserResponseDto {
-    const responseDto = {
+  // ==========================================================================
+  // SECTION 1: MÉTHODES PUBLIQUES
+  // ==========================================================================
+
+  /**
+   * Convertit un utilisateur en UserResponseDto
+   */
+  toResponseDto(user: User): UserResponseDto {
+    return {
       id: user.id,
       email: user.email,
       firstName: user.firstName,
@@ -58,144 +96,148 @@ export class UsersService {
       logoutCount: user.logoutCount,
       createdAt: user.createdAt,
       updatedAt: user.updatedAt,
-    };
-
-    return responseDto;
-  }
-
-  async create(data: Prisma.UserCreateInput): Promise<User> {
-    return this.usersRepository.create(data);
-  }
-
-  async findAll(
-    page: number = 1,
-    limit: number = 10,
-  ): Promise<{
-    data: UserResponseDto[];
-    total: number;
-    page: number;
-    limit: number;
-  }> {
-    const skip = (page - 1) * limit;
-    const [users, total] = await Promise.all([
-      this.usersRepository.findAll({ skip, take: limit }),
-      this.usersRepository.count(),
-    ]);
-
-    return {
-      data: users.map((user) => this.toResponseDto(user)),
-      total,
-      page,
-      limit,
+      avatarUrl: user.avatarUrl || '',
     };
   }
 
-  async getStatistics() {
-    const thirtyDaysAgo = new Date();
-    thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
-
-    const [
-      totalUsers,
-      activeUsers,
-      adminUsers,
-      clientUsers,
-      recentlyCreated,
-      recentlyActive,
-    ] = await Promise.all([
-      this.prisma.user.count({ where: { isDeleted: false } }),
-      this.prisma.user.count({ where: { isDeleted: false, isActive: true } }),
-      this.prisma.user.count({
-        where: { isDeleted: false, role: UserRole.ADMIN },
-      }),
-      this.prisma.user.count({
-        where: { isDeleted: false, role: UserRole.CLIENT },
-      }),
-      this.prisma.user.count({
-        where: { isDeleted: false, createdAt: { gte: thirtyDaysAgo } },
-      }),
-      this.prisma.user.count({
-        where: { isDeleted: false, updatedAt: { gte: thirtyDaysAgo } },
-      }),
-    ]);
-
-    return {
-      totalUsers,
-      activeUsers,
-      inactiveUsers: totalUsers - activeUsers,
-      adminUsers,
-      clientUsers,
-      recentlyCreated,
-      recentlyActive,
-    };
-  }
-
-  async findById(id: string): Promise<User | null> {
-    // Essayer le cache d'abord
-    const cached = await this.redisService.get(`user:${id}`);
-    if (cached) {
-      return cached as User;
+  /**
+   * Inscription d'un nouvel utilisateur
+   */
+  async register(createUserDto: CreateUserDto): Promise<UserResponseDto> {
+    // Vérifier si l'email existe déjà
+    const existingEmail = await this.usersRepository.findByEmail(
+      createUserDto.email,
+    );
+    if (existingEmail) {
+      throw new ConflictException('Un utilisateur avec cet email existe déjà');
     }
+
+    // Vérifier si le téléphone existe déjà
+    const existingPhone = await this.usersRepository.findByPhone(
+      createUserDto.phone,
+    );
+    if (existingPhone) {
+      throw new ConflictException(
+        'Un utilisateur avec ce téléphone existe déjà',
+      );
+    }
+
+    // Vérifier si c'est l'email admin
+    const adminEmail = this.configService.get<string>('ADMIN_EMAIL');
+    const isAdmin = createUserDto.email === adminEmail;
+
+    if (isAdmin) {
+      const existingAdmin = await this.usersRepository.findByRole(
+        UserRole.ADMIN,
+      );
+      if (existingAdmin) {
+        throw new ConflictException('Un compte administrateur existe déjà');
+      }
+    }
+
+    // Hasher le mot de passe
+    const hashedPassword = await bcrypt.hash(
+      createUserDto.password,
+      parseInt(this.configService.get<string>('BCRYPT_ROUNDS') || '12', 10),
+    );
+
+    const userRole = isAdmin ? UserRole.ADMIN : UserRole.CLIENT;
+
+    const user = await this.usersRepository.create({
+      email: createUserDto.email.toLowerCase(),
+      password: hashedPassword,
+      firstName: createUserDto.firstName,
+      lastName: createUserDto.lastName,
+      role: userRole,
+      phone: createUserDto.phone,
+    });
+
+    // Envoyer email de bienvenue
+    await this.mailService.sendWelcomeEmail(user.email, user.firstName);
+
+    // Audit log
+    await this.auditService.logUserAction(user.id, AuditAction.CREATE, {
+      email: user.email,
+      action: 'REGISTER',
+    });
+
+    this.logger.log(`Nouvel utilisateur inscrit: ${user.email}`);
+
+    return this.toResponseDto(user);
+  }
+
+  /**
+   * Vérifie si un email est disponible
+   */
+  async isEmailAvailable(email: string): Promise<boolean> {
+    const user = await this.usersRepository.findByEmail(email.toLowerCase());
+    return !user;
+  }
+
+  /**
+   * Vérifie si un téléphone est disponible
+   */
+  async isPhoneAvailable(phone: string): Promise<boolean> {
+    const user = await this.usersRepository.findByPhone(phone);
+    return !user;
+  }
+
+  /**
+   * Récupère un utilisateur par ID
+   */
+  async findById(id: string): Promise<User | null> {
+    const cached = await this.redisService.get<User>(`user:${id}`);
+    if (cached) return cached;
 
     const user = await this.usersRepository.findById(id);
     if (user) {
-      await this.redisSessionService.cacheUser(id, user);
+      await this.redisService.set(`user:${id}`, user, 3600);
     }
     return user;
   }
 
+  /**
+   * Récupère un utilisateur par email
+   */
   async findByEmail(email: string): Promise<User | null> {
-    // Essayer le cache d'abord
-    const cached = await this.redisService.get(`user:email:${email}`);
-    if (cached) {
-      return cached as User;
-    }
+    const cached = await this.redisService.get<User>(
+      `user:email:${email.toLowerCase()}`,
+    );
+    if (cached) return cached;
 
-    const user = await this.usersRepository.findByEmail(email);
+    const user = await this.usersRepository.findByEmail(email.toLowerCase());
     if (user) {
-      await this.redisSessionService.cacheUserByEmail(email, user);
-      await this.redisSessionService.cacheUser(user.id, user);
+      await this.redisService.set(
+        `user:email:${email.toLowerCase()}`,
+        user,
+        3600,
+      );
     }
     return user;
   }
 
-  async findByIdWithPassword(
-    userId: string,
-  ): Promise<
-    | (Omit<
-        User,
-        | 'managerProfile'
-        | 'sessions'
-        | 'refreshTokens'
-        | 'resetTokens'
-        | 'revokedTokens'
-        | 'loginHistory'
-        | 'reviews'
-        | 'orders'
-        | 'auditLogs'
-        | 'cart'
-      > & { password: string })
-    | null
-  > {
-    return this.usersRepository.findByIdWithPassword(userId);
-  }
+  // ==========================================================================
+  // SECTION 2: MÉTHODES USER (profil utilisateur)
+  // ==========================================================================
 
-  async findByPhone(phone: string): Promise<User | null> {
-    const user = await this.usersRepository.findByPhone(phone);
-    if (user) {
-      await this.redisSessionService.cacheUser(user.id, user);
-      await this.redisSessionService.cacheUserByEmail(user.email, user);
-    }
-    return user;
-  }
-
+  /**
+   * Met à jour son propre profil
+   */
   async update(
     id: string,
     updateUserDto: UpdateUserDto,
+    callerRole: UserRole,
   ): Promise<UserResponseDto> {
-    // Vérifier si l'utilisateur existe
+    // Un admin ne peut pas utiliser cette route pour modifier son profil
+    if (callerRole === UserRole.ADMIN) {
+      throw new ForbiddenException(
+        'Utilisez PATCH /admin/profile pour modifier votre profil admin',
+      );
+    }
+
     const existingUser = await this.usersRepository.findById(id);
     if (!existingUser) {
-      throw new NotFoundException(`Utilisateur avec l'ID ${id} non trouvé`);
+      throw new NotFoundException('Utilisateur non trouvé');
     }
 
     // Vérifier les conflits d'email
@@ -217,209 +259,545 @@ export class UsersService {
       );
       if (phoneConflict && phoneConflict.id !== existingUser.id) {
         throw new ConflictException(
-          'Un utilisateur avec ce numéro de téléphone existe déjà',
+          'Un utilisateur avec ce téléphone existe déjà',
         );
       }
     }
 
     // Hasher le mot de passe si fourni
-    const updateData = { ...updateUserDto };
+    const updateData: UpdateUserDto = { ...updateUserDto };
     if (updateUserDto.password) {
       updateData.password = await bcrypt.hash(
         updateUserDto.password,
-        parseInt(this.configService.get<string>('BCRYPT_ROUNDS') || '12'),
+        parseInt(this.configService.get<string>('BCRYPT_ROUNDS') || '12', 10),
       );
     }
 
     const updatedUser = await this.usersRepository.update(id, updateData);
 
-    // Invalider le cache utilisateur
+    // Invalider le cache
     await this.redisSessionService.invalidateUser(id);
     await this.redisSessionService.invalidateUserByEmail(existingUser.email);
     if (updateUserDto.email && updateUserDto.email !== existingUser.email) {
       await this.redisSessionService.invalidateUserByEmail(updateUserDto.email);
     }
 
-    // Envoyer un email de notification de mise à jour via MailService
+    // Envoyer email de notification
     await this.mailService.sendProfileUpdatedEmail(
       updatedUser.email,
       updatedUser.firstName,
     );
 
-    // Logger l'audit
+    // Audit log
     await this.auditService.logUserAction(id, AuditAction.UPDATE, {
       email: updatedUser.email,
+      action: 'PROFILE_UPDATE',
     });
 
     return this.toResponseDto(updatedUser);
   }
 
-  // Méthode spécifique pour le profil admin (utilisé par /admin/profile)
-  async updateAdminProfile(
-    id: string,
-    updateProfileDto: UpdateProfileDto,
-  ): Promise<UserResponseDto> {
-    // Convertir UpdateProfileDto vers UpdateUserDto
-    const updateUserDto: UpdateUserDto = {
-      firstName: updateProfileDto.firstName,
-      lastName: updateProfileDto.lastName,
-      phone: updateProfileDto.phone,
-    };
-
-    // Pour le profil admin, on autorise la mise à jour sans vérifier les conflits
-    // car l'utilisateur met à jour son propre profil
-    const existingUser = await this.usersRepository.findById(id);
-    if (!existingUser) {
-      throw new NotFoundException(`Utilisateur avec l'ID ${id} non trouvé`);
+  /**
+   * Change le mot de passe
+   */
+  async changePassword(
+    userId: string,
+    oldPassword: string,
+    newPassword: string,
+  ): Promise<void> {
+    const user = await this.usersRepository.findByIdWithPassword(userId);
+    if (!user) {
+      throw new NotFoundException('Utilisateur non trouvé');
     }
 
-    // Pas de vérification de conflit pour le propre profil admin
-    // L'utilisateur peut conserver son email et téléphone actuel
+    const isPasswordValid = await bcrypt.compare(oldPassword, user.password);
+    if (!isPasswordValid) {
+      throw new BadRequestException('Ancien mot de passe incorrect');
+    }
 
-    // Hasher le mot de passe si fourni
-    const updateData = { ...updateUserDto };
+    const hashedPassword = await bcrypt.hash(newPassword, 12);
+    await this.usersRepository.updatePassword(userId, hashedPassword);
+
+    // Invalider le cache et les sessions
+    await this.redisSessionService.invalidateUser(userId);
+    await this.redisSessionService.invalidateUserByEmail(user.email);
+    await this.redisSessionService.invalidateAllUserSessions(
+      userId,
+      'PASSWORD_CHANGED',
+    );
+
+    // Envoyer email
+    await this.mailService.sendPasswordChangedEmail(user.email, user.firstName);
+
+    // Audit log
+    await this.auditService.logUserAction(userId, AuditAction.PASSWORD_CHANGE, {
+      action: 'PASSWORD_CHANGED',
+    });
+  }
+
+  /**
+   * Supprime son propre compte
+   */
+  async selfDelete(userId: string): Promise<void> {
+    const user = await this.usersRepository.findById(userId);
+    if (!user) {
+      throw new NotFoundException('Utilisateur non trouvé');
+    }
+
+    await this.usersRepository.hardDelete(userId);
+
+    // Invalider le cache
+    await this.redisSessionService.invalidateUser(userId);
+    await this.redisSessionService.invalidateUserByEmail(user.email);
+    await this.redisSessionService.invalidateAllUserSessions(
+      userId,
+      'SELF_DELETE',
+    );
+
+    // Audit log
+    await this.auditService.logUserAction(userId, AuditAction.DELETE, {
+      action: 'SELF_DELETE',
+    });
+
+    this.logger.log(`Utilisateur supprimé son propre compte: ${user.email}`);
+  }
+
+  /**
+   * Récupère les sessions actives d'un utilisateur
+   */
+  async getUserSessions(userId: string) {
+    const sessions = await this.prisma.session.findMany({
+      where: {
+        userId,
+        isActive: true,
+        expiresAt: { gt: new Date() },
+      },
+      orderBy: { createdAt: 'desc' },
+      select: {
+        id: true,
+        sessionId: true,
+        lastActivity: true,
+        createdAt: true,
+        expiresAt: true,
+        ipAddress: true,
+        userAgent: true,
+        deviceInfo: true,
+      },
+    });
+    return sessions;
+  }
+
+  /**
+   * Révoque une session spécifique
+   */
+  async revokeSession(userId: string, sessionId: string): Promise<void> {
+    const session = await this.prisma.session.findFirst({
+      where: { sessionId, userId, isActive: true },
+    });
+
+    if (session) {
+      await this.prisma.session.update({
+        where: { id: session.id },
+        data: {
+          isActive: false,
+          deactivatedAt: new Date(),
+          revocationReason: 'MANUAL_LOGOUT',
+        },
+      });
+    }
+  }
+
+  /**
+   * Révoque toutes les autres sessions
+   */
+  async revokeAllOtherSessions(userId: string): Promise<void> {
+    await this.prisma.session.updateMany({
+      where: { userId, isActive: true },
+      data: {
+        isActive: false,
+        deactivatedAt: new Date(),
+        revocationReason: 'MANUAL_LOGOUT',
+      },
+    });
+  }
+
+  /**
+   * Récupère l'activité d'un utilisateur
+   */
+  async getUserActivity(userId: string, page: number, limit: number) {
+    const skip = (page - 1) * limit;
+
+    const [data, total] = await Promise.all([
+      this.prisma.loginHistory.findMany({
+        where: { userId },
+        skip,
+        take: limit,
+        orderBy: { loginAt: 'desc' },
+      }),
+      this.prisma.loginHistory.count({ where: { userId } }),
+    ]);
+
+    return {
+      data,
+      meta: { total, page, limit, totalPages: Math.ceil(total / limit) },
+    };
+  }
+
+  // ==========================================================================
+  // SECTION 3: MÉTHODES ADMIN
+  // ==========================================================================
+
+  /**
+   * Crée un utilisateur (admin)
+   */
+  async createUser(createUserDto: CreateUserDto): Promise<UserResponseDto> {
+    const existingEmail = await this.usersRepository.findByEmail(
+      createUserDto.email,
+    );
+    if (existingEmail) {
+      throw new ConflictException('Un utilisateur avec cet email existe déjà');
+    }
+
+    const existingPhone = await this.usersRepository.findByPhone(
+      createUserDto.phone,
+    );
+    if (existingPhone) {
+      throw new ConflictException(
+        'Un utilisateur avec ce téléphone existe déjà',
+      );
+    }
+
+    const hashedPassword = await bcrypt.hash(
+      createUserDto.password,
+      parseInt(this.configService.get<string>('BCRYPT_ROUNDS') || '12', 10),
+    );
+
+    const user = await this.usersRepository.create({
+      email: createUserDto.email.toLowerCase(),
+      password: hashedPassword,
+      firstName: createUserDto.firstName,
+      lastName: createUserDto.lastName,
+      role: createUserDto.role || UserRole.CLIENT,
+      phone: createUserDto.phone,
+    });
+
+    this.logger.log(`Admin a créé un utilisateur: ${user.email}`);
+
+    return this.toResponseDto(user);
+  }
+
+  /**
+   * Liste tous les utilisateurs
+   */
+  async findAll(query: UserQueryDto): Promise<UsersListResponseDto> {
+    const {
+      page = 1,
+      limit = 10,
+      role,
+      isActive,
+      search,
+      sortBy = 'createdAt',
+      sortOrder = 'desc',
+    } = query;
+    const skip = (page - 1) * limit;
+
+    const where: Prisma.UserWhereInput = { isDeleted: false };
+
+    if (role) where.role = role;
+    if (isActive !== undefined) where.isActive = isActive;
+    if (search) {
+      where.OR = [
+        { email: { contains: search, mode: 'insensitive' } },
+        { firstName: { contains: search, mode: 'insensitive' } },
+        { lastName: { contains: search, mode: 'insensitive' } },
+        { phone: { contains: search } },
+      ];
+    }
+
+    const [data, total] = await Promise.all([
+      this.prisma.user.findMany({
+        where,
+        skip,
+        take: limit,
+        orderBy: { [sortBy]: sortOrder },
+      }),
+      this.prisma.user.count({ where }),
+    ]);
+
+    return {
+      data: data.map((user) => this.toResponseDto(user)),
+      total,
+      page,
+      limit,
+    };
+  }
+
+  /**
+   * Statistiques des utilisateurs
+   */
+  async getStatistics(): Promise<UserStatsResponseDto> {
+    const thirtyDaysAgo = new Date();
+    thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
+
+    const [
+      total,
+      active,
+      admin,
+      client,
+      manager,
+      createdLast30Days,
+      activeLast30Days,
+    ] = await Promise.all([
+      this.prisma.user.count({ where: { isDeleted: false } }),
+      this.prisma.user.count({ where: { isDeleted: false, isActive: true } }),
+      this.prisma.user.count({
+        where: { isDeleted: false, role: UserRole.ADMIN },
+      }),
+      this.prisma.user.count({
+        where: { isDeleted: false, role: UserRole.CLIENT },
+      }),
+      this.prisma.user.count({
+        where: { isDeleted: false, role: UserRole.MANAGER },
+      }),
+      this.prisma.user.count({
+        where: { isDeleted: false, createdAt: { gte: thirtyDaysAgo } },
+      }),
+      this.prisma.user.count({
+        where: { isDeleted: false, lastLogin: { gte: thirtyDaysAgo } },
+      }),
+    ]);
+
+    return {
+      total,
+      active,
+      inactive: total - active,
+      admin,
+      client,
+      manager,
+      createdLast30Days,
+      activeLast30Days,
+    };
+  }
+
+  /**
+   * Recherche d'utilisateurs
+   */
+  async search(query: string, limit: number): Promise<UserSearchResultDto[]> {
+    const users = await this.prisma.user.findMany({
+      where: {
+        isDeleted: false,
+        OR: [
+          { email: { contains: query, mode: 'insensitive' } },
+          { firstName: { contains: query, mode: 'insensitive' } },
+          { lastName: { contains: query, mode: 'insensitive' } },
+          { phone: { contains: query } },
+        ],
+      },
+      take: limit,
+      select: {
+        id: true,
+        email: true,
+        firstName: true,
+        lastName: true,
+        phone: true,
+        role: true,
+        isActive: true,
+        createdAt: true,
+      },
+    });
+
+    return users.map((user) => ({
+      id: user.id,
+      email: user.email,
+      firstName: user.firstName,
+      lastName: user.lastName,
+      fullName: `${user.firstName} ${user.lastName}`,
+      phone: user.phone,
+      role: user.role,
+      isActive: user.isActive,
+      createdAt: user.createdAt,
+    }));
+  }
+
+  /**
+   * Export CSV des utilisateurs
+   */
+  async exportToCsv(): Promise<string> {
+    const users = await this.prisma.user.findMany({
+      where: { isDeleted: false },
+      select: {
+        id: true,
+        email: true,
+        firstName: true,
+        lastName: true,
+        phone: true,
+        role: true,
+        isActive: true,
+        loginCount: true,
+        createdAt: true,
+        lastLogin: true,
+      },
+    });
+
+    const headers = [
+      'id',
+      'email',
+      'firstName',
+      'lastName',
+      'phone',
+      'role',
+      'isActive',
+      'loginCount',
+      'createdAt',
+      'lastLogin',
+    ];
+    const rows = users.map((u) => [
+      u.id,
+      u.email,
+      u.firstName,
+      u.lastName,
+      u.phone,
+      u.role,
+      u.isActive,
+      u.loginCount,
+      u.createdAt.toISOString(),
+      u.lastLogin?.toISOString() || '',
+    ]);
+
+    return [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
+  }
+
+  /**
+   * Met à jour un utilisateur (admin)
+   */
+  async updateByAdmin(
+    id: string,
+    updateUserDto: AdminUpdateUserDto,
+    adminId: string,
+  ): Promise<UserResponseDto> {
+    const existingUser = await this.usersRepository.findById(id);
+    if (!existingUser) {
+      throw new NotFoundException('Utilisateur non trouvé');
+    }
+
+    if (updateUserDto.email && updateUserDto.email !== existingUser.email) {
+      const emailConflict = await this.usersRepository.findByEmail(
+        updateUserDto.email,
+      );
+      if (emailConflict && emailConflict.id !== existingUser.id) {
+        throw new ConflictException(
+          'Un utilisateur avec cet email existe déjà',
+        );
+      }
+    }
+
+    if (updateUserDto.phone && updateUserDto.phone !== existingUser.phone) {
+      const phoneConflict = await this.usersRepository.findByPhone(
+        updateUserDto.phone,
+      );
+      if (phoneConflict && phoneConflict.id !== existingUser.id) {
+        throw new ConflictException(
+          'Un utilisateur avec ce téléphone existe déjà',
+        );
+      }
+    }
+
+    const updateData: UpdateUserDto = { ...updateUserDto };
     if (updateUserDto.password) {
       updateData.password = await bcrypt.hash(
         updateUserDto.password,
-        parseInt(this.configService.get<string>('BCRYPT_ROUNDS') || '12'),
+        parseInt(this.configService.get<string>('BCRYPT_ROUNDS') || '12', 10),
       );
     }
 
     const updatedUser = await this.usersRepository.update(id, updateData);
 
-    // Invalider le cache utilisateur
     await this.redisSessionService.invalidateUser(id);
     await this.redisSessionService.invalidateUserByEmail(existingUser.email);
+    if (updateUserDto.email && updateUserDto.email !== existingUser.email) {
+      await this.redisSessionService.invalidateUserByEmail(updateUserDto.email);
+    }
 
-    // Envoyer un email de notification de mise à jour via MailService
-    await this.mailService.sendProfileUpdatedEmail(
-      updatedUser.email,
-      updatedUser.firstName,
-    );
-
-    // Logger l'audit
-    await this.auditService.logUserAction(id, AuditAction.UPDATE, {
-      email: updatedUser.email,
+    await this.auditService.logUserAction(adminId, AuditAction.UPDATE, {
+      targetUserId: id,
+      action: 'ADMIN_UPDATE_USER',
     });
 
     return this.toResponseDto(updatedUser);
   }
 
-  async updatePassword(userId: string, newPassword: string): Promise<void> {
-    const hashedPassword = await bcrypt.hash(newPassword, 12);
-
-    await this.usersRepository.update(userId, { password: hashedPassword });
-
-    // Get user for email and cache invalidation
-    const user = await this.usersRepository.findById(userId);
-    if (user) {
-      await this.mailService.sendPasswordChangedEmail(
-        user.email,
-        user.firstName,
-      );
-      // Invalider le cache utilisateur
-      await this.redisSessionService.invalidateUser(userId);
-      await this.redisSessionService.invalidateUserByEmail(user.email);
+  /**
+   * Met à jour son propre profil admin
+   */
+  async updateAdminProfile(
+    id: string,
+    updateProfileDto: UpdateProfileDto,
+  ): Promise<UserResponseDto> {
+    const existingUser = await this.usersRepository.findById(id);
+    if (!existingUser) {
+      throw new NotFoundException('Utilisateur non trouvé');
     }
 
-    // Logger l'audit
-    await this.auditService.logUserAction(userId, AuditAction.UPDATE, {
-      action: 'PASSWORD_CHANGED',
-    });
-  }
+    const updateData: UpdateProfileDto = {
+      firstName: updateProfileDto.firstName,
+      lastName: updateProfileDto.lastName,
+      phone: updateProfileDto.phone,
+    };
 
-  async remove(id: string, currentUserRole: UserRole): Promise<void> {
-    // Vérifier si l'utilisateur existe
-    const user = await this.usersRepository.findById(id);
-    if (!user) {
-      throw new NotFoundException(`Utilisateur avec l'ID ${id} non trouvé`);
-    }
-
-    // Seul un admin peut supprimer un utilisateur
-    if (currentUserRole !== UserRole.ADMIN) {
-      throw new ForbiddenException(
-        'Seul un administrateur peut supprimer un utilisateur',
+    if (updateProfileDto.password) {
+      updateData.password = await bcrypt.hash(
+        updateProfileDto.password,
+        parseInt(this.configService.get<string>('BCRYPT_ROUNDS') || '12', 10),
       );
     }
 
-    // Nettoyer les refresh tokens associés à l'utilisateur avant la suppression
-    await this.prisma.refreshToken.deleteMany({
-      where: { userId: id },
-    });
+    const updatedUser = await this.usersRepository.update(id, updateData);
 
-    // Nettoyer les autres relations si nécessaire
-    await this.prisma.session.deleteMany({
-      where: { userId: id },
-    });
+    await this.redisSessionService.invalidateUser(id);
+    await this.redisSessionService.invalidateUserByEmail(existingUser.email);
 
-    await this.prisma.resetToken.deleteMany({
-      where: { userId: id },
-    });
-
-    await this.prisma.revokedToken.deleteMany({
-      where: { userId: id },
-    });
-
-    // Invalider toutes les sessions Redis de l'utilisateur
-    await this.redisSessionService.invalidateAllUserSessions(
-      id,
-      'USER_DELETED',
+    await this.mailService.sendProfileUpdatedEmail(
+      updatedUser.email,
+      updatedUser.firstName,
     );
 
-    // Invalider le cache utilisateur
-    await this.redisSessionService.invalidateUser(id);
-    await this.redisSessionService.invalidateUserByEmail(user.email);
-
-    await this.usersRepository.softDelete(id);
-
-    // Logger l'audit
-    await this.auditService.logUserAction(id, AuditAction.DELETE, {
-      email: user.email,
-    });
+    return this.toResponseDto(updatedUser);
   }
 
+  /**
+   * Met à jour le statut d'un utilisateur avec cascade complète
+   */
   async updateStatus(
     id: string,
-    updateStatusDto: UpdateUserStatusDto,
-    adminId?: string,
+    statusDto: UpdateUserStatusDto,
+    adminId: string,
   ): Promise<UserResponseDto> {
     const user = await this.usersRepository.findById(id);
     if (!user) {
       throw new NotFoundException('Utilisateur non trouvé');
     }
 
-    // Interdire de désactiver le compte admin principal
     const adminEmail = this.configService.get<string>('ADMIN_EMAIL');
-    if (updateStatusDto.isActive === false && user.email === adminEmail) {
+    if (statusDto.isActive === false && user.email === adminEmail) {
       throw new ForbiddenException(
         'Impossible de désactiver le compte administrateur principal',
       );
     }
 
-    // Interdire de désactiver un compte supprimé
-    if (updateStatusDto.isActive === false && user.isDeleted) {
-      throw new ForbiddenException(
-        'Impossible de désactiver un compte supprimé',
-      );
-    }
-
-    // Préparer les données de mise à jour
     const updateData: Prisma.UserUpdateInput = {
-      isActive: updateStatusDto.isActive,
-      logoutUntil: updateStatusDto.logoutUntil
-        ? new Date(updateStatusDto.logoutUntil)
+      isActive: statusDto.isActive,
+      logoutUntil: statusDto.logoutUntil
+        ? new Date(statusDto.logoutUntil)
         : null,
     };
 
-    // Si désactivation, mettre à jour les champs de désactivation
-    if (updateStatusDto.isActive === false && adminId) {
+    if (statusDto.isActive === false && adminId) {
       updateData.deactivatedByAdmin = { connect: { id: adminId } };
-      updateData.deactivationReason = updateStatusDto.reason || null;
+      updateData.deactivationReason = statusDto.reason || null;
       updateData.deactivatedAt = new Date();
     }
 
-    // Si réactivation, réinitialiser les champs de désactivation
-    if (updateStatusDto.isActive === true) {
+    if (statusDto.isActive === true) {
       updateData.deactivatedByAdmin = { disconnect: true };
       updateData.deactivationReason = null;
       updateData.deactivatedAt = null;
@@ -427,57 +805,513 @@ export class UsersService {
 
     const updatedUser = await this.usersRepository.update(id, updateData);
 
-    // Invalider le cache utilisateur
     await this.redisSessionService.invalidateUser(id);
     await this.redisSessionService.invalidateUserByEmail(user.email);
 
-    // Si désactivation, invalider toutes les sessions actives
-    if (updateStatusDto.isActive === false) {
+    if (statusDto.isActive === false) {
       await this.redisSessionService.invalidateAllUserSessions(
         id,
         'USER_DEACTIVATED',
       );
     }
 
-    // Si c'est un MANAGER qui est désactivé, désactiver tous ses produits
-    if (
-      updateStatusDto.isActive === false &&
-      user.role === UserRole.MANAGER &&
-      adminId
-    ) {
-      try {
-        await this.productsService.deactivateManagerProducts(id, adminId);
-      } catch (error) {
-        // Log l'erreur mais ne pas bloquer la désactivation du manager
-        console.error(
-          'Erreur lors de la désactivation des produits du manager:',
-          error,
-        );
+    // Gestion de la désactivation en cascade MANAGER → COMPANY → PRODUITS
+    if (user.role === UserRole.MANAGER && adminId) {
+      if (statusDto.isActive === false) {
+        // Désactiver la company et tous ses produits
+        await this.handleManagerDeactivation(id, adminId, statusDto.reason);
+      } else {
+        // Réactiver la company et ses produits
+        await this.handleManagerReactivation(id, adminId);
       }
     }
 
-    // Si c'est un MANAGER qui est réactivé, réactiver tous ses produits (levée de suspension)
-    if (
-      updateStatusDto.isActive === true &&
-      user.role === UserRole.MANAGER &&
-      adminId
-    ) {
-      try {
-        await this.productsService.reactivateManagerProducts(id, adminId);
-      } catch (error) {
-        // Log l'erreur mais ne pas bloquer la réactivation du manager
-        console.error(
-          'Erreur lors de la réactivation des produits du manager:',
-          error,
-        );
-      }
+    const metadata: Record<string, Prisma.InputJsonValue> = {
+      targetUserId: id,
+      action: statusDto.isActive ? 'USER_ACTIVATED' : 'USER_DEACTIVATED',
+      cascade: user.role === UserRole.MANAGER,
+    };
+
+    if (statusDto.reason) {
+      metadata.reason = statusDto.reason;
     }
 
-    // Logger l'audit
-    await this.auditService.logUserAction(id, AuditAction.UPDATE, {
-      email: updatedUser.email,
-      action: updateStatusDto.isActive ? 'USER_ACTIVATED' : 'USER_DEACTIVATED',
+    await this.auditService.logUserAction(
+      adminId,
+      AuditAction.STATUS_CHANGE,
+      metadata,
+    );
+
+    return this.toResponseDto(updatedUser);
+  }
+
+  /**
+   * Gère la désactivation en cascade d'un manager
+   */
+  private async handleManagerDeactivation(
+    managerUserId: string,
+    adminId: string,
+    reason?: string,
+  ): Promise<void> {
+    // Récupérer le profil manager
+    const managerProfile = await this.prisma.managerProfile.findUnique({
+      where: { userId: managerUserId },
+      include: {
+        products: {
+          select: { id: true, isActive: true },
+        },
+      },
     });
+
+    if (!managerProfile) return;
+
+    await this.prisma.managerProfile.update({
+      where: { userId: managerUserId },
+      data: {
+        companyIsActive: false,
+        companyDeactivatedAt: new Date(),
+        companyDeactivatedBy: adminId,
+        deactivationReason: reason,
+      },
+    });
+
+    // Désactiver tous les produits du manager
+    const deactivatedProducts = await this.prisma.product.updateMany({
+      where: {
+        managerProfileId: managerProfile.id,
+        isDeleted: false,
+        isActive: true,
+      },
+      data: {
+        isActive: false,
+        deactivatedAt: new Date(),
+        deactivatedBy: adminId,
+        updatedBy: adminId,
+      },
+    });
+
+    // Logger l'action
+    this.logger.log(
+      `Manager ${managerUserId} désactivé: ${deactivatedProducts.count} produits désactivés en cascade, company désactivée`,
+    );
+
+    // Émettre WebSocket
+    this.companyGateway.emitCompanyDeactivated(
+      managerUserId,
+      adminId,
+      reason || 'Désactivation manuelle',
+    );
+
+    // Invalider les caches
+    await this.redisService.delPattern('products:list:*');
+    await this.redisService.delPattern('companies:list:*');
+    await this.redisService.delPattern(`profile:${managerUserId}`);
+  }
+
+  /**
+   * Gère la réactivation en cascade d'un manager
+   */
+  private async handleManagerReactivation(
+    managerUserId: string,
+    adminId: string,
+  ): Promise<void> {
+    // Récupérer le profil manager
+    const managerProfile = await this.prisma.managerProfile.findUnique({
+      where: { userId: managerUserId },
+    });
+
+    if (!managerProfile) return;
+
+    await this.prisma.managerProfile.update({
+      where: { userId: managerUserId },
+      data: {
+        companyIsActive: true,
+        companyDeactivatedAt: null,
+        companyDeactivatedBy: null,
+        deactivationReason: null,
+      },
+    });
+
+    // Réactiver uniquement les produits désactivés par cette désactivation
+    const reactivatedProducts = await this.prisma.product.updateMany({
+      where: {
+        managerProfileId: managerProfile.id,
+        isDeleted: false,
+        isActive: false,
+        deactivatedBy: adminId,
+      },
+      data: {
+        isActive: true,
+        activatedAt: new Date(),
+        deactivatedAt: null,
+        deactivatedBy: null,
+        updatedBy: adminId,
+      },
+    });
+
+    // Logger l'action
+    this.logger.log(
+      `Manager ${managerUserId} réactivé: ${reactivatedProducts.count} produits réactivés en cascade, company réactivée`,
+    );
+
+    // Émettre WebSocket
+    this.companyGateway.emitCompanyReactivated(
+      managerUserId,
+      adminId,
+      'Réactivation manuelle',
+    );
+
+    // Invalider les caches
+    await this.redisService.delPattern('products:list:*');
+    await this.redisService.delPattern('companies:list:*');
+    await this.redisService.delPattern(`profile:${managerUserId}`);
+  }
+
+  /**
+   * Modifie le rôle d'un utilisateur
+   */
+  async updateRole(
+    id: string,
+    updateRoleDto: UpdateRoleDto,
+    adminId: string,
+  ): Promise<UserResponseDto> {
+    const user = await this.usersRepository.findById(id);
+    if (!user) {
+      throw new NotFoundException('Utilisateur non trouvé');
+    }
+
+    if (user.role === UserRole.ADMIN) {
+      throw new ForbiddenException(
+        "Impossible de modifier le rôle d'un administrateur",
+      );
+    }
+
+    if (id === adminId) {
+      throw new ForbiddenException('Impossible de modifier votre propre rôle');
+    }
+
+    // Rétrogradation MANAGER -> CLIENT
+    if (
+      user.role === UserRole.MANAGER &&
+      updateRoleDto.role === UserRole.CLIENT
+    ) {
+      if (!updateRoleDto.reason) {
+        throw new ForbiddenException(
+          'Une raison est requise pour rétrograder un manager',
+        );
+      }
+
+      const managerProfile = await this.prisma.managerProfile.findUnique({
+        where: { userId: id },
+      });
+
+      if (managerProfile) {
+        await this.prisma.product.updateMany({
+          where: { managerProfileId: managerProfile.id, isDeleted: false },
+          data: { isDeleted: true, deletedAt: new Date(), isActive: false },
+        });
+
+        await this.prisma.managerProfile.delete({ where: { userId: id } });
+      }
+
+      await this.auditService.logUserAction(
+        adminId,
+        AuditAction.STATUS_CHANGE,
+        {
+          targetUserId: id,
+          action: 'DEMOTE_MANAGER',
+          reason: updateRoleDto.reason,
+        },
+      );
+    }
+
+    const updatedUser = await this.usersRepository.update(id, {
+      role: updateRoleDto.role,
+    });
+
+    await this.redisSessionService.invalidateUser(id);
+    await this.redisSessionService.invalidateUserByEmail(user.email);
+    await this.redisSessionService.invalidateAllUserSessions(
+      id,
+      'ROLE_CHANGED',
+    );
+
+    return this.toResponseDto(updatedUser);
+  }
+
+  /**
+   * Suspension temporaire d'un utilisateur
+   */
+  async suspendUser(
+    id: string,
+    until: Date,
+    reason: string,
+    adminId: string,
+  ): Promise<UserResponseDto> {
+    const user = await this.usersRepository.findById(id);
+    if (!user) {
+      throw new NotFoundException('Utilisateur non trouvé');
+    }
+
+    if (user.role === UserRole.ADMIN) {
+      throw new ForbiddenException('Impossible de suspendre un administrateur');
+    }
+
+    const updatedUser = await this.usersRepository.update(id, {
+      isActive: false,
+      logoutUntil: until,
+      deactivationReason: reason,
+      deactivatedByAdmin: { connect: { id: adminId } },
+      deactivatedAt: new Date(),
+    });
+
+    await this.redisSessionService.invalidateAllUserSessions(
+      id,
+      'USER_SUSPENDED',
+    );
+    await this.redisSessionService.invalidateUser(id);
+    await this.redisSessionService.invalidateUserByEmail(user.email);
+
+    await this.mailService.sendProfileUpdatedEmail(user.email, user.firstName);
+
+    return this.toResponseDto(updatedUser);
+  }
+
+  /**
+   * Lève la suspension d'un utilisateur
+   */
+  async unsuspendUser(id: string): Promise<UserResponseDto> {
+    const user = await this.usersRepository.findById(id);
+    if (!user) {
+      throw new NotFoundException('Utilisateur non trouvé');
+    }
+
+    const updatedUser = await this.usersRepository.update(id, {
+      isActive: true,
+      logoutUntil: null,
+      deactivationReason: null,
+      deactivatedByAdmin: { disconnect: true },
+      deactivatedAt: null,
+    });
+
+    await this.redisSessionService.invalidateUser(id);
+    await this.redisSessionService.invalidateUserByEmail(user.email);
+
+    await this.mailService.sendProfileUpdatedEmail(user.email, user.firstName);
+
+    return this.toResponseDto(updatedUser);
+  }
+
+  /**
+   * Supprime un utilisateur (admin) avec cascade complète
+   */
+  async remove(id: string, adminId: string): Promise<void> {
+    const user = await this.usersRepository.findById(id);
+    if (!user) {
+      throw new NotFoundException('Utilisateur non trouvé');
+    }
+
+    // Si c'est un manager, désactiver ses produits avant suppression
+    if (user.role === UserRole.MANAGER) {
+      const managerProfile = await this.prisma.managerProfile.findUnique({
+        where: { userId: id },
+      });
+
+      if (managerProfile) {
+        // Marquer tous les produits comme supprimés
+        await this.prisma.product.updateMany({
+          where: {
+            managerProfileId: managerProfile.id,
+            isDeleted: false,
+          },
+          data: {
+            isDeleted: true,
+            deletedAt: new Date(),
+            isActive: false,
+            updatedBy: adminId,
+          },
+        });
+
+        // Supprimer le profil manager
+        await this.prisma.managerProfile.delete({
+          where: { userId: id },
+        });
+      }
+    }
+
+    await this.prisma.refreshToken.deleteMany({ where: { userId: id } });
+    await this.prisma.session.deleteMany({ where: { userId: id } });
+    await this.prisma.resetToken.deleteMany({ where: { userId: id } });
+
+    await this.redisSessionService.invalidateAllUserSessions(
+      id,
+      'USER_DELETED',
+    );
+    await this.redisSessionService.invalidateUser(id);
+    await this.redisSessionService.invalidateUserByEmail(user.email);
+
+    await this.usersRepository.softDelete(id);
+
+    // Invalider les caches si manager
+    if (user.role === UserRole.MANAGER) {
+      await this.redisService.delPattern('products:list:*');
+      await this.redisService.delPattern('companies:list:*');
+    }
+
+    await this.auditService.logUserAction(adminId, AuditAction.DELETE, {
+      targetUserId: id,
+      action: 'USER_DELETED',
+      role: user.role,
+      cascade: user.role === UserRole.MANAGER,
+    });
+
+    this.logger.log(
+      `Utilisateur supprimé par admin: ${user.email} (${user.role})`,
+    );
+  }
+
+  /**
+   * Activation massive d'utilisateurs
+   */
+  async bulkActivate(userIds: string[], adminId: string): Promise<number> {
+    const count = await this.usersRepository.bulkUpdateStatus(userIds, true);
+
+    for (const id of userIds) {
+      await this.redisSessionService.invalidateUser(id);
+    }
+
+    await this.auditService.logUserAction(adminId, AuditAction.UPDATE, {
+      action: 'BULK_ACTIVATE_USERS',
+      count,
+    });
+
+    return count;
+  }
+
+  /**
+   * Désactivation massive d'utilisateurs
+   */
+  async bulkDeactivate(userIds: string[], adminId: string): Promise<number> {
+    const count = await this.usersRepository.bulkUpdateStatus(userIds, false);
+
+    for (const id of userIds) {
+      await this.redisSessionService.invalidateAllUserSessions(
+        id,
+        'BULK_DEACTIVATE',
+      );
+      await this.redisSessionService.invalidateUser(id);
+    }
+
+    await this.auditService.logUserAction(adminId, AuditAction.UPDATE, {
+      action: 'BULK_DEACTIVATE_USERS',
+      count,
+    });
+
+    return count;
+  }
+
+  /**
+   * Révoque toutes les sessions d'un utilisateur
+   */
+  async revokeAllUserSessions(userId: string, adminId: string): Promise<void> {
+    await this.redisSessionService.invalidateAllUserSessions(
+      userId,
+      'ADMIN_REVOKE',
+    );
+
+    await this.prisma.session.updateMany({
+      where: { userId, isActive: true },
+      data: {
+        isActive: false,
+        deactivatedAt: new Date(),
+        revocationReason: 'ADMIN_REVOKE',
+      },
+    });
+
+    await this.auditService.logUserAction(adminId, AuditAction.UPDATE, {
+      targetUserId: userId,
+      action: 'REVOKE_ALL_SESSIONS',
+    });
+  }
+
+  /**
+   * Export des données d'un utilisateur (RGPD)
+   */
+  async exportUserData(userId: string) {
+    const user = await this.usersRepository.findById(userId);
+    if (!user) {
+      throw new NotFoundException('Utilisateur non trouvé');
+    }
+
+    const [sessions, contacts] = await Promise.all([
+      this.prisma.session.findMany({
+        where: { userId },
+        orderBy: { createdAt: 'desc' },
+      }),
+      this.prisma.loginHistory.findMany({
+        where: { userId },
+        orderBy: { loginAt: 'desc' },
+      }),
+      this.prisma.contact.findMany({
+        where: { email: user.email },
+        orderBy: { createdAt: 'desc' },
+      }),
+    ]);
+
+    return {
+      profile: {
+        id: user.id,
+        email: user.email,
+        firstName: user.firstName,
+        lastName: user.lastName,
+        phone: user.phone,
+        role: user.role,
+        createdAt: user.createdAt,
+        updatedAt: user.updatedAt,
+      },
+      statistics: {
+        loginCount: user.loginCount,
+        lastLogin: user.lastLogin,
+        contactCount: contacts.length,
+      },
+      sessions: sessions.map((s) => ({
+        createdAt: s.createdAt,
+        lastActivity: s.lastActivity,
+        ipAddress: s.ipAddress,
+        userAgent: s.userAgent,
+      })),
+      exportDate: new Date(),
+    };
+  }
+
+  // ==========================================================================
+  // SECTION 4: MÉTHODES D'AVATAR
+  // ==========================================================================
+
+  /**
+   * Met à jour l'avatar d'un utilisateur
+   */
+  async updateAvatar(
+    id: string,
+    avatarUrl: string,
+    avatarPublicId: string,
+  ): Promise<UserResponseDto> {
+    const existingUser = await this.usersRepository.findById(id);
+    if (!existingUser) {
+      throw new NotFoundException('Utilisateur non trouvé');
+    }
+
+    if (existingUser.avatarPublicId) {
+      await this.cloudinaryService.deleteFile(existingUser.avatarPublicId);
+    }
+
+    const updatedUser = await this.usersRepository.update(id, {
+      avatarUrl,
+      avatarPublicId,
+    });
+
+    await this.redisSessionService.invalidateUser(id);
+    await this.redisSessionService.invalidateUserByEmail(existingUser.email);
 
     return this.toResponseDto(updatedUser);
   }

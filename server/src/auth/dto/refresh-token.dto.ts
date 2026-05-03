@@ -4,7 +4,7 @@ import { ApiProperty } from '@nestjs/swagger';
 export class RefreshTokenDto {
   @ApiProperty({ required: false, description: 'Token de rafraîchissement' })
   @IsOptional()
-  @IsString({ message: 'Le refresh token doit être une chaîne de caractères' })
+  @IsString()
   refresh_token?: string;
 }
 

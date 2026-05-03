@@ -2,11 +2,10 @@
  * Hook de gestion des avis
  * Intégration avec Zustand store et validation Zod
  */
-
-import { useCallback, useState } from "react";
-import { reviewsService } from "@/src/services/reviews.service";
-import { useReviewsStore } from "@/src/stores/reviewsStore";
-import { useAuthStore } from "@/src/stores/authStore";
+import { useCallback, useState } from 'react';
+import { reviewsService } from '@/src/services/reviews.service';
+import { useAuthStore } from '@/src/stores/authStore';
+import { useReviewsStore } from '@/src/stores/reviewsStore';
 import {
   CreateReviewData,
   UpdateReviewData,
@@ -16,24 +15,24 @@ import {
   ReviewListResponse,
   ProductRatingSummary,
   HasReviewedResponse,
-} from "@/src/types/reviews.types";
+} from '@/src/types/reviews.types';
 import {
   createReviewSchema,
   updateReviewSchema,
   moderateReviewSchema,
   reviewQuerySchema,
-} from "@/src/validators/reviews";
-import { ZodError } from "zod";
+} from '@/src/validators/reviews';
+import { ZodError } from 'zod';
 
 // ============================================================================
 // Helper pour formater les erreurs Zod
 // ============================================================================
 
 function formatZodErrors(
-  error: ZodError,
+  error: ZodError
 ): Array<{ path: string; message: string }> {
-  return error.issues.map((issue) => ({
-    path: issue.path.join("."),
+  return error.issues.map(issue => ({
+    path: issue.path.join('.'),
     message: issue.message,
   }));
 }
@@ -55,7 +54,9 @@ export function useReviews() {
   const [error, setError] = useState<string | null>(null);
 
   const isAuthenticated = !!user;
-  const isAdmin = user?.role === "ADMIN";
+  const isAdmin = user?.role === 'ADMIN';
+  const isManager = user?.role === 'MANAGER';
+  const canManageReviews = isAdmin || isManager;
 
   const clearError = useCallback(() => {
     setError(null);
@@ -67,7 +68,7 @@ export function useReviews() {
   const createReview = useCallback(
     async (data: CreateReviewData): Promise<MutationResult<ReviewResponse>> => {
       if (!isAuthenticated) {
-        return { error: "Vous devez être connecté pour laisser un avis" };
+        return { error: 'Vous devez être connecté pour laisser un avis' };
       }
 
       setIsLoading(true);
@@ -78,17 +79,17 @@ export function useReviews() {
 
         if (!validationResult.success) {
           return {
-            error: "Données de création invalides",
+            error: 'Données de création invalides',
             validationErrors: formatZodErrors(validationResult.error),
           };
         }
 
         const response = await reviewsService.createReview(
-          validationResult.data,
+          validationResult.data
         );
 
         if (!response.success) {
-          setError(response.error?.message || "Erreur lors de la création");
+          setError(response.error?.message || 'Erreur lors de la création');
           return { error: response.error?.message };
         }
 
@@ -98,14 +99,14 @@ export function useReviews() {
 
         return { data: response.data };
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Erreur inconnue";
+        const message = err instanceof Error ? err.message : 'Erreur inconnue';
         setError(message);
         return { error: message };
       } finally {
         setIsLoading(false);
       }
     },
-    [isAuthenticated, store, clearError],
+    [isAuthenticated, store, clearError]
   );
 
   // -------------------------------------------------------------------------
@@ -113,10 +114,10 @@ export function useReviews() {
   // -------------------------------------------------------------------------
   const fetchAllReviews = useCallback(
     async (
-      query?: ReviewQuery,
+      query?: ReviewQuery
     ): Promise<MutationResult<ReviewListResponse>> => {
       if (!isAdmin) {
-        return { error: "Accès réservé aux administrateurs" };
+        return { error: 'Accès réservé aux administrateurs' };
       }
 
       setIsLoading(true);
@@ -127,17 +128,17 @@ export function useReviews() {
 
         if (!validationResult.success) {
           return {
-            error: "Paramètres de requête invalides",
+            error: 'Paramètres de requête invalides',
             validationErrors: formatZodErrors(validationResult.error),
           };
         }
 
         const response = await reviewsService.getAllReviews(
-          validationResult.data,
+          validationResult.data
         );
 
         if (!response.success) {
-          setError(response.error?.message || "Erreur lors de la récupération");
+          setError(response.error?.message || 'Erreur lors de la récupération');
           return { error: response.error?.message };
         }
 
@@ -147,14 +148,14 @@ export function useReviews() {
 
         return { data: response.data };
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Erreur inconnue";
+        const message = err instanceof Error ? err.message : 'Erreur inconnue';
         setError(message);
         return { error: message };
       } finally {
         setIsLoading(false);
       }
     },
-    [isAdmin, store, clearError],
+    [isAdmin, store, clearError]
   );
 
   // -------------------------------------------------------------------------
@@ -162,10 +163,10 @@ export function useReviews() {
   // -------------------------------------------------------------------------
   const fetchMyReviews = useCallback(
     async (
-      query?: ReviewQuery,
+      query?: ReviewQuery
     ): Promise<MutationResult<ReviewListResponse>> => {
       if (!isAuthenticated) {
-        return { error: "Vous devez être connecté pour voir vos avis" };
+        return { error: 'Vous devez être connecté pour voir vos avis' };
       }
 
       setIsLoading(true);
@@ -176,17 +177,17 @@ export function useReviews() {
 
         if (!validationResult.success) {
           return {
-            error: "Paramètres de requête invalides",
+            error: 'Paramètres de requête invalides',
             validationErrors: formatZodErrors(validationResult.error),
           };
         }
 
         const response = await reviewsService.getMyReviews(
-          validationResult.data,
+          validationResult.data
         );
 
         if (!response.success) {
-          setError(response.error?.message || "Erreur lors de la récupération");
+          setError(response.error?.message || 'Erreur lors de la récupération');
           return { error: response.error?.message };
         }
 
@@ -196,14 +197,14 @@ export function useReviews() {
 
         return { data: response.data };
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Erreur inconnue";
+        const message = err instanceof Error ? err.message : 'Erreur inconnue';
         setError(message);
         return { error: message };
       } finally {
         setIsLoading(false);
       }
     },
-    [isAuthenticated, store, clearError],
+    [isAuthenticated, store, clearError]
   );
 
   // -------------------------------------------------------------------------
@@ -218,7 +219,7 @@ export function useReviews() {
         const response = await reviewsService.getReviewById(id);
 
         if (!response.success) {
-          setError(response.error?.message || "Erreur lors de la récupération");
+          setError(response.error?.message || 'Erreur lors de la récupération');
           return { error: response.error?.message };
         }
 
@@ -228,14 +229,14 @@ export function useReviews() {
 
         return { data: response.data };
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Erreur inconnue";
+        const message = err instanceof Error ? err.message : 'Erreur inconnue';
         setError(message);
         return { error: message };
       } finally {
         setIsLoading(false);
       }
     },
-    [store, clearError],
+    [store, clearError]
   );
 
   // -------------------------------------------------------------------------
@@ -244,10 +245,10 @@ export function useReviews() {
   const updateReview = useCallback(
     async (
       id: string,
-      data: UpdateReviewData,
+      data: UpdateReviewData
     ): Promise<MutationResult<ReviewResponse>> => {
       if (!isAuthenticated) {
-        return { error: "Vous devez être connecté pour modifier un avis" };
+        return { error: 'Vous devez être connecté pour modifier un avis' };
       }
 
       setIsLoading(true);
@@ -258,18 +259,18 @@ export function useReviews() {
 
         if (!validationResult.success) {
           return {
-            error: "Données de mise à jour invalides",
+            error: 'Données de mise à jour invalides',
             validationErrors: formatZodErrors(validationResult.error),
           };
         }
 
         const response = await reviewsService.updateReview(
           id,
-          validationResult.data,
+          validationResult.data
         );
 
         if (!response.success) {
-          setError(response.error?.message || "Erreur lors de la mise à jour");
+          setError(response.error?.message || 'Erreur lors de la mise à jour');
           return { error: response.error?.message };
         }
 
@@ -279,14 +280,14 @@ export function useReviews() {
 
         return { data: response.data };
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Erreur inconnue";
+        const message = err instanceof Error ? err.message : 'Erreur inconnue';
         setError(message);
         return { error: message };
       } finally {
         setIsLoading(false);
       }
     },
-    [isAuthenticated, store, clearError],
+    [isAuthenticated, store, clearError]
   );
 
   // -------------------------------------------------------------------------
@@ -295,7 +296,7 @@ export function useReviews() {
   const deleteReview = useCallback(
     async (id: string): Promise<MutationResult<void>> => {
       if (!isAuthenticated) {
-        return { error: "Vous devez être connecté pour supprimer un avis" };
+        return { error: 'Vous devez être connecté pour supprimer un avis' };
       }
 
       setIsLoading(true);
@@ -305,7 +306,7 @@ export function useReviews() {
         const response = await reviewsService.deleteReview(id);
 
         if (!response.success) {
-          setError(response.error?.message || "Erreur lors de la suppression");
+          setError(response.error?.message || 'Erreur lors de la suppression');
           return { error: response.error?.message };
         }
 
@@ -313,14 +314,14 @@ export function useReviews() {
 
         return {};
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Erreur inconnue";
+        const message = err instanceof Error ? err.message : 'Erreur inconnue';
         setError(message);
         return { error: message };
       } finally {
         setIsLoading(false);
       }
     },
-    [isAuthenticated, store, clearError],
+    [isAuthenticated, store, clearError]
   );
 
   // -------------------------------------------------------------------------
@@ -335,7 +336,7 @@ export function useReviews() {
         const response = await reviewsService.getProductReviews(productId);
 
         if (!response.success) {
-          setError(response.error?.message || "Erreur lors de la récupération");
+          setError(response.error?.message || 'Erreur lors de la récupération');
           return { error: response.error?.message };
         }
 
@@ -345,14 +346,14 @@ export function useReviews() {
 
         return { data: response.data };
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Erreur inconnue";
+        const message = err instanceof Error ? err.message : 'Erreur inconnue';
         setError(message);
         return { error: message };
       } finally {
         setIsLoading(false);
       }
     },
-    [store, clearError],
+    [store, clearError]
   );
 
   // -------------------------------------------------------------------------
@@ -360,7 +361,7 @@ export function useReviews() {
   // -------------------------------------------------------------------------
   const getProductRatingSummary = useCallback(
     async (
-      productId: string,
+      productId: string
     ): Promise<MutationResult<ProductRatingSummary>> => {
       setIsLoading(true);
       clearError();
@@ -370,20 +371,20 @@ export function useReviews() {
           await reviewsService.getProductRatingSummary(productId);
 
         if (!response.success) {
-          setError(response.error?.message || "Erreur lors de la récupération");
+          setError(response.error?.message || 'Erreur lors de la récupération');
           return { error: response.error?.message };
         }
 
         return { data: response.data };
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Erreur inconnue";
+        const message = err instanceof Error ? err.message : 'Erreur inconnue';
         setError(message);
         return { error: message };
       } finally {
         setIsLoading(false);
       }
     },
-    [clearError],
+    [clearError]
   );
 
   // -------------------------------------------------------------------------
@@ -402,32 +403,32 @@ export function useReviews() {
         const response = await reviewsService.hasReviewed(productId);
 
         if (!response.success) {
-          setError(response.error?.message || "Erreur lors de la vérification");
+          setError(response.error?.message || 'Erreur lors de la vérification');
           return { error: response.error?.message };
         }
 
         return { data: response.data };
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Erreur inconnue";
+        const message = err instanceof Error ? err.message : 'Erreur inconnue';
         setError(message);
         return { error: message };
       } finally {
         setIsLoading(false);
       }
     },
-    [isAuthenticated, clearError],
+    [isAuthenticated, clearError]
   );
 
   // -------------------------------------------------------------------------
-  // Modérer un avis (Admin) - Route: PATCH /reviews/:id/moderate
+  // Modérer un avis (Admin/Manager) - Route: PATCH /reviews/:id/moderate
   // -------------------------------------------------------------------------
   const moderateReview = useCallback(
     async (
       id: string,
-      data: ModerateReviewData,
+      data: ModerateReviewData
     ): Promise<MutationResult<ReviewResponse>> => {
-      if (!isAdmin) {
-        return { error: "Accès réservé aux administrateurs" };
+      if (!canManageReviews) {
+        return { error: 'Accès réservé aux administrateurs et gestionnaires' };
       }
 
       setIsLoading(true);
@@ -438,18 +439,18 @@ export function useReviews() {
 
         if (!validationResult.success) {
           return {
-            error: "Données de modération invalides",
+            error: 'Données de modération invalides',
             validationErrors: formatZodErrors(validationResult.error),
           };
         }
 
         const response = await reviewsService.moderateReview(
           id,
-          validationResult.data,
+          validationResult.data
         );
 
         if (!response.success) {
-          setError(response.error?.message || "Erreur lors de la modération");
+          setError(response.error?.message || 'Erreur lors de la modération');
           return { error: response.error?.message };
         }
 
@@ -459,46 +460,14 @@ export function useReviews() {
 
         return { data: response.data };
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Erreur inconnue";
+        const message = err instanceof Error ? err.message : 'Erreur inconnue';
         setError(message);
         return { error: message };
       } finally {
         setIsLoading(false);
       }
     },
-    [isAdmin, store, clearError],
-  );
-
-  // -------------------------------------------------------------------------
-  // Aimer un avis - Route: POST /reviews/:id/like (PUBLIC)
-  // -------------------------------------------------------------------------
-  const likeReview = useCallback(
-    async (id: string): Promise<MutationResult<ReviewResponse>> => {
-      setIsLoading(true);
-      clearError();
-
-      try {
-        const response = await reviewsService.likeReview(id);
-
-        if (!response.success) {
-          setError(response.error?.message || "Erreur lors du like");
-          return { error: response.error?.message };
-        }
-
-        if (response.data) {
-          store.updateReviewLikes(id, response.data.likes);
-        }
-
-        return { data: response.data };
-      } catch (err) {
-        const message = err instanceof Error ? err.message : "Erreur inconnue";
-        setError(message);
-        return { error: message };
-      } finally {
-        setIsLoading(false);
-      }
-    },
-    [store, clearError],
+    [isAdmin, store, clearError]
   );
 
   return {
@@ -518,6 +487,8 @@ export function useReviews() {
     error,
     isAuthenticated,
     isAdmin,
+    isManager,
+    canManageReviews,
 
     // Actions CRUD
     createReview,
@@ -534,9 +505,6 @@ export function useReviews() {
 
     // Admin
     moderateReview,
-
-    // Interaction
-    likeReview,
 
     // Store Actions
     setSelectedReview: store.setSelectedReview,

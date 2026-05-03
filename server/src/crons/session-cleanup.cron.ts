@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
-import { PrismaService } from '../database/prisma.service';
-import { AuthConstants } from '../common/constants/auth.constants';
+import { PrismaService } from '@/database/prisma.service';
+import { AuthConstants } from '@/common/constants/auth.constants';
 import { RevocationReason } from '@prisma/client';
 
 @Injectable()

@@ -1,0 +1,101 @@
+order-workflow:
+  version: 1.0
+  description: Workflow complet des commandes, panier, commissions et statuts
+
+  panier:
+    persistance:
+      - Le panier est persisté en base via l'API, pas en localStorage
+      - Un utilisateur authentifié possède un seul panier actif
+    fusion_panier:
+      - Lorsqu'un utilisateur se connecte après avoir navigué anonymement
+      - Le panier de session est fusionné avec son panier existant
+      - Les quantités s'additionnent dans la limite du stock disponible
+      - Le panier anonyme est supprimé après fusion
+    revalidation_avant_checkout:
+      - Chaque article du panier est revalidé en une seule requête
+      - Vérification de la disponibilité du produit
+      - Vérification de la cohérence du prix par rapport au prix actuel
+      - Vérification de la suffisance du stock
+      - Si un produit appartient à une company ou un manager désactivé, il est marqué indisponible
+      - Un produit indisponible n'est pas renvoyé par le backend dans les produits récupérés de manière publique
+    conversion_commande_atomique:
+      - La conversion du panier en commande est atomique
+      - Vérification du stock dans la même transaction
+      - Création de la commande dans la même transaction
+      - Décrémentation du stock dans la même transaction
+      - Création des mouvements de stock dans la même transaction
+      - Si une étape échoue, rien n'est persisté
+    apres_conversion:
+      - Le panier est vidé
+      - Un email de confirmation est envoyé de manière asynchrone sans bloquer la réponse
+    nettoyage:
+      - Un cron nettoie périodiquement les paniers abandonnés au-delà d'un certain délai d'inactivité
+
+  commandes:
+    creation:
+      - Une commande ne peut être créée que par le client pour lui-même
+    workflow_statut:
+      progression: stricte et linéaire
+      validation: chaque transition est validée explicitement
+      regle: seules les transitions autorisées depuis l'état courant sont acceptées
+      rejet: toute transition non autorisée est rejetée
+      fin_de_vie: une commande annulée ou livrée ne peut plus changer de statut
+      annulation:
+        - La remise en stock est automatique
+        - Les mouvements de stock sont traçables
+    annulation_automatique:
+      - Les commandes non payées depuis plus de 60 minutes sont annulées automatiquement par un cron
+      - La remise en stock est effectuée
+      - L'historique est conservé
+    visibilite:
+      client: ne voit que ses propres commandes
+      manager:
+        - ne voit que les commandes contenant ses produits
+        - ne voit que ses articles dans ces commandes
+        - les articles des autres managers dans la même commande lui sont invisibles
+      admin: voit toutes les commandes sans restriction
+    droits_modification:
+      statut_paiement: seul l'admin peut le modifier
+      statut_commande: seuls les managers et l'admin peuvent le faire avancer
+    suppression:
+      - Une commande payée ne peut pas être supprimée
+      - La suppression est un soft delete
+    historique:
+      - Chaque changement de statut crée une entrée dans l'historique de la commande
+      - L'auteur est enregistré à chaque entrée
+    notifications:
+      - Les statuts importants déclenchent un email au client
+      - L'envoi est asynchrone
+
+  commissions_manager:
+    taux_commission:
+      saisie_initiale:
+        - Lors de la création de sa company, le manager renseigne son taux de commission personnel
+        - Le minimum imposé est de 2.5%
+        - Ce taux est propre à chaque manager et peut varier d'un manager à l'autre
+      modification:
+        - Une fois la company créée, seul l'admin peut modifier ce taux
+        - Le manager ne peut plus le changer lui-même
+    periode_calcul:
+      - La période de calcul est fixée à 14 jours glissants à partir de la date courante
+      - La période est identique pour tous les managers
+    methode_calcul:
+      - Le système agrège d'abord le sous-total de tous les articles appartenant au manager
+      - Périmètre : toutes les commandes payées et non annulées des 14 derniers jours
+      - Puis applique son taux personnel une seule fois sur ce total
+      - Chaque commande contribue au prorata des articles du manager qu'elle contient
+      - Les articles des autres managers dans la même commande sont exclus du calcul
+    dashboard_manager:
+      mise_a_jour: temps réel via WebSocket
+      affichage:
+        - Total de ses ventes sur les 14 derniers jours
+        - Montant de sa commission correspondante selon son taux personnel
+        - Nombre de commandes concernées sur la période
+        - Historique période par période de ses commissions passées
+        - Taux appliqué à chaque période (traçage des changements de taux)
+    droits_acces_commissions:
+      manager:
+        - Accède uniquement à ses propres chiffres
+        - Ne peut pas consulter les commissions d'un autre manager
+      admin:
+        - Accède à l'ensemble des commissions de tous les managers

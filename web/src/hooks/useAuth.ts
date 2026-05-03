@@ -2,10 +2,9 @@
  * Hook d'authentification complet avec validation Zod
  * Intégration stricte avec les validators backend
  */
-
-import { useCallback, useState } from "react";
-import { authService } from "@/src/services/auth.service";
-import { useAuthStore } from "@/src/stores/authStore";
+import { useCallback, useState, useEffect } from 'react';
+import { authService } from '@/src/services/auth.service';
+import { useAuthStore } from '@/src/stores/authStore';
 import {
   LoginCredentials,
   RegisterData,
@@ -14,21 +13,21 @@ import {
   ChangePasswordData,
   User,
   LoginResponseDto,
-} from "@/src/types/auth.types";
+} from '@/src/types/auth.types';
 import {
   loginSchema,
-  registerSchema,
   forgotPasswordSchema,
   resetPasswordSchema,
   changePasswordSchema,
-} from "@/src/validators/auth";
-import { ZodError } from "zod";
+} from '@/src/validators/auth';
+import { ZodError } from 'zod';
 
 // ============================================================================
 // Types pour les retours de mutations
 // ============================================================================
 
 interface MutationResult<T = unknown> {
+  success?: boolean;
   data?: T;
   error?: string;
   validationErrors?: Array<{ path: string; message: string }>;
@@ -43,10 +42,11 @@ interface UseAuthReturn {
 
   // Actions auth
   login: (
-    credentials: LoginCredentials,
+    credentials: LoginCredentials
   ) => Promise<MutationResult<LoginResponseDto>>;
   register: (data: RegisterData) => Promise<MutationResult<LoginResponseDto>>;
   logout: (allDevices?: boolean) => Promise<MutationResult<void>>;
+  logoutAll: () => Promise<MutationResult<void>>;
   refreshToken: () => Promise<
     MutationResult<{ token: string; refreshToken: string }>
   >;
@@ -69,10 +69,10 @@ interface UseAuthReturn {
 // ============================================================================
 
 function formatZodErrors(
-  error: ZodError,
+  error: ZodError
 ): Array<{ path: string; message: string }> {
-  return error.issues.map((issue) => ({
-    path: issue.path.join("."),
+  return error.issues.map(issue => ({
+    path: issue.path.join('.'),
     message: issue.message,
   }));
 }
@@ -86,6 +86,11 @@ export function useAuth(): UseAuthReturn {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // Initialiser l'authentification au montage
+  useEffect(() => {
+    store.initializeAuth();
+  }, [store]);
+
   const clearError = useCallback(() => {
     setError(null);
   }, []);
@@ -95,7 +100,7 @@ export function useAuth(): UseAuthReturn {
   // -------------------------------------------------------------------------
   const login = useCallback(
     async (
-      credentials: LoginCredentials,
+      credentials: LoginCredentials
     ): Promise<MutationResult<LoginResponseDto>> => {
       setIsLoading(true);
       clearError();
@@ -106,7 +111,8 @@ export function useAuth(): UseAuthReturn {
 
         if (!validationResult.success) {
           return {
-            error: "Données de connexion invalides",
+            success: false,
+            error: 'Données de connexion invalides',
             validationErrors: formatZodErrors(validationResult.error),
           };
         }
@@ -115,8 +121,8 @@ export function useAuth(): UseAuthReturn {
         const response = await authService.login(validationResult.data);
 
         if (!response.success) {
-          setError(response.error?.message || "Erreur de connexion");
-          return { error: response.error?.message };
+          setError(response.error?.message || 'Erreur de connexion');
+          return { success: false, error: response.error?.message };
         }
 
         // Mise à jour du store
@@ -124,20 +130,20 @@ export function useAuth(): UseAuthReturn {
           store.setUser(response.data.user);
           store.setTokens(
             response.data.access_token,
-            response.data.refresh_token || "",
+            response.data.refresh_token || ''
           );
         }
 
-        return { data: response.data };
+        return { success: true, data: response.data };
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Erreur inconnue";
+        const message = err instanceof Error ? err.message : 'Erreur inconnue';
         setError(message);
-        return { error: message };
+        return { success: false, error: message };
       } finally {
         setIsLoading(false);
       }
     },
-    [store, clearError],
+    [store, clearError]
   );
 
   // -------------------------------------------------------------------------
@@ -149,32 +155,15 @@ export function useAuth(): UseAuthReturn {
       clearError();
 
       try {
-        // Validation - on enlève les champs frontend-only
-        const {
-          // eslint-disable-next-line @typescript-eslint/no-unused-vars
-          confirmPassword,
-          // eslint-disable-next-line @typescript-eslint/no-unused-vars
-          acceptTerms,
-          // eslint-disable-next-line @typescript-eslint/no-unused-vars
-          acceptMarketing,
-          ...registerData
-        } = data;
+        // On enlève les champs frontend-only avant d'envoyer au backend
+        const { confirmPassword, acceptTerms, ...registerData } = data;
 
-        const validationResult = registerSchema.safeParse(registerData);
-
-        if (!validationResult.success) {
-          return {
-            error: "Données d'inscription invalides",
-            validationErrors: formatZodErrors(validationResult.error),
-          };
-        }
-
-        // Appel API
-        const response = await authService.register(validationResult.data);
+        // Appel API - les données ont déjà été validées dans le formulaire
+        const response = await authService.register(registerData);
 
         if (!response.success) {
           setError(response.error?.message || "Erreur d'inscription");
-          return { error: response.error?.message };
+          return { success: false, error: response.error?.message };
         }
 
         // Mise à jour du store
@@ -182,20 +171,20 @@ export function useAuth(): UseAuthReturn {
           store.setUser(response.data.user);
           store.setTokens(
             response.data.access_token,
-            response.data.refresh_token || "",
+            response.data.refresh_token || ''
           );
         }
 
-        return { data: response.data };
+        return { success: true, data: response.data };
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Erreur inconnue";
+        const message = err instanceof Error ? err.message : 'Erreur inconnue';
         setError(message);
-        return { error: message };
+        return { success: false, error: message };
       } finally {
         setIsLoading(false);
       }
     },
-    [store, clearError],
+    [store, clearError]
   );
 
   // -------------------------------------------------------------------------
@@ -212,25 +201,25 @@ export function useAuth(): UseAuthReturn {
         if (!response.success && !allDevices) {
           // En cas d'erreur, on force quand même le logout local
           store.clearAuth();
-          return { error: response.error?.message };
+          return { success: false, error: response.error?.message };
         }
 
         // Clear store et tokens
         store.clearAuth();
         authService.clearTokens();
 
-        return {};
+        return { success: true };
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Erreur inconnue";
+        const message = err instanceof Error ? err.message : 'Erreur inconnue';
         setError(message);
         // Force logout même en cas d'erreur
         store.clearAuth();
-        return { error: message };
+        return { success: false, error: message };
       } finally {
         setIsLoading(false);
       }
     },
-    [store, clearError],
+    [store, clearError]
   );
 
   // -------------------------------------------------------------------------
@@ -244,7 +233,7 @@ export function useAuth(): UseAuthReturn {
 
       if (!response.success || !response.data) {
         return {
-          error: response.error?.message || "Échec du rafraîchissement",
+          error: response.error?.message || 'Échec du rafraîchissement',
         };
       }
 
@@ -258,7 +247,7 @@ export function useAuth(): UseAuthReturn {
         },
       };
     } catch (err) {
-      const message = err instanceof Error ? err.message : "Erreur inconnue";
+      const message = err instanceof Error ? err.message : 'Erreur inconnue';
       return { error: message };
     }
   }, [store]);
@@ -276,30 +265,30 @@ export function useAuth(): UseAuthReturn {
 
         if (!validationResult.success) {
           return {
-            error: "Email invalide",
+            error: 'Email invalide',
             validationErrors: formatZodErrors(validationResult.error),
           };
         }
 
         const response = await authService.forgotPassword(
-          validationResult.data,
+          validationResult.data
         );
 
         if (!response.success) {
           setError(response.error?.message || "Erreur lors de l'envoi");
-          return { error: response.error?.message };
+          return { success: false, error: response.error?.message };
         }
 
-        return {};
+        return { success: true };
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Erreur inconnue";
+        const message = err instanceof Error ? err.message : 'Erreur inconnue';
         setError(message);
-        return { error: message };
+        return { success: false, error: message };
       } finally {
         setIsLoading(false);
       }
     },
-    [clearError],
+    [clearError]
   );
 
   // -------------------------------------------------------------------------
@@ -319,7 +308,7 @@ export function useAuth(): UseAuthReturn {
 
         if (!validationResult.success) {
           return {
-            error: "Données invalides",
+            error: 'Données invalides',
             validationErrors: formatZodErrors(validationResult.error),
           };
         }
@@ -327,20 +316,20 @@ export function useAuth(): UseAuthReturn {
         const response = await authService.resetPassword(validationResult.data);
 
         if (!response.success) {
-          setError(response.error?.message || "Erreur de réinitialisation");
-          return { error: response.error?.message };
+          setError(response.error?.message || 'Erreur de réinitialisation');
+          return { success: false, error: response.error?.message };
         }
 
-        return {};
+        return { success: true };
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Erreur inconnue";
+        const message = err instanceof Error ? err.message : 'Erreur inconnue';
         setError(message);
-        return { error: message };
+        return { success: false, error: message };
       } finally {
         setIsLoading(false);
       }
     },
-    [clearError],
+    [clearError]
   );
 
   // -------------------------------------------------------------------------
@@ -360,30 +349,30 @@ export function useAuth(): UseAuthReturn {
 
         if (!validationResult.success) {
           return {
-            error: "Données invalides",
+            error: 'Données invalides',
             validationErrors: formatZodErrors(validationResult.error),
           };
         }
 
         const response = await authService.changePassword(
-          validationResult.data,
+          validationResult.data
         );
 
         if (!response.success) {
-          setError(response.error?.message || "Erreur lors du changement");
-          return { error: response.error?.message };
+          setError(response.error?.message || 'Erreur lors du changement');
+          return { success: false, error: response.error?.message };
         }
 
-        return {};
+        return { success: true };
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Erreur inconnue";
+        const message = err instanceof Error ? err.message : 'Erreur inconnue';
         setError(message);
-        return { error: message };
+        return { success: false, error: message };
       } finally {
         setIsLoading(false);
       }
     },
-    [clearError],
+    [clearError]
   );
 
   // -------------------------------------------------------------------------
@@ -398,9 +387,9 @@ export function useAuth(): UseAuthReturn {
 
       if (!response.success) {
         setError(
-          response.error?.message || "Erreur lors de la récupération du profil",
+          response.error?.message || 'Erreur lors de la récupération du profil'
         );
-        return { error: response.error?.message };
+        return { success: false, error: response.error?.message };
       }
 
       // Mise à jour du store
@@ -408,15 +397,42 @@ export function useAuth(): UseAuthReturn {
         store.setUser(response.data);
       }
 
-      return { data: response.data };
+      return { success: true, data: response.data };
     } catch (err) {
-      const message = err instanceof Error ? err.message : "Erreur inconnue";
+      const message = err instanceof Error ? err.message : 'Erreur inconnue';
       setError(message);
-      return { error: message };
+      return { success: false, error: message };
     } finally {
       setIsLoading(false);
     }
   }, [store, clearError]);
+
+  const logoutAll = useCallback(async (): Promise<MutationResult<void>> => {
+    setIsLoading(true);
+    clearError();
+
+    try {
+      // Appel API pour déconnecter toutes les sessions SAUF l'admin
+      const response = await authService.logoutAll();
+
+      if (!response.success) {
+        setError(response.error?.message || 'Erreur de déconnexion globale');
+        return { success: false, error: response.error?.message };
+      }
+
+      // Nettoyage du store pour l'admin (rafraîchir les données si nécessaire)
+      // Mais on ne déconnecte PAS l'admin lui-même
+      // store.clearAuth() est retiré pour garder l'admin connecté
+
+      return { success: true };
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Erreur inconnue';
+      setError(message);
+      return { success: false, error: message };
+    } finally {
+      setIsLoading(false);
+    }
+  }, [clearError]);
 
   // -------------------------------------------------------------------------
   // Utilitaires
@@ -433,6 +449,7 @@ export function useAuth(): UseAuthReturn {
     login,
     register,
     logout,
+    logoutAll,
     refreshToken,
     forgotPassword,
     resetPassword,
@@ -454,19 +471,19 @@ export function usePermissions() {
     (role: string) => {
       return user?.role === role;
     },
-    [user],
+    [user]
   );
 
   const hasAnyRole = useCallback(
     (roles: string[]) => {
       return user ? roles.includes(user.role) : false;
     },
-    [user],
+    [user]
   );
 
-  const isAdmin = user?.role === "ADMIN";
-  const isManager = user?.role === "MANAGER";
-  const isClient = user?.role === "CLIENT";
+  const isAdmin = user?.role === 'ADMIN';
+  const isManager = user?.role === 'MANAGER';
+  const isClient = user?.role === 'CLIENT';
 
   const canManageUsers = isAdmin;
   const canViewAnalytics = isAdmin || isManager;

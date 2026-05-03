@@ -1,7 +1,7 @@
 import { Injectable, Logger, UnauthorizedException } from '@nestjs/common';
-import { PrismaService } from '../database/prisma.service';
+import { PrismaService } from '@/database/prisma.service';
 import { RefreshToken, RevocationReason } from '@prisma/client';
-import { AuthConstants } from '../common/constants/auth.constants';
+import { AuthConstants } from '@/common/constants/auth.constants';
 
 interface CreateRefreshTokenData {
   userId: string;

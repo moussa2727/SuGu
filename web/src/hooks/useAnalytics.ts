@@ -2,11 +2,10 @@
  * Hook de gestion des analytics/statistiques
  * Intégration avec Zustand store et validation Zod
  */
-
-import { useCallback, useState } from "react";
-import { analyticsService } from "@/src/services/analytics.service";
-import { useAnalyticsStore } from "@/src/stores/analyticsStore";
-import { useAuthStore } from "@/src/stores/authStore";
+import { useCallback, useState } from 'react';
+import { analyticsService } from '@/src/services/analytics.service';
+import { useAnalyticsStore } from '@/src/stores/analyticsStore';
+import { useAuthStore } from '@/src/stores/authStore';
 import {
   DashboardStats,
   SalesReport,
@@ -14,22 +13,27 @@ import {
   ManagerStats,
   SalesReportQuery,
   TopProductsQuery,
-} from "@/src/types/analytics.types";
+  ManagerDashboardStats,
+  ManagerDashboardQuery,
+  RevenueCalculation,
+  ExportManagerDataRequest,
+  ExportManagerDataResponse,
+} from '@/src/types/analytics.types';
 import {
   salesReportQuerySchema,
   topProductsQuerySchema,
-} from "@/src/validators/analytics";
-import { ZodError } from "zod";
+} from '@/src/validators/analytics';
+import { ZodError } from 'zod';
 
 // ============================================================================
 // Helper pour formater les erreurs Zod
 // ============================================================================
 
 function formatZodErrors(
-  error: ZodError,
+  error: ZodError
 ): Array<{ path: string; message: string }> {
-  return error.issues.map((issue) => ({
-    path: issue.path.join("."),
+  return error.issues.map(issue => ({
+    path: issue.path.join('.'),
     message: issue.message,
   }));
 }
@@ -51,8 +55,8 @@ export function useAnalytics() {
   const [error, setError] = useState<string | null>(null);
 
   const isAuthenticated = !!user;
-  const isAdmin = user?.role === "ADMIN";
-  const isManager = user?.role === "MANAGER";
+  const isAdmin = user?.role === 'ADMIN';
+  const isManager = user?.role === 'MANAGER';
   const canViewAnalytics = isAdmin || isManager;
 
   const clearError = useCallback(() => {
@@ -66,7 +70,7 @@ export function useAnalytics() {
     MutationResult<DashboardStats>
   > => {
     if (!canViewAnalytics) {
-      return { error: "Accès réservé aux administrateurs et gestionnaires" };
+      return { error: 'Accès réservé aux administrateurs et gestionnaires' };
     }
 
     setIsLoading(true);
@@ -76,7 +80,7 @@ export function useAnalytics() {
       const response = await analyticsService.getDashboardStats();
 
       if (!response.success) {
-        setError(response.error?.message || "Erreur lors de la récupération");
+        setError(response.error?.message || 'Erreur lors de la récupération');
         return { error: response.error?.message };
       }
 
@@ -86,7 +90,7 @@ export function useAnalytics() {
 
       return { data: response.data };
     } catch (err) {
-      const message = err instanceof Error ? err.message : "Erreur inconnue";
+      const message = err instanceof Error ? err.message : 'Erreur inconnue';
       setError(message);
       return { error: message };
     } finally {
@@ -99,10 +103,10 @@ export function useAnalytics() {
   // -------------------------------------------------------------------------
   const getSalesReport = useCallback(
     async (
-      query?: SalesReportQuery,
+      query?: SalesReportQuery
     ): Promise<MutationResult<SalesReport[]>> => {
       if (!canViewAnalytics) {
-        return { error: "Accès réservé aux administrateurs et gestionnaires" };
+        return { error: 'Accès réservé aux administrateurs et gestionnaires' };
       }
 
       setIsLoading(true);
@@ -113,17 +117,17 @@ export function useAnalytics() {
 
         if (!validationResult.success) {
           return {
-            error: "Paramètres de requête invalides",
+            error: 'Paramètres de requête invalides',
             validationErrors: formatZodErrors(validationResult.error),
           };
         }
 
         const response = await analyticsService.getSalesReport(
-          validationResult.data,
+          validationResult.data
         );
 
         if (!response.success) {
-          setError(response.error?.message || "Erreur lors de la récupération");
+          setError(response.error?.message || 'Erreur lors de la récupération');
           return { error: response.error?.message };
         }
 
@@ -133,14 +137,14 @@ export function useAnalytics() {
 
         return { data: response.data };
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Erreur inconnue";
+        const message = err instanceof Error ? err.message : 'Erreur inconnue';
         setError(message);
         return { error: message };
       } finally {
         setIsLoading(false);
       }
     },
-    [canViewAnalytics, store, clearError],
+    [canViewAnalytics, store, clearError]
   );
 
   // -------------------------------------------------------------------------
@@ -149,7 +153,7 @@ export function useAnalytics() {
   const getTopProducts = useCallback(
     async (query?: TopProductsQuery): Promise<MutationResult<TopProduct[]>> => {
       if (!canViewAnalytics) {
-        return { error: "Accès réservé aux administrateurs et gestionnaires" };
+        return { error: 'Accès réservé aux administrateurs et gestionnaires' };
       }
 
       setIsLoading(true);
@@ -160,17 +164,17 @@ export function useAnalytics() {
 
         if (!validationResult.success) {
           return {
-            error: "Paramètres de requête invalides",
+            error: 'Paramètres de requête invalides',
             validationErrors: formatZodErrors(validationResult.error),
           };
         }
 
         const response = await analyticsService.getTopProducts(
-          validationResult.data,
+          validationResult.data
         );
 
         if (!response.success) {
-          setError(response.error?.message || "Erreur lors de la récupération");
+          setError(response.error?.message || 'Erreur lors de la récupération');
           return { error: response.error?.message };
         }
 
@@ -180,14 +184,14 @@ export function useAnalytics() {
 
         return { data: response.data };
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Erreur inconnue";
+        const message = err instanceof Error ? err.message : 'Erreur inconnue';
         setError(message);
         return { error: message };
       } finally {
         setIsLoading(false);
       }
     },
-    [canViewAnalytics, store, clearError],
+    [canViewAnalytics, store, clearError]
   );
 
   // -------------------------------------------------------------------------
@@ -197,7 +201,7 @@ export function useAnalytics() {
     MutationResult<ManagerStats[]>
   > => {
     if (!isAdmin) {
-      return { error: "Accès réservé aux administrateurs" };
+      return { error: 'Accès réservé aux administrateurs' };
     }
 
     setIsLoading(true);
@@ -207,7 +211,7 @@ export function useAnalytics() {
       const response = await analyticsService.getManagerStats();
 
       if (!response.success) {
-        setError(response.error?.message || "Erreur lors de la récupération");
+        setError(response.error?.message || 'Erreur lors de la récupération');
         return { error: response.error?.message };
       }
 
@@ -217,13 +221,123 @@ export function useAnalytics() {
 
       return { data: response.data };
     } catch (err) {
-      const message = err instanceof Error ? err.message : "Erreur inconnue";
+      const message = err instanceof Error ? err.message : 'Erreur inconnue';
       setError(message);
       return { error: message };
     } finally {
       setIsLoading(false);
     }
   }, [isAdmin, store, clearError]);
+
+  // -------------------------------------------------------------------------
+  // Récupérer le dashboard d'un manager spécifique
+  // -------------------------------------------------------------------------
+  const getManagerDashboard = useCallback(
+    async (
+      managerId: string,
+      query?: ManagerDashboardQuery
+    ): Promise<MutationResult<ManagerDashboardStats>> => {
+      if (!canViewAnalytics) {
+        return { error: 'Accès réservé aux administrateurs et gestionnaires' };
+      }
+
+      setIsLoading(true);
+      clearError();
+
+      try {
+        const response = await analyticsService.getManagerDashboard(
+          managerId,
+          query
+        );
+
+        if (!response.success) {
+          setError(response.error?.message || 'Erreur lors de la récupération');
+          return { error: response.error?.message };
+        }
+
+        return { data: response.data };
+      } catch (err) {
+        const message = err instanceof Error ? err.message : 'Erreur inconnue';
+        setError(message);
+        return { error: message };
+      } finally {
+        setIsLoading(false);
+      }
+    },
+    [canViewAnalytics, clearError]
+  );
+
+  // -------------------------------------------------------------------------
+  // Récupérer les calculs de revenus d'un manager
+  // -------------------------------------------------------------------------
+  const getRevenueCalculation = useCallback(
+    async (
+      managerId: string,
+      query?: ManagerDashboardQuery
+    ): Promise<MutationResult<RevenueCalculation>> => {
+      if (!canViewAnalytics) {
+        return { error: 'Accès réservé aux administrateurs et gestionnaires' };
+      }
+
+      setIsLoading(true);
+      clearError();
+
+      try {
+        const response = await analyticsService.getRevenueCalculation(
+          managerId,
+          query
+        );
+
+        if (!response.success) {
+          setError(response.error?.message || 'Erreur lors de la récupération');
+          return { error: response.error?.message };
+        }
+
+        return { data: response.data };
+      } catch (err) {
+        const message = err instanceof Error ? err.message : 'Erreur inconnue';
+        setError(message);
+        return { error: message };
+      } finally {
+        setIsLoading(false);
+      }
+    },
+    [canViewAnalytics, clearError]
+  );
+
+  // -------------------------------------------------------------------------
+  // Exporter les données d'un manager
+  // -------------------------------------------------------------------------
+  const exportManagerData = useCallback(
+    async (
+      data: ExportManagerDataRequest
+    ): Promise<MutationResult<ExportManagerDataResponse>> => {
+      if (!canViewAnalytics) {
+        return { error: 'Accès réservé aux administrateurs et gestionnaires' };
+      }
+
+      setIsLoading(true);
+      clearError();
+
+      try {
+        const response = await analyticsService.exportManagerData(data);
+
+        if (!response.success) {
+          setError(response.error?.message || "Erreur lors de l'export");
+          return { error: response.error?.message };
+        }
+
+        return { data: response.data };
+      } catch (err) {
+        const message = err instanceof Error ? err.message : 'Erreur inconnue';
+        setError(message);
+        return { error: message };
+      } finally {
+        setIsLoading(false);
+      }
+    },
+    [canViewAnalytics, clearError]
+  );
 
   // -------------------------------------------------------------------------
   // Rafraîchir toutes les données
@@ -242,7 +356,7 @@ export function useAnalytics() {
         ...(isAdmin ? [getManagerStats()] : []),
       ]);
     } catch (err) {
-      const message = err instanceof Error ? err.message : "Erreur inconnue";
+      const message = err instanceof Error ? err.message : 'Erreur inconnue';
       setError(message);
     } finally {
       setIsLoading(false);
@@ -278,6 +392,9 @@ export function useAnalytics() {
     getSalesReport,
     getTopProducts,
     getManagerStats,
+    getManagerDashboard,
+    getRevenueCalculation,
+    exportManagerData,
     refreshAll,
     clearError,
   };

@@ -3,7 +3,7 @@
  * Wrapper autour de localStorage/sessionStorage
  */
 
-const STORAGE_PREFIX = "sugu_";
+const STORAGE_PREFIX = 'sugu_';
 
 /**
  * Stocke une valeur dans localStorage
@@ -87,12 +87,12 @@ export function setSecureToken(token: string, remember: boolean = false): void {
     // Essayer d'utiliser les cookies d'abord (non implémenté ici, géré par auth.service)
     // Fallback sur localStorage ou sessionStorage
     if (remember) {
-      setLocalStorage("auth_token", token);
+      setLocalStorage('auth_token', token);
     } else {
-      setSessionStorage("auth_token", token);
+      setSessionStorage('auth_token', token);
     }
   } catch (error) {
-    console.error("Error saving secure token:", error);
+    console.error('Error saving secure token:', error);
   }
 }
 
@@ -101,34 +101,34 @@ export function setSecureToken(token: string, remember: boolean = false): void {
  */
 export function getSecureToken(): string | null {
   // Priorité à sessionStorage (session), puis localStorage (remember me)
-  const sessionToken = getSessionStorage<string | null>("auth_token", null);
+  const sessionToken = getSessionStorage<string | null>('auth_token', null);
   if (sessionToken) return sessionToken;
 
-  return getLocalStorage<string | null>("auth_token", null);
+  return getLocalStorage<string | null>('auth_token', null);
 }
 
 /**
  * Supprime tous les tokens
  */
 export function clearSecureTokens(): void {
-  removeLocalStorage("auth_token");
-  removeLocalStorage("refresh_token");
-  removeSessionStorage("auth_token");
-  removeSessionStorage("refresh_token");
+  removeLocalStorage('auth_token');
+  removeLocalStorage('refresh_token');
+  removeSessionStorage('auth_token');
+  removeSessionStorage('refresh_token');
 }
 
 /**
  * Stocke des préférences utilisateur
  */
 export function setUserPreferences(preferences: Record<string, unknown>): void {
-  setLocalStorage("user_preferences", preferences);
+  setLocalStorage('user_preferences', preferences);
 }
 
 /**
  * Récupère les préférences utilisateur
  */
 export function getUserPreferences(): Record<string, unknown> {
-  return getLocalStorage("user_preferences", {});
+  return getLocalStorage('user_preferences', {});
 }
 
 /**
@@ -136,7 +136,7 @@ export function getUserPreferences(): Record<string, unknown> {
  */
 export function isStorageAvailable(): boolean {
   try {
-    const test = "__storage_test__";
+    const test = '__storage_test__';
     localStorage.setItem(test, test);
     localStorage.removeItem(test);
     return true;
@@ -165,6 +165,6 @@ export function clearAllAppStorage(): void {
       }
     }
   } catch (error) {
-    console.error("Error clearing app storage:", error);
+    console.error('Error clearing app storage:', error);
   }
 }

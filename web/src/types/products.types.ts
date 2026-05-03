@@ -14,7 +14,19 @@ export interface Product {
   reference: string | null;
   description: string | null;
   price: number;
+
+  // Promotion
+  discount: number | null;
+  discountPrice: number | null;
+  discountStart: string | null;
+  discountEnd: string | null;
+
   photoUrl: string;
+
+  // Métadonnées images
+  photoPublicId: string | null;
+  photoMetadata: Record<string, unknown> | null;
+
   stockQuantity: number;
   lowStockThreshold: number;
   isOutOfStock: boolean;
@@ -28,6 +40,17 @@ export interface Product {
   managerName?: string;
   createdAt: string;
   updatedAt: string;
+
+  // Statut et audit
+  isDeleted: boolean;
+  activatedAt: string;
+  deactivatedAt: string | null;
+  deletedAt: string | null;
+  deactivatedBy: string | null;
+  createdBy: string;
+  updatedBy: string | null;
+  lastStockAlertAt: string | null;
+
   hasLowStock: boolean;
 }
 
@@ -38,7 +61,19 @@ export interface ProductResponse {
   reference: string | null;
   description: string | null;
   price: number;
+
+  // Promotion
+  discount: number | null;
+  discountPrice: number | null;
+  discountStart: string | null;
+  discountEnd: string | null;
+
   photoUrl: string;
+
+  // Métadonnées images
+  photoPublicId: string | null;
+  photoMetadata: Record<string, unknown> | null;
+
   stockQuantity: number;
   lowStockThreshold: number;
   isOutOfStock: boolean;
@@ -52,6 +87,17 @@ export interface ProductResponse {
   managerName?: string;
   createdAt: string;
   updatedAt: string;
+
+  // Statut et audit
+  isDeleted: boolean;
+  activatedAt: string;
+  deactivatedAt: string | null;
+  deletedAt: string | null;
+  deactivatedBy: string | null;
+  createdBy: string;
+  updatedBy: string | null;
+  lastStockAlertAt: string | null;
+
   hasLowStock: boolean;
 }
 
@@ -157,7 +203,7 @@ export interface ProductQuery {
   isActive?: boolean;
   lowStock?: boolean;
   sortBy?: string;
-  order?: "asc" | "desc";
+  order?: 'asc' | 'desc';
 }
 
 export interface SearchProductsQuery {
@@ -182,7 +228,7 @@ export interface ProductFilters {
   page?: number;
   limit?: number;
   sortBy?: string;
-  sortOrder?: "asc" | "desc";
+  sortOrder?: 'asc' | 'desc';
 }
 
 // ============================================================================

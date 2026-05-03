@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { z } from 'zod';
 
 /**
  * Schéma de validation pour la création de produits
@@ -7,44 +7,44 @@ import { z } from "zod";
 export const createProductSchema = z.object({
   name: z
     .string()
-    .min(2, "Le nom doit contenir entre 2 et 200 caractères")
-    .max(200, "Le nom doit contenir entre 2 et 200 caractères"),
+    .min(2, 'Le nom doit contenir entre 2 et 200 caractères')
+    .max(200, 'Le nom doit contenir entre 2 et 200 caractères'),
 
   slug: z
     .string()
     .regex(
       /^[a-z0-9]+(?:-[a-z0-9]+)*$/,
-      "Le slug doit être en kebab-case (ex: mon-produit)",
+      'Le slug doit être en kebab-case (ex: mon-produit)'
     )
     .optional(),
 
   reference: z
     .string()
-    .min(1, "La référence doit contenir au moins 1 caractère")
-    .max(100, "La référence ne peut pas dépasser 100 caractères")
+    .min(1, 'La référence doit contenir au moins 1 caractère')
+    .max(100, 'La référence ne peut pas dépasser 100 caractères')
     .optional(),
 
   description: z.string().optional(),
 
-  price: z.number().min(0, "Le prix ne peut pas être négatif"),
+  price: z.number().min(0.01, 'Le prix doit être supérieur à 0,01'),
 
-  photoUrl: z.string().url("La photo doit être une URL valide"),
+  photoUrl: z.string().url('La photo doit être une URL valide'),
 
   photoPublicId: z.string().optional(),
 
-  stockQuantity: z.number().min(0, "La quantité ne peut pas être négative"),
+  stockQuantity: z.number().min(0, 'La quantité ne peut pas être négative'),
 
   lowStockThreshold: z
     .number()
-    .min(0, "Le seuil ne peut pas être négatif")
+    .min(0, 'Le seuil ne peut pas être négatif')
     .optional(),
 
   discount: z
     .object({
       discount: z
         .number()
-        .min(0, "Le discount ne peut pas être négatif")
-        .max(100, "Le discount ne peut pas dépasser 100%")
+        .min(0, 'Le discount ne peut pas être négatif')
+        .max(100, 'Le discount ne peut pas dépasser 100%')
         .optional(),
       discountStart: z.string().optional(),
       discountEnd: z.string().optional(),
@@ -53,18 +53,18 @@ export const createProductSchema = z.object({
 
   discountPrice: z
     .number()
-    .min(0, "Le prix promotionnel ne peut pas être négatif")
+    .min(0, 'Le prix promotionnel ne peut pas être négatif')
     .optional(),
 
   discountStart: z.string().optional(),
 
   discountEnd: z.string().optional(),
 
-  categoryId: z.string().uuid("ID de catégorie invalide").optional(),
+  categoryId: z.string().uuid('ID de catégorie invalide').optional(),
 
-  tagIds: z.array(z.string().uuid("ID de tag invalide")).optional(),
+  tagIds: z.array(z.string().uuid('ID de tag invalide')).optional(),
 
-  managerProfileId: z.string().uuid("ID du manager invalide").optional(),
+  managerProfileId: z.string().uuid('ID du manager invalide').optional(),
 
   photoMetadata: z.record(z.string(), z.unknown()).optional(),
 });
@@ -79,54 +79,56 @@ export type CreateProductInput = z.infer<typeof createProductSchema>;
  * Basé sur le UpdateProductDto du backend - CORRESPONDANCE STRICTE
  */
 export const updateProductSchema = z.object({
-  id: z.string().uuid("ID de produit invalide"),
+  id: z.string().uuid('ID de produit invalide'),
 
   name: z
     .string()
-    .min(2, "Le nom doit contenir entre 2 et 200 caractères")
-    .max(200, "Le nom doit contenir entre 2 et 200 caractères")
+    .min(2, 'Le nom doit contenir entre 2 et 200 caractères')
+    .max(200, 'Le nom doit contenir entre 2 et 200 caractères')
     .optional(),
 
   slug: z
     .string()
     .regex(
       /^[a-z0-9]+(?:-[a-z0-9]+)*$/,
-      "Le slug doit être en kebab-case (ex: mon-produit)",
+      'Le slug doit être en kebab-case (ex: mon-produit)'
     )
     .optional(),
 
   reference: z
     .string()
-    .min(1, "La référence doit contenir au moins 1 caractère")
-    .max(100, "La référence ne peut pas dépasser 100 caractères")
+    .min(1, 'La référence doit contenir au moins 1 caractère')
+    .max(100, 'La référence ne peut pas dépasser 100 caractères')
     .optional(),
 
   description: z.string().optional(),
 
-  price: z.number().min(0, "Le prix ne peut pas être négatif").optional(),
+  price: z.number().min(0.01, 'Le prix doit être supérieur à 0,01').optional(),
 
-  photoUrl: z.string().url("La photo doit être une URL valide").optional(),
+  photoUrl: z.string().url('La photo doit être une URL valide').optional(),
 
   photoPublicId: z.string().optional(),
 
   stockQuantity: z
     .number()
-    .min(0, "La quantité ne peut pas être négative")
+    .min(0, 'La quantité ne peut pas être négative')
     .optional(),
 
   lowStockThreshold: z
     .number()
-    .min(0, "Le seuil ne peut pas être négatif")
+    .min(0, 'Le seuil ne peut pas être négatif')
     .optional(),
 
   discountPrice: z
     .number()
-    .min(0, "Le prix promotionnel ne peut pas être négatif")
+    .min(0, 'Le prix promotionnel ne peut pas être négatif')
     .optional(),
 
   discountStart: z.string().optional(),
 
   discountEnd: z.string().optional(),
+
+  isActive: z.boolean().optional(),
 });
 
 /**
@@ -142,12 +144,12 @@ export const productQuerySchema = z.object({
   page: z.coerce.number().min(1).default(1).optional(),
   limit: z.coerce.number().min(1).max(100).default(10).optional(),
   search: z.string().optional(),
-  categoryId: z.string().uuid("ID de catégorie invalide").optional(),
-  managerId: z.string().uuid("ID de manager invalide").optional(),
+  categoryId: z.string().uuid('ID de catégorie invalide').optional(),
+  managerId: z.string().uuid('ID de manager invalide').optional(),
   isActive: z.coerce.boolean().optional(),
   lowStock: z.coerce.boolean().optional(),
-  sortBy: z.string().default("createdAt").optional(),
-  order: z.enum(["asc", "desc"]).default("desc").optional(),
+  sortBy: z.string().default('createdAt').optional(),
+  order: z.enum(['asc', 'desc']).default('desc').optional(),
 });
 
 /**
@@ -160,7 +162,7 @@ export type ProductQueryInput = z.infer<typeof productQuerySchema>;
  * Basé sur le UpdateStockDto du backend - CORRESPONDANCE STRICTE
  */
 export const updateStockSchema = z.object({
-  quantity: z.number().min(0, "La quantité ne peut pas être négative"),
+  quantity: z.number().min(0, 'La quantité ne peut pas être négative'),
 
   reason: z.string().optional(),
 });

@@ -1,5 +1,5 @@
-import { z } from "zod";
-import { OrderResponse } from "@/src/types/orders.types";
+import { OrderResponse } from '@/src/types/orders.types';
+import { z } from 'zod';
 
 /**
  * Schéma pour rejoindre une room d'entreprise
@@ -24,7 +24,7 @@ export const joinAdminRoomSchema = z.object({});
  * Basé sur la méthode getCompanySales du OrdersGateway
  */
 export const getCompanySalesSchema = z.object({
-  managerProfileId: z.string().uuid("ID du manager invalide").optional(),
+  managerProfileId: z.string().uuid('ID du manager invalide').optional(),
   companySlug: z.string().optional(),
 });
 
@@ -42,10 +42,10 @@ export type GetCompanySalesInput = z.infer<typeof getCompanySalesSchema>;
  */
 export interface RealTimeSaleEvent {
   type:
-    | "NEW_ORDER"
-    | "ORDER_STATUS_UPDATE"
-    | "PAYMENT_CONFIRMED"
-    | "PRODUCT_SOLD";
+    | 'NEW_ORDER'
+    | 'ORDER_STATUS_UPDATE'
+    | 'PAYMENT_CONFIRMED'
+    | 'PRODUCT_SOLD';
   orderId: string;
   orderNumber: string;
   items: Array<{

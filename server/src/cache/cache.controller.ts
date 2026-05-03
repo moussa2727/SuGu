@@ -7,14 +7,21 @@ import {
   Query,
   HttpCode,
   HttpStatus,
+  UseGuards,
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse, ApiQuery } from '@nestjs/swagger';
 import { RedisService } from './redis.service';
 import { CircuitBreakerService } from './circuit-breaker.service';
 import { CacheWarmingService } from './cache-warming.service';
+import { JwtAuthGuard } from '@/common/guards/jwt-auth.guard';
+import { RolesGuard } from '@/common/guards/roles.guard';
+import { Roles } from '@/common/decorators/roles.decorator';
+import { UserRole } from '@prisma/client';
 
 @ApiTags('Cache Management')
-@Controller('cache')
+@UseGuards(JwtAuthGuard, RolesGuard)
+@Roles(UserRole.ADMIN)
+@Controller('admin/cache')
 export class CacheController {
   constructor(
     private readonly redis: RedisService,
@@ -55,7 +62,7 @@ export class CacheController {
   @ApiResponse({ status: 200, description: 'Circuit réinitialisé' })
   @HttpCode(HttpStatus.OK)
   resetCircuit(@Query('key') key: string) {
-    this.circuit.forceClose(key);
+    void this.circuit.forceClose(key);
     return {
       message: `Circuit ${key} réinitialisé`,
       timestamp: new Date(),
@@ -68,7 +75,7 @@ export class CacheController {
   @ApiResponse({ status: 200, description: 'Circuit ouvert' })
   @HttpCode(HttpStatus.OK)
   openCircuit(@Query('key') key: string) {
-    this.circuit.forceOpen(key);
+    void this.circuit.forceOpen(key);
     return {
       message: `Circuit ${key} ouvert forcément`,
       timestamp: new Date(),
@@ -255,7 +262,7 @@ export class CacheController {
     const allCircuits = this.circuit.getAllCircuits();
     for (const circuit of allCircuits) {
       if (circuit.state === 'OPEN' || circuit.state === 'HALF_OPEN') {
-        this.circuit.forceClose(circuit.key);
+        void this.circuit.forceClose(circuit.key);
       }
     }
 

@@ -67,7 +67,7 @@ export class CreateProductDto {
 
   @ApiProperty({ example: 1199.99, description: 'Prix du produit' })
   @IsNumber({}, { message: 'Le prix doit être un nombre' })
-  @Min(0, { message: 'Le prix ne peut pas être négatif' })
+  @Min(0.01, { message: 'Le prix doit être supérieur à 0' })
   price!: number;
 
   @ApiProperty({
@@ -124,10 +124,12 @@ export class CreateProductDto {
   @IsString()
   discountEnd?: string;
 
-  @ApiPropertyOptional({ example: 'cat-uuid', description: 'ID catégorie' })
-  @IsOptional()
+  @ApiProperty({
+    example: 'cat-uuid',
+    description: 'ID catégorie (obligatoire)',
+  })
   @IsUUID()
-  categoryId?: string;
+  categoryId!: string;
 
   @ApiPropertyOptional({
     example: ['tag-uuid-1', 'tag-uuid-2'],

@@ -1,0 +1,98 @@
+company-workflows:
+  version: 1.0
+  description: Workflow complet ADMIN / MANAGER / CLIENT avec règles de désactivation, temps réel et contrôle d'accès
+
+  roles:
+    ADMIN:
+      caracteristiques:
+        - L'admin est unique dans tout le système
+        - Il a accès à l'ensemble des fonctionnalités d'administration système
+        - Il gère les utilisateurs
+        - Il gère les companies
+        - Il gère les managers
+        - Il peut consulter toutes les commandes
+        - Il peut gérer toutes les commandes
+        - Il peut modifier les statuts de commande
+        - Il peut modifier les statuts de paiement
+        - Il accède aux statistiques globales
+        - Il ne crée pas de produits
+        - Il ne gère pas de stock
+        - Il ne passe pas de commandes
+        - Un admin ne peut pas se désactiver lui-même
+
+    MANAGER:
+      caracteristiques:
+        - Le manager crée sa company
+        - Le manager associe ses produits à sa company
+        - Ses produits sont liés à la fois à son profil manager et à sa company
+        - Il gère le stock de ses propres produits
+        - Il ne voit que les commandes contenant ses propres produits
+        - Dans ces commandes, il ne voit que les articles qui lui appartiennent
+        - Un manager ne peut pas désactiver son propre compte utilisateur
+        - Un manager ne peut pas désactiver sa propre company
+
+    CLIENT:
+      caracteristiques:
+        - Le client navigue dans le catalogue
+        - Le client gère son panier
+        - Le client passe des commandes
+        - Il ne voit que ses propres commandes
+
+  desactivation_cascade:
+    regle_generale:
+      - Les entités désactivées disparaissent des récupérations par défaut de l'ensemble du système
+      - Cette règle s'applique y compris pour l'admin
+
+    cas_desactivation_manager_par_admin:
+      declencheur: L'admin désactive un manager
+      consequences:
+        - Le compte du manager est désactivé
+        - La company du manager est désactivée
+        - Tous les produits liés à cette company sont désactivés
+
+    cas_desactivation_company_par_admin:
+      declencheur: L'admin désactive une company
+      consequences:
+        - Le manager propriétaire de cette company est désactivé
+        - Tous les produits liés à cette company sont désactivés
+
+  temps_reel:
+    description: Chaque mutation significative est diffusée en temps réel via WebSocket
+    evenements_concerning:
+      - Désactivation
+      - Changement de statut de commande
+      - Ajout ou modification de produit
+      - Mouvement de stock
+    regles_diffusion:
+      - Les managers reçoivent uniquement les événements liés à leur company
+      - L'admin reçoit tous les événements système
+
+  guards_et_controle_acces:
+    protection_routes:
+      - Chaque route est protégée par le guard approprié au rôle requis
+    operations_sensibles:
+      - Une vérification explicite empêche un utilisateur d'agir sur son propre compte pour se désactiver
+    ressources_manager:
+      - Un manager ne peut agir que sur les ressources qui lui appartiennent
+    transitions_statut_commande:
+      - Les transitions sont validées selon un workflow strict
+      - Aucune transition invalide n'est acceptée
+
+  contraintes_generales:
+    - Pas de code répétitif
+    - Pas de nouvelles méthodes, fichiers ou fonctions créés pour rien
+    - La logique doit être claire, explicite et non ambiguë
+    - Chaque contrainte listée doit être implémentée concrètement, pas implicitement supposée
+
+  solid_dry_principles:
+    SOLID:
+      single_responsibility: Chaque composant a une responsabilité unique
+      open_closed: Ouvert à l'extension, fermé à la modification
+      liskov_substitution: Les sous-types sont substituables à leurs types de base
+      interface_segregation: Des interfaces spécifiques plutôt qu'une interface générale
+      dependency_inversion: Dépendre d'abstractions, pas de concrétions
+    DRY:
+      - La logique de désactivation cascade est unique et réutilisée
+      - La vérification d'appartenance des ressources est centralisée
+      - Le filtrage par rôle est implémenté une seule fois
+      - Les règles de visibilité sont définies dans un seul endroit

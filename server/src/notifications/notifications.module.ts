@@ -1,7 +1,7 @@
 import { Module, Global } from '@nestjs/common';
-import { NotificationsController } from './notifications.controller';
-import { NotificationsService } from './notifications.service';
-import { PrismaModule } from '../database/prisma.module';
+import { NotificationsController } from '@/notifications/notifications.controller';
+import { NotificationsService } from '@/notifications/notifications.service';
+import { PrismaModule } from '@/database/prisma.module';
 
 @Global()
 @Module({

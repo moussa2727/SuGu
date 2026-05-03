@@ -1,10 +1,5 @@
-import { ForgotPasswordForm } from "../../../src/components/auth/ForgotPasswordForm";
-import { AuthProvider } from "../../../src/contexts/AuthContext";
+import { ForgotPasswordForm } from '@/src/components/auth/ForgotPasswordForm';
 
 export default function MotDePasseOublie() {
-  return (
-    <AuthProvider>
-      <ForgotPasswordForm />
-    </AuthProvider>
-  );
+  return <ForgotPasswordForm />;
 }

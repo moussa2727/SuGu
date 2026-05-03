@@ -3,9 +3,9 @@
  */
 
 export enum UserRole {
-  CLIENT = "CLIENT",
-  ADMIN = "ADMIN",
-  MANAGER = "MANAGER",
+  CLIENT = 'CLIENT',
+  ADMIN = 'ADMIN',
+  MANAGER = 'MANAGER',
 }
 
 export interface User {
@@ -42,7 +42,7 @@ export interface AuthState {
 export interface LoginCredentials {
   email: string;
   password: string;
-  rememberMe?: boolean;
+  remember_me?: boolean;
 }
 
 export interface RegisterData {
@@ -53,7 +53,15 @@ export interface RegisterData {
   password: string;
   confirmPassword: string;
   acceptTerms: boolean;
-  acceptMarketing?: boolean;
+}
+
+// Données envoyées au backend (sans champs frontend-only)
+export interface RegisterApiData {
+  firstName: string;
+  lastName: string;
+  email: string;
+  phone: string;
+  password: string;
 }
 
 export interface ForgotPasswordData {
@@ -75,23 +83,13 @@ export interface ChangePasswordData {
 export interface UpdateProfileData {
   firstName?: string;
   lastName?: string;
-  email?: string;
   phone?: string;
-  emailNotifications?: boolean;
-  smsNotifications?: boolean;
-  pushNotifications?: boolean;
-  bio?: string;
-  website?: string;
-  location?: string;
-  socialLinks?: {
-    linkedin?: string;
-    twitter?: string;
-    github?: string;
-    facebook?: string;
-    instagram?: string;
-  };
-  language?: "fr" | "en" | "es" | "de" | "it" | "pt";
-  timezone?: string;
+  password?: string;
+}
+
+export interface UpdateRoleData {
+  role: UserRole;
+  reason?: string;
 }
 
 export interface AuthResponse {
@@ -137,7 +135,7 @@ export interface TokenPayload {
  * Correspondance stricte avec AccessTokenPayload du backend
  */
 export interface AccessTokenPayload extends TokenPayload {
-  type: "access";
+  type: 'access';
 }
 
 /**
@@ -145,7 +143,7 @@ export interface AccessTokenPayload extends TokenPayload {
  * Correspondance stricte avec RefreshTokenPayload du backend
  */
 export interface RefreshTokenPayload extends TokenPayload {
-  type: "refresh";
+  type: 'refresh';
 }
 
 /**

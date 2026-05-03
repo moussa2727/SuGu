@@ -20,7 +20,7 @@ export const baseTemplate = (data: BaseTemplateData): string => {
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>${data.title || 'LogiTrack'}</title>
+  <title>${data.title || 'SuGu'}</title>
   <style>
     @charset "UTF-8";
     * {
@@ -35,17 +35,17 @@ export const baseTemplate = (data: BaseTemplateData): string => {
   </style>
 </head>
 <body>
-  <div class="watermark">LOGITRACK</div>
+  <div class="watermark">SuGu</div>
   <div style="background:white;border-radius:8px;overflow:hidden;box-shadow:0 2px 10px rgba(0,0,0,0.1);border:1px solid #e5e7eb;">
     <div style="background:#17a2b8;color:white;padding:30px 20px;text-align:center;">
-      <h1 style="color:#17a2b8;margin:0;font-size:24px;font-weight:600;">LogiTrack</h1>
+      <h1 style="color:#17a2b8;margin:0;font-size:24px;font-weight:600;">SuGu</h1>
     </div>
     <div style="padding:30px 20px;background:white;">
       ${data.content}
       ${ctaSection}
       <div style="text-align:center;margin-top:30px;padding-top:20px;border-top:1px solid #e5e7eb;color:#666;font-size:12px;">
         <p style="margin:0;">Généré le ${new Date().toLocaleDateString('fr-FR')} à ${new Date().toLocaleTimeString('fr-FR')}</p>
-        <p style="margin:0;">Cordialement,<br><strong>L'équipe LogiTrack</strong></p>
+        <p style="margin:0;">Cordialement,<br><strong>L'équipe SuGu</strong></p>
       </div>
     </div>
   </div>

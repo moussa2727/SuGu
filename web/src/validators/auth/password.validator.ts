@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { z } from 'zod';
 
 // Regex mot de passe identique au backend
 const PASSWORD_REGEX =
@@ -9,7 +9,7 @@ const PASSWORD_REGEX =
  * Basé sur le ForgotPasswordDto du backend - CORRESPONDANCE STRICTE
  */
 export const forgotPasswordSchema = z.object({
-  email: z.string().email("Email invalide").min(1, "L'email est requis"),
+  email: z.string().email('Email invalide').min(1, "L'email est requis"),
 });
 
 /**
@@ -23,21 +23,21 @@ export type ForgotPasswordInput = z.infer<typeof forgotPasswordSchema>;
  */
 export const resetPasswordSchema = z
   .object({
-    token: z.string().min(1, "Le token est requis"),
+    token: z.string().min(1, 'Le token est requis'),
 
     new_password: z
       .string()
-      .min(8, "Le mot de passe doit contenir au moins 8 caractères")
+      .min(8, 'Le mot de passe doit contenir au moins 8 caractères')
       .regex(
         PASSWORD_REGEX,
-        "Le mot de passe doit contenir au moins une majuscule, une minuscule, un chiffre et un caractère spécial",
+        'Le mot de passe doit contenir au moins une majuscule, une minuscule, un chiffre et un caractère spécial'
       ),
 
     confirmNewPassword: z.string(),
   })
-  .refine((data) => data.new_password === data.confirmNewPassword, {
-    message: "Les mots de passe ne correspondent pas",
-    path: ["confirmNewPassword"],
+  .refine(data => data.new_password === data.confirmNewPassword, {
+    message: 'Les mots de passe ne correspondent pas',
+    path: ['confirmNewPassword'],
   });
 
 /**

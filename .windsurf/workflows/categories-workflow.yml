@@ -1,0 +1,140 @@
+categories-workflow:
+  version: 1.1
+  description: Workflow optimal des catégories globales gérées par ADMIN et utilisées par MANAGERS
+
+  gestion_categories:
+    mode_global:
+      description: Les catégories sont globales et partagées par tous les managers
+      proprietaire_unique: Seul l'admin peut créer, modifier et supprimer les catégories
+      objectif: Garantir la cohérence et éviter les conflits de noms
+
+  roles_et_permissions:
+    ADMIN:
+      creation:
+        - Peut créer de nouvelles catégories
+        - Définit le nom, slug et hiérarchie
+      modification:
+        - Peut modifier toutes les catégories existantes
+        - Peut réorganiser l'arborescence
+      suppression:
+        - Suppression définitive (pas de soft delete)
+        - Les produits associés sont déplacés vers la catégorie parente
+        - Si catégorie racine sans parent et contient des produits, suppression bloquée
+        - Les sous-catégories sont remontées au niveau du parent de la catégorie supprimée
+      ordonnancement:
+        - Définit un ordre d'affichage manuel par catégorie
+        - Si aucun ordre manuel défini, tri automatique par nombre de produits actifs décroissant
+        - Dès qu'un ordre manuel est défini sur un niveau, il prend le dessus sur le tri automatique pour tout ce niveau
+      controle_total:
+        - Contrôle exclusif de la taxonomie globale
+        - Définit les standards pour tous les managers
+
+    MANAGER:
+      lecture_seule:
+        - Peut lire toutes les catégories y compris inactives pour consultation
+        - Peut naviguer dans l'arborescence complète
+      association_produits:
+        - Sélectionne une catégorie existante pour chaque produit
+        - Ne peut pas créer de nouvelles catégories
+        - Ne peut pas modifier les catégories
+        - Ne peut pas supprimer les catégories
+        - Doit choisir dans la liste prédéfinie par l'admin
+
+    CLIENT:
+      navigation:
+        - Accès public aux catégories actives uniquement
+        - Navigation par catégorie pour filtrer les produits
+        - Accès à l'arborescence complète des catégories actives
+
+  structure_des_categories:
+    caracteristiques:
+      globales: Partagées par tous les managers du système
+      hierarchiques: Structure arborescente de profondeur illimitée
+      uniques: Noms et slugs uniques au niveau global
+      actives: Seules les catégories actives sont visibles publiquement
+      simples: Pas de métadonnées visuelles
+
+    champs:
+      name: Nom unique global
+      slug: Slug unique global pour les URLs
+      parentId: Référence à la catégorie parente (null si racine)
+      sortOrder: Ordre d'affichage manuel défini par l'admin
+      isActive: Statut actif/inactif
+      categoryPath: Chemin dénormalisé sur les produits pour optimiser le filtrage
+
+  regles_metier:
+    unicite_globale:
+      - Les noms de catégories sont uniques dans tout le système
+      - Les slugs sont uniques dans tout le système
+      - L'admin gère tout conflit potentiel
+
+    hierarchie:
+      - Profondeur illimitée
+      - Toute assignation de parent est validée pour éviter les cycles
+      - Une catégorie ne peut pas être assignée comme descendante d'elle-même
+      - La désactivation d'une catégorie désactive en cascade toutes ses sous-catégories
+
+    suppression:
+      cas_avec_produits:
+        - Les produits associés sont automatiquement déplacés vers la catégorie parente
+        - Si la catégorie est une racine sans parent, la suppression est bloquée tant qu'elle contient des produits
+      cas_avec_sous_categories:
+        - Les sous-catégories sont remontées au niveau du parent de la catégorie supprimée
+      type: Définitive — pas de soft delete — pour éviter les catégories fantômes
+
+    ordonnancement:
+      par_defaut:
+        - Tri automatique par nombre de produits actifs décroissant
+        - Les catégories les plus fournies remontent naturellement
+      manuel:
+        - L'admin définit un ordre explicite via sortOrder
+        - Dès qu'un ordre manuel est défini sur au moins une catégorie d'un niveau, il prend le dessus sur le tri automatique pour tout ce niveau
+      priorite: Manuel > Automatique par produits actifs
+
+    visibilite:
+      public: Catégories actives uniquement
+      manager: Toutes les catégories y compris inactives pour l'association produits
+      client: Catégories actives uniquement
+
+  workflow_creation:
+    admin:
+      1. Crée la catégorie avec nom et slug uniques
+      2. Définit la hiérarchie (parent optionnel)
+      3. Définit l'ordre d'affichage (optionnel — tri automatique si absent)
+      4. Active la catégorie pour la rendre publique
+
+  workflow_suppression:
+    admin:
+      1. Vérifie si la catégorie contient des produits
+      2a. Si oui et catégorie a un parent — déplace les produits vers le parent
+      2b. Si oui et catégorie est racine — bloque la suppression
+      3. Remonte les sous-catégories au niveau du parent de la catégorie supprimée
+      4. Supprime définitivement la catégorie
+      5. Recalcule le tri automatique du niveau concerné
+      6. Diffuse la mise à jour via WebSocket
+
+  workflow_association_manager:
+    manager:
+      1. Consulte la liste complète des catégories disponibles
+      2. Sélectionne la catégorie appropriée pour son produit
+      3. Associe la catégorie lors de la création ou modification du produit
+
+  implementation_technique:
+    securite:
+      - Guards de rôle sur chaque endpoint
+      - Validation anti-cycle avant toute assignation de parent
+      - Blocage suppression si catégorie racine avec produits
+
+    performance:
+      - categoryPath dénormalisé sur les produits pour le filtrage
+      - Cache de l'arbre des catégories invalidé à chaque mutation
+      - Index optimisés sur parentId et sortOrder
+
+    temps_reel:
+      - Toute mutation de l'arbre diffusée via WebSocket à tous les utilisateurs connectés
+      - Recalcul automatique du tri après chaque suppression ou modification
+
+    coherence:
+      - Suppression définitive uniquement pour éviter les catégories fantômes
+      - Déplacement des produits en transaction atomique avec la suppression
+      - Remontée des sous-catégories en transaction atomique avec la suppression

@@ -1,8 +1,21 @@
-import { Injectable, Logger } from '@nestjs/common';
-import { PrismaService } from '../database/prisma.service';
-import { PaymentStatus } from '@prisma/client';
-import { RedisService } from '../cache/redis.service';
-import { QueueService } from '../queue/queue.service';
+// analytics.service.ts - Version compatible avec le schéma Prisma existant
+// (sans status, dueDate, proofUrl sur Commission)
+
+import {
+  Injectable,
+  Logger,
+  ForbiddenException,
+  NotFoundException,
+} from '@nestjs/common';
+import { PrismaService } from '@/database/prisma.service';
+import {
+  PaymentStatus,
+  CartStatus,
+  NotificationStatus,
+  Prisma,
+} from '@prisma/client';
+import { RedisService } from '@/cache/redis.service';
+import { QueueService } from '@/queue/queue.service';
 
 export interface DashboardStats {
   users: {
@@ -10,24 +23,64 @@ export interface DashboardStats {
     active: number;
     newThisMonth: number;
     byRole: Record<string, number>;
+    loginRate: number;
+    retentionRate: number;
   };
   orders: {
     total: number;
     today: number;
     thisMonth: number;
     byStatus: Record<string, number>;
+    averageOrderValue: number;
+    conversionRate: number;
   };
   products: {
     total: number;
     active: number;
     lowStock: number;
     outOfStock: number;
+    topCategories: Record<string, number>;
+    averagePrice: number;
   };
   revenue: {
     today: number;
     thisMonth: number;
     thisYear: number;
     pending: number;
+    growthRate: number;
+  };
+  carts: {
+    total: number;
+    active: number;
+    abandoned: number;
+    conversionRate: number;
+    totalValue: number;
+  };
+  notifications: {
+    total: number;
+    sent: number;
+    pending: number;
+    failed: number;
+    readRate: number;
+  };
+  contacts: {
+    total: number;
+    pending: number;
+    responded: number;
+    responseRate: number;
+    avgResponseTime: number;
+  };
+  reviews: {
+    total: number;
+    averageRating: number;
+    ratingDistribution: Record<number, number>;
+    recentCount: number;
+  };
+  stock: {
+    totalValue: number;
+    alertsCount: number;
+    movementsToday: number;
+    criticalProducts: number;
   };
 }
 
@@ -36,6 +89,57 @@ export interface SalesReport {
   orders: number;
   revenue: number;
   averageOrderValue: number;
+}
+
+export interface ManagerDashboardStats {
+  revenue: {
+    total: number;
+    today: number;
+    thisMonth: number;
+    thisYear: number;
+  };
+  orders: {
+    total: number;
+    today: number;
+    thisMonth: number;
+    averageOrderValue: number;
+  };
+  conversion: {
+    cartToOrderRate: number;
+    totalCarts: number;
+    totalOrders: number;
+  };
+  topProducts: Array<{
+    id: string;
+    name: string;
+    totalSold: number;
+    revenue: number;
+  }>;
+  stock: {
+    totalValue: number;
+    lowStockCount: number;
+    criticalStockCount: number;
+    evolution: Array<{
+      date: string;
+      quantity: number;
+    }>;
+  };
+  satisfaction: {
+    averageRating: number;
+    totalRatings: number;
+    ratingDistribution: Record<number, number>;
+  };
+  commissions: {
+    total: number;
+    lastCommissionAmount: number;
+    lastCommissionPeriod: string;
+  };
+}
+
+export interface RevenueCalculation {
+  ca: number;
+  averageOrderValue: number;
+  conversionRate: number;
 }
 
 @Injectable()
@@ -60,100 +164,320 @@ export class AnalyticsService {
       return cachedStats;
     }
 
-    // Mettre en queue le calcul des stats en arrière-plan
-    await this.queueService.addCriticalJob(
-      {
-        type: 'DASHBOARD_STATS',
-        timestamp: new Date().toISOString(),
-        cacheKey,
-      },
-      1,
-    );
-
     const now = new Date();
-    const startOfToday = new Date(
+    const startOfDay = new Date(
       now.getFullYear(),
       now.getMonth(),
       now.getDate(),
     );
     const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+    const startOfYear = new Date(now.getFullYear(), 0, 1);
 
-    // Utilisateurs
-    const [totalUsers, activeUsers, newUsersThisMonth, usersByRole] =
+    // ==================== USERS ====================
+    const [
+      totalUsers,
+      activeUsers,
+      newUsersThisMonth,
+      usersByRole,
+      loginHistory,
+    ] = await Promise.all([
+      this.prisma.user.count({ where: { isDeleted: false } }),
+      this.prisma.user.count({ where: { isDeleted: false, isActive: true } }),
+      this.prisma.user.count({
+        where: {
+          isDeleted: false,
+          createdAt: { gte: startOfMonth },
+        },
+      }),
+      this.prisma.user.groupBy({
+        by: ['role'],
+        _count: { role: true },
+        where: { isDeleted: false },
+      }),
+      this.prisma.loginHistory.findMany({
+        where: { loginAt: { gte: startOfMonth } },
+      }),
+    ]);
+
+    const loginRate = activeUsers > 0 ? loginHistory.length / activeUsers : 0;
+    const retentionRate = totalUsers > 0 ? activeUsers / totalUsers : 0;
+
+    // ==================== ORDERS ====================
+    const [
+      totalOrders,
+      todayOrders,
+      monthOrders,
+      ordersByStatus,
+      orderRevenue,
+    ] = await Promise.all([
+      this.prisma.order.count({ where: { isDeleted: false } }),
+      this.prisma.order.count({
+        where: {
+          isDeleted: false,
+          createdAt: { gte: startOfDay },
+        },
+      }),
+      this.prisma.order.count({
+        where: {
+          isDeleted: false,
+          createdAt: { gte: startOfMonth },
+        },
+      }),
+      this.prisma.order.groupBy({
+        by: ['orderStatus'],
+        _count: { orderStatus: true },
+        where: { isDeleted: false },
+      }),
+      this.prisma.order.aggregate({
+        _sum: { totalAmount: true },
+        where: { isDeleted: false },
+      }),
+    ]);
+
+    const averageOrderValue =
+      totalOrders > 0 ? (orderRevenue._sum.totalAmount || 0) / totalOrders : 0;
+
+    // ==================== PRODUCTS ====================
+    const [
+      totalProducts,
+      activeProducts,
+      lowStock,
+      outOfStock,
+      productStats,
+      categories,
+    ] = await Promise.all([
+      this.prisma.product.count({ where: { isDeleted: false } }),
+      this.prisma.product.count({
+        where: { isDeleted: false, isActive: true },
+      }),
+      this.prisma.product.count({
+        where: {
+          isDeleted: false,
+          isActive: true,
+          stockQuantity: { lt: 10 },
+        },
+      }),
+      this.prisma.product.count({
+        where: {
+          isDeleted: false,
+          isActive: true,
+          stockQuantity: { lte: 0 },
+        },
+      }),
+      this.prisma.product.aggregate({
+        _avg: { price: true },
+        where: { isDeleted: false, isActive: true },
+      }),
+      this.prisma.category.findMany({
+        include: {
+          products: {
+            where: { isDeleted: false, isActive: true },
+          },
+        },
+      }),
+    ]);
+
+    const topCategories = categories
+      .filter((cat) => cat.products.length > 0)
+      .reduce(
+        (acc, cat) => {
+          acc[cat.name] = cat.products.length;
+          return acc;
+        },
+        {} as Record<string, number>,
+      );
+
+    // ==================== REVENUE ====================
+    const [
+      todayRevenue,
+      monthRevenue,
+      yearRevenue,
+      pendingRevenue,
+      lastMonthRevenue,
+    ] = await Promise.all([
+      this.prisma.order.aggregate({
+        _sum: { totalAmount: true },
+        where: {
+          isDeleted: false,
+          createdAt: { gte: startOfDay },
+        },
+      }),
+      this.prisma.order.aggregate({
+        _sum: { totalAmount: true },
+        where: {
+          isDeleted: false,
+          createdAt: { gte: startOfMonth },
+        },
+      }),
+      this.prisma.order.aggregate({
+        _sum: { totalAmount: true },
+        where: {
+          isDeleted: false,
+          createdAt: { gte: startOfYear },
+        },
+      }),
+      this.prisma.order.aggregate({
+        _sum: { totalAmount: true },
+        where: {
+          isDeleted: false,
+          orderStatus: 'PENDING',
+        },
+      }),
+      this.prisma.order.aggregate({
+        _sum: { totalAmount: true },
+        where: {
+          isDeleted: false,
+          createdAt: {
+            gte: new Date(now.getFullYear(), now.getMonth() - 1, 1),
+            lt: startOfMonth,
+          },
+        },
+      }),
+    ]);
+
+    const growthRate =
+      lastMonthRevenue._sum.totalAmount && lastMonthRevenue._sum.totalAmount > 0
+        ? (((monthRevenue._sum.totalAmount || 0) -
+            lastMonthRevenue._sum.totalAmount) /
+            lastMonthRevenue._sum.totalAmount) *
+          100
+        : 0;
+
+    // ==================== CARTS ====================
+    const [totalCarts, activeCarts, abandonedCarts, cartValue] =
       await Promise.all([
-        this.prisma.user.count(),
-        this.prisma.user.count({ where: { isActive: true, isDeleted: false } }),
-        this.prisma.user.count({ where: { createdAt: { gte: startOfMonth } } }),
-        this.prisma.user.groupBy({ by: ['role'], _count: { role: true } }),
+        this.prisma.cart.count(),
+        this.prisma.cart.count({
+          where: { status: CartStatus.ACTIVE },
+        }),
+        this.prisma.cart.count({
+          where: {
+            status: CartStatus.ACTIVE,
+            lastActivity: { lt: new Date(now.getTime() - 24 * 60 * 60 * 1000) },
+          },
+        }),
+        this.prisma.cart.aggregate({
+          _sum: { totalAmount: true },
+          where: { status: CartStatus.ACTIVE },
+        }),
       ]);
 
-    // Commandes
-    const [totalOrders, todayOrders, monthOrders, ordersByStatus] =
-      await Promise.all([
-        this.prisma.order.count(),
-        this.prisma.order.count({
-          where: { createdAt: { gte: startOfToday } },
-        }),
-        this.prisma.order.count({
-          where: { createdAt: { gte: startOfMonth } },
-        }),
-        this.prisma.order.groupBy({
-          by: ['orderStatus'],
-          _count: { orderStatus: true },
-        }),
-      ]);
+    // ==================== NOTIFICATIONS ====================
+    const [
+      totalNotifications,
+      sentNotifications,
+      pendingNotifications,
+      failedNotifications,
+      readNotifications,
+    ] = await Promise.all([
+      this.prisma.notification.count(),
+      this.prisma.notification.count({
+        where: { status: NotificationStatus.SENT },
+      }),
+      this.prisma.notification.count({
+        where: { status: NotificationStatus.PENDING },
+      }),
+      this.prisma.notification.count({
+        where: { status: NotificationStatus.FAILED },
+      }),
+      this.prisma.notification.count({
+        where: { isRead: true },
+      }),
+    ]);
 
-    // Produits
-    const [totalProducts, activeProducts, lowStock, outOfStock] =
+    // ==================== CONTACTS ====================
+    const [
+      totalContacts,
+      pendingContacts,
+      respondedContacts,
+      contactResponseTimes,
+    ] = await Promise.all([
+      this.prisma.contact.count({ where: { isDeleted: false } }),
+      this.prisma.contact.count({
+        where: { isDeleted: false, isRead: false },
+      }),
+      this.prisma.contact.count({
+        where: { isDeleted: false, isRead: true, adminResponse: { not: null } },
+      }),
+      this.prisma.contact.findMany({
+        where: {
+          isDeleted: false,
+          respondedAt: { not: null },
+        },
+        select: {
+          createdAt: true,
+          respondedAt: true,
+        },
+      }),
+    ]);
+
+    const avgResponseTime =
+      contactResponseTimes.length > 0
+        ? contactResponseTimes.reduce((sum, contact) => {
+            const responseTime =
+              contact.respondedAt!.getTime() - contact.createdAt.getTime();
+            return sum + responseTime;
+          }, 0) /
+          contactResponseTimes.length /
+          (1000 * 60 * 60)
+        : 0;
+
+    // ==================== REVIEWS ====================
+    const [totalReviews, reviewStats, recentReviews] = await Promise.all([
+      this.prisma.review.count(),
+      this.prisma.review.aggregate({
+        _avg: { rating: true },
+        where: { isVisible: true },
+      }),
+      this.prisma.review.count({
+        where: {
+          isVisible: true,
+          createdAt: { gte: new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000) },
+        },
+      }),
+    ]);
+
+    const ratingDistribution = await this.prisma.review
+      .groupBy({
+        by: ['rating'],
+        _count: { rating: true },
+        where: { isVisible: true },
+      })
+      .then((results) =>
+        results.reduce(
+          (acc, item) => {
+            acc[item.rating] = item._count.rating;
+            return acc;
+          },
+          {} as Record<number, number>,
+        ),
+      );
+
+    // ==================== STOCK ====================
+    const [stockValue, stockAlerts, stockMovements, criticalStock] =
       await Promise.all([
-        this.prisma.product.count(),
-        this.prisma.product.count({
-          where: { isActive: true, isDeleted: false },
+        this.prisma.product.aggregate({
+          _sum: { stockQuantity: true },
+          where: { isDeleted: false, isActive: true },
+        }),
+        this.prisma.stockAlert.count({
+          where: { isResolved: false },
+        }),
+        this.prisma.stockMovement.count({
+          where: {
+            createdAt: { gte: startOfDay },
+          },
         }),
         this.prisma.product.count({
           where: {
-            isActive: true,
             isDeleted: false,
-            stockQuantity: {
-              lte: this.prisma.product.fields.lowStockThreshold,
-            },
-            isOutOfStock: false,
+            isActive: true,
+            stockQuantity: { lte: 5 },
           },
-        }),
-        this.prisma.product.count({ where: { isOutOfStock: true } }),
-      ]);
-
-    // Revenus
-    const [todayRevenue, monthRevenue, yearRevenue, pendingRevenue] =
-      await Promise.all([
-        this.prisma.order.aggregate({
-          where: {
-            createdAt: { gte: startOfToday },
-            paymentStatus: PaymentStatus.PAID,
-          },
-          _sum: { totalAmount: true },
-        }),
-        this.prisma.order.aggregate({
-          where: {
-            createdAt: { gte: startOfMonth },
-            paymentStatus: PaymentStatus.PAID,
-          },
-          _sum: { totalAmount: true },
-        }),
-        this.prisma.order.aggregate({
-          where: {
-            createdAt: { gte: new Date(now.getFullYear(), 0, 1) },
-            paymentStatus: PaymentStatus.PAID,
-          },
-          _sum: { totalAmount: true },
-        }),
-        this.prisma.order.aggregate({
-          where: { paymentStatus: PaymentStatus.PENDING },
-          _sum: { totalAmount: true },
         }),
       ]);
 
-    return {
+    const stats: DashboardStats = {
       users: {
         total: totalUsers,
         active: activeUsers,
@@ -165,6 +489,8 @@ export class AnalyticsService {
           },
           {} as Record<string, number>,
         ),
+        loginRate,
+        retentionRate,
       },
       orders: {
         total: totalOrders,
@@ -177,208 +503,69 @@ export class AnalyticsService {
           },
           {} as Record<string, number>,
         ),
+        averageOrderValue,
+        conversionRate: totalCarts > 0 ? totalOrders / totalCarts : 0,
       },
       products: {
         total: totalProducts,
         active: activeProducts,
         lowStock,
         outOfStock,
+        topCategories,
+        averagePrice: productStats._avg.price || 0,
       },
       revenue: {
-        today: todayRevenue._sum.totalAmount ?? 0,
-        thisMonth: monthRevenue._sum.totalAmount ?? 0,
-        thisYear: yearRevenue._sum.totalAmount ?? 0,
-        pending: pendingRevenue._sum.totalAmount ?? 0,
+        today: todayRevenue._sum.totalAmount || 0,
+        thisMonth: monthRevenue._sum.totalAmount || 0,
+        thisYear: yearRevenue._sum.totalAmount || 0,
+        pending: pendingRevenue._sum.totalAmount || 0,
+        growthRate,
+      },
+      carts: {
+        total: totalCarts,
+        active: activeCarts,
+        abandoned: abandonedCarts,
+        conversionRate: totalCarts > 0 ? totalOrders / totalCarts : 0,
+        totalValue: cartValue._sum.totalAmount || 0,
+      },
+      notifications: {
+        total: totalNotifications,
+        sent: sentNotifications,
+        pending: pendingNotifications,
+        failed: failedNotifications,
+        readRate:
+          totalNotifications > 0 ? readNotifications / totalNotifications : 0,
+      },
+      contacts: {
+        total: totalContacts,
+        pending: pendingContacts,
+        responded: respondedContacts,
+        responseRate: totalContacts > 0 ? respondedContacts / totalContacts : 0,
+        avgResponseTime,
+      },
+      reviews: {
+        total: totalReviews,
+        averageRating: reviewStats._avg.rating || 0,
+        ratingDistribution,
+        recentCount: recentReviews,
+      },
+      stock: {
+        totalValue: stockValue._sum.stockQuantity || 0,
+        alertsCount: stockAlerts,
+        movementsToday: stockMovements,
+        criticalProducts: criticalStock,
       },
     };
 
-    const dashboardStats = {
-      users: {
-        total: totalUsers,
-        active: activeUsers,
-        newThisMonth: newUsersThisMonth,
-        byRole: usersByRole.reduce(
-          (acc, item) => {
-            acc[item.role] = item._count.role;
-            return acc;
-          },
-          {} as Record<string, number>,
-        ),
-      },
-      orders: {
-        total: totalOrders,
-        today: todayOrders,
-        thisMonth: monthOrders,
-        byStatus: ordersByStatus.reduce(
-          (acc, item) => {
-            acc[item.orderStatus] = item._count.orderStatus;
-            return acc;
-          },
-          {} as Record<string, number>,
-        ),
-      },
-      products: {
-        total: totalProducts,
-        active: activeProducts,
-        lowStock,
-        outOfStock,
-      },
-      revenue: {
-        today: todayRevenue._sum.totalAmount ?? 0,
-        thisMonth: monthRevenue._sum.totalAmount ?? 0,
-        thisYear: yearRevenue._sum.totalAmount ?? 0,
-        pending: pendingRevenue._sum.totalAmount ?? 0,
-      },
-    };
-
-    // Mettre en cache les résultats pour 5 minutes
-    await this.redis.set(cacheKey, dashboardStats, 300);
-    this.logger.log('Stats calculées et mises en cache');
-
-    return dashboardStats;
-  }
-
-  /**
-   * Mettre à jour le cache des stats en arrière-plan
-   */
-  async updateDashboardStatsCache(cacheKey: string): Promise<void> {
-    const stats = await this.calculateDashboardStats();
     await this.redis.set(cacheKey, stats, 300);
-    this.logger.log('Cache des stats mis à jour en arrière-plan');
+    return stats;
   }
 
   /**
-   * Calcul des stats (extrait pour réutilisation)
-   */
-  private async calculateDashboardStats(): Promise<DashboardStats> {
-    const now = new Date();
-    const startOfToday = new Date(
-      now.getFullYear(),
-      now.getMonth(),
-      now.getDate(),
-    );
-    const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
-
-    // Utilisateurs
-    const [totalUsers, activeUsers, newUsersThisMonth, usersByRole] =
-      await Promise.all([
-        this.prisma.user.count(),
-        this.prisma.user.count({ where: { isActive: true, isDeleted: false } }),
-        this.prisma.user.count({ where: { createdAt: { gte: startOfMonth } } }),
-        this.prisma.user.groupBy({ by: ['role'], _count: { role: true } }),
-      ]);
-
-    // Commandes
-    const [totalOrders, todayOrders, monthOrders, ordersByStatus] =
-      await Promise.all([
-        this.prisma.order.count(),
-        this.prisma.order.count({
-          where: { createdAt: { gte: startOfToday } },
-        }),
-        this.prisma.order.count({
-          where: { createdAt: { gte: startOfMonth } },
-        }),
-        this.prisma.order.groupBy({
-          by: ['orderStatus'],
-          _count: { orderStatus: true },
-        }),
-      ]);
-
-    // Produits
-    const [totalProducts, activeProducts, lowStock, outOfStock] =
-      await Promise.all([
-        this.prisma.product.count(),
-        this.prisma.product.count({
-          where: { isActive: true, isDeleted: false },
-        }),
-        this.prisma.product.count({
-          where: {
-            isActive: true,
-            isDeleted: false,
-            stockQuantity: {
-              lte: this.prisma.product.fields.lowStockThreshold,
-            },
-            isOutOfStock: false,
-          },
-        }),
-        this.prisma.product.count({ where: { isOutOfStock: true } }),
-      ]);
-
-    // Revenus
-    const [todayRevenue, monthRevenue, yearRevenue, pendingRevenue] =
-      await Promise.all([
-        this.prisma.order.aggregate({
-          where: {
-            createdAt: { gte: startOfToday },
-            paymentStatus: PaymentStatus.PAID,
-          },
-          _sum: { totalAmount: true },
-        }),
-        this.prisma.order.aggregate({
-          where: {
-            createdAt: { gte: startOfMonth },
-            paymentStatus: PaymentStatus.PAID,
-          },
-          _sum: { totalAmount: true },
-        }),
-        this.prisma.order.aggregate({
-          where: {
-            createdAt: { gte: new Date(now.getFullYear(), 0, 1) },
-            paymentStatus: PaymentStatus.PAID,
-          },
-          _sum: { totalAmount: true },
-        }),
-        this.prisma.order.aggregate({
-          where: { paymentStatus: PaymentStatus.PENDING },
-          _sum: { totalAmount: true },
-        }),
-      ]);
-
-    return {
-      users: {
-        total: totalUsers,
-        active: activeUsers,
-        newThisMonth: newUsersThisMonth,
-        byRole: usersByRole.reduce(
-          (acc, item) => {
-            acc[item.role] = item._count.role;
-            return acc;
-          },
-          {} as Record<string, number>,
-        ),
-      },
-      orders: {
-        total: totalOrders,
-        today: todayOrders,
-        thisMonth: monthOrders,
-        byStatus: ordersByStatus.reduce(
-          (acc, item) => {
-            acc[item.orderStatus] = item._count.orderStatus;
-            return acc;
-          },
-          {} as Record<string, number>,
-        ),
-      },
-      products: {
-        total: totalProducts,
-        active: activeProducts,
-        lowStock,
-        outOfStock,
-      },
-      revenue: {
-        today: todayRevenue._sum.totalAmount ?? 0,
-        thisMonth: monthRevenue._sum.totalAmount ?? 0,
-        thisYear: yearRevenue._sum.totalAmount ?? 0,
-        pending: pendingRevenue._sum.totalAmount ?? 0,
-      },
-    };
-  }
-
-  /**
-   * Rapport de ventes par période avec cache
+   * Obtenir un rapport de ventes sur N jours
    */
   async getSalesReport(days: number = 30): Promise<SalesReport[]> {
-    const cacheKey = `sales:report:${days}`;
+    const cacheKey = `sales_report_${days}`;
     const cachedReport = await this.redis.get<SalesReport[]>(cacheKey);
 
     if (cachedReport) {
@@ -386,21 +573,12 @@ export class AnalyticsService {
       return cachedReport;
     }
 
-    // Mettre en queue le calcul du rapport
-    await this.queueService.addCriticalJob(
-      {
-        type: 'SALES_REPORT',
-        days,
-        cacheKey,
-      },
-      2,
-    );
-
     const startDate = new Date();
     startDate.setDate(startDate.getDate() - days);
 
     const orders = await this.prisma.order.findMany({
       where: {
+        isDeleted: false,
         createdAt: { gte: startDate },
         paymentStatus: PaymentStatus.PAID,
       },
@@ -408,9 +586,9 @@ export class AnalyticsService {
         createdAt: true,
         totalAmount: true,
       },
+      orderBy: { createdAt: 'asc' },
     });
 
-    // Grouper par date
     const grouped = orders.reduce(
       (acc, order) => {
         const date = order.createdAt.toISOString().split('T')[0];
@@ -433,7 +611,6 @@ export class AnalyticsService {
       }))
       .sort((a, b) => a.date.localeCompare(b.date));
 
-    // Mettre en cache pour 1 heure
     await this.redis.set(cacheKey, report, 3600);
     this.logger.log('Rapport de ventes calculé et mis en cache');
 
@@ -488,5 +665,796 @@ export class AnalyticsService {
       isVerified: m.isVerified,
       totalSales: m.products.reduce((sum, p) => sum + p.totalSold, 0),
     }));
+  }
+
+  // ==================== MANAGER DASHBOARD ====================
+
+  /**
+   * Obtenir le dashboard complet pour un manager
+   * Filtre exclusivement sur les données du manager
+   */
+  async getManagerDashboard(
+    managerId: string,
+    period?: { from: Date; to: Date },
+  ): Promise<ManagerDashboardStats> {
+    const manager = await this.prisma.managerProfile.findUnique({
+      where: { id: managerId },
+    });
+
+    if (!manager) {
+      throw new ForbiddenException('Manager non trouvé');
+    }
+
+    const cacheKey = `manager_dashboard_${managerId}_${period?.from?.getTime() || 'all'}`;
+    const cached = await this.redis.get<ManagerDashboardStats>(cacheKey);
+    if (cached) {
+      return cached;
+    }
+
+    const stats = await this.calculateManagerStats(managerId, period);
+    await this.redis.set(cacheKey, stats, 900);
+
+    return stats;
+  }
+
+  /**
+   * Calculer les statistiques du manager avec filtres appropriés
+   */
+  private async calculateManagerStats(
+    managerId: string,
+    period?: { from: Date; to: Date },
+  ): Promise<ManagerDashboardStats> {
+    const dateFilter = period
+      ? {
+          createdAt: {
+            gte: period.from,
+            lte: period.to,
+          },
+        }
+      : {};
+
+    // ==================== REVENUE ====================
+    const [revenueResult, todayRevenue, thisMonthRevenue, thisYearRevenue] =
+      await Promise.all([
+        this.prisma.order.aggregate({
+          where: {
+            ...dateFilter,
+            items: {
+              some: {
+                product: {
+                  managerProfileId: managerId,
+                },
+              },
+            },
+          },
+          _sum: { totalAmount: true },
+        }),
+        this.prisma.order.aggregate({
+          where: {
+            createdAt: {
+              gte: new Date(new Date().setHours(0, 0, 0, 0)),
+            },
+            items: {
+              some: {
+                product: {
+                  managerProfileId: managerId,
+                },
+              },
+            },
+          },
+          _sum: { totalAmount: true },
+        }),
+        this.prisma.order.aggregate({
+          where: {
+            createdAt: {
+              gte: new Date(new Date().getFullYear(), new Date().getMonth(), 1),
+            },
+            items: {
+              some: {
+                product: {
+                  managerProfileId: managerId,
+                },
+              },
+            },
+          },
+          _sum: { totalAmount: true },
+        }),
+        this.prisma.order.aggregate({
+          where: {
+            createdAt: {
+              gte: new Date(new Date().getFullYear(), 0, 1),
+            },
+            items: {
+              some: {
+                product: {
+                  managerProfileId: managerId,
+                },
+              },
+            },
+          },
+          _sum: { totalAmount: true },
+        }),
+      ]);
+
+    const ca = revenueResult._sum.totalAmount || 0;
+    const caToday = todayRevenue._sum.totalAmount || 0;
+    const caThisMonth = thisMonthRevenue._sum.totalAmount || 0;
+    const caThisYear = thisYearRevenue._sum.totalAmount || 0;
+
+    // ==================== ORDERS ====================
+    const orderStats = await this.prisma.order.aggregate({
+      where: {
+        ...dateFilter,
+        items: {
+          some: {
+            product: {
+              managerProfileId: managerId,
+            },
+          },
+        },
+      },
+      _count: { id: true },
+      _sum: { totalAmount: true },
+    });
+
+    const totalOrders = orderStats._count.id || 0;
+    const averageOrderValue =
+      totalOrders > 0 ? (orderStats._sum.totalAmount || 0) / totalOrders : 0;
+
+    // ==================== CARTS ====================
+    const totalCarts = await this.prisma.cart.count({
+      where: {
+        ...dateFilter,
+        items: {
+          some: {
+            product: {
+              managerProfileId: managerId,
+            },
+          },
+        },
+      },
+    });
+
+    const conversionRate = totalCarts > 0 ? totalOrders / totalCarts : 0;
+
+    // ==================== TOP PRODUCTS ====================
+    const topProducts = await this.prisma.product.findMany({
+      where: {
+        managerProfileId: managerId,
+      },
+      orderBy: { totalSold: 'desc' },
+      take: 10,
+      select: {
+        id: true,
+        name: true,
+        totalSold: true,
+        price: true,
+      },
+    });
+
+    const topProductsWithRevenue = topProducts.map((product) => ({
+      id: product.id,
+      name: product.name,
+      totalSold: product.totalSold,
+      revenue: product.totalSold * product.price,
+    }));
+
+    // ==================== STOCK ====================
+    const totalStockValue = await this.prisma.product.aggregate({
+      where: { managerProfileId: managerId },
+      _sum: { stockQuantity: true },
+    });
+
+    const lowStockCount = await this.prisma.product.count({
+      where: {
+        managerProfileId: managerId,
+        stockQuantity: { lt: 10 },
+      },
+    });
+
+    const criticalStockCount = await this.prisma.product.count({
+      where: {
+        managerProfileId: managerId,
+        isActive: true,
+        isDeleted: false,
+        stockQuantity: { lte: 5 },
+      },
+    });
+
+    // ==================== STOCK EVOLUTION ====================
+    const thirtyDaysAgo = new Date();
+    thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
+
+    const stockMovements = await this.prisma.stockMovement.findMany({
+      where: {
+        product: { managerProfileId: managerId },
+        createdAt: { gte: thirtyDaysAgo },
+      },
+      orderBy: { createdAt: 'asc' },
+      select: {
+        createdAt: true,
+        newStock: true,
+      },
+    });
+
+    const stockByDay = new Map<string, number>();
+
+    for (const movement of stockMovements) {
+      const date = movement.createdAt.toISOString().split('T')[0];
+      stockByDay.set(date, movement.newStock);
+    }
+
+    const stockEvolution = Array.from(stockByDay.entries())
+      .map(([date, quantity]) => ({ date, quantity }))
+      .sort((a, b) => a.date.localeCompare(b.date));
+
+    // ==================== SATISFACTION ====================
+    const satisfactionStats = await this.prisma.review.aggregate({
+      where: {
+        product: {
+          managerProfileId: managerId,
+        },
+        isVisible: true,
+      },
+      _avg: { rating: true },
+      _count: { rating: true },
+    });
+
+    const ratings = await this.prisma.review.groupBy({
+      by: ['rating'],
+      _count: { rating: true },
+      where: {
+        product: {
+          managerProfileId: managerId,
+        },
+        isVisible: true,
+      },
+    });
+
+    const totalRatings = ratings.reduce((sum, r) => sum + r._count.rating, 0);
+    const averageRating = satisfactionStats._avg.rating || 0;
+    const ratingDistribution = ratings.reduce(
+      (acc, r) => {
+        acc[r.rating] = r._count.rating;
+        return acc;
+      },
+      {} as Record<number, number>,
+    );
+
+    // ==================== COMMISSIONS ====================
+    const commissions = await this.prisma.commission.findMany({
+      where: { managerProfileId: managerId },
+      orderBy: { createdAt: 'desc' },
+      take: 5,
+    });
+
+    const lastCommission = commissions[0];
+    const totalCommissionAmount = commissions.reduce(
+      (sum, c) => sum + c.commissionAmount,
+      0,
+    );
+
+    return {
+      revenue: {
+        total: ca,
+        today: caToday,
+        thisMonth: caThisMonth,
+        thisYear: caThisYear,
+      },
+      orders: {
+        total: totalOrders,
+        today:
+          caToday > 0 && averageOrderValue > 0
+            ? Math.ceil(caToday / averageOrderValue)
+            : 0,
+        thisMonth:
+          caThisMonth > 0 && averageOrderValue > 0
+            ? Math.ceil(caThisMonth / averageOrderValue)
+            : 0,
+        averageOrderValue,
+      },
+      conversion: {
+        cartToOrderRate: conversionRate,
+        totalCarts,
+        totalOrders,
+      },
+      topProducts: topProductsWithRevenue,
+      stock: {
+        totalValue: totalStockValue._sum.stockQuantity || 0,
+        lowStockCount,
+        criticalStockCount,
+        evolution: stockEvolution,
+      },
+      satisfaction: {
+        averageRating,
+        totalRatings,
+        ratingDistribution,
+      },
+      commissions: {
+        total: totalCommissionAmount,
+        lastCommissionAmount: lastCommission?.commissionAmount || 0,
+        lastCommissionPeriod: lastCommission
+          ? `${lastCommission.periodStart.toLocaleDateString()} - ${lastCommission.periodEnd.toLocaleDateString()}`
+          : 'Aucune commission',
+      },
+    };
+  }
+
+  /**
+   * Récupérer les commissions spécifiques d'un manager avec classement et commissions en attente
+   * @param managerId - ID du manager
+   * @param period - Période (day, week, month, year, all)
+   */
+  async getManagerCommissions(managerId: string, period: string = 'month') {
+    // 1. Vérifier que le manager existe
+    const manager = await this.prisma.managerProfile.findUnique({
+      where: { userId: managerId },
+      include: {
+        user: {
+          select: {
+            id: true,
+            email: true,
+            firstName: true,
+            lastName: true,
+          },
+        },
+      },
+    });
+
+    if (!manager) {
+      throw new NotFoundException('Manager non trouvé');
+    }
+
+    // 2. Définir la plage de dates selon la période
+    const dateRange = this.getDateRangeForPeriod(period);
+
+    // 3. Récupérer les produits du manager
+    const products = await this.prisma.product.findMany({
+      where: {
+        managerProfileId: manager.id,
+        isDeleted: false,
+      },
+      select: {
+        id: true,
+      },
+    });
+
+    const productIds = products.map((p) => p.id);
+
+    if (productIds.length === 0) {
+      return {
+        managerId: manager.userId,
+        managerName:
+          `${manager.user.firstName} ${manager.user.lastName}`.trim(),
+        companyName: manager.companyName,
+        commissionRate: manager.commissionRate || 10,
+        period: period,
+        totalSales: 0,
+        totalCommission: 0,
+        totalOrders: 0,
+        averageCommissionPerOrder: 0,
+        pendingCommissions: 0,
+        ranking: {
+          rank: 0,
+          totalManagers: 0,
+          percentile: 0,
+        },
+        currency: 'EUR',
+        calculatedAt: new Date(),
+      };
+    }
+
+    // 4. Récupérer les commandes livrées (pour les commissions acquises)
+    const deliveredOrderItems = await this.prisma.orderItem.findMany({
+      where: {
+        productId: { in: productIds },
+        order: {
+          createdAt: dateRange,
+          orderStatus: 'DELIVERED',
+        },
+      },
+      include: {
+        order: true,
+        product: true,
+      },
+    });
+
+    // 5. Récupérer les commandes en attente de paiement (commissions en attente)
+    const pendingOrderItems = await this.prisma.orderItem.findMany({
+      where: {
+        productId: { in: productIds },
+        order: {
+          createdAt: dateRange,
+          orderStatus: { in: ['PENDING', 'PROCESSING', 'SHIPPED'] },
+        },
+      },
+      include: {
+        order: true,
+        product: true,
+      },
+    });
+
+    // 6. Grouper par commande pour les commissions acquises
+    type DeliveredItem = (typeof deliveredOrderItems)[number];
+    const deliveredOrdersMap = new Map<string, DeliveredItem[]>();
+    let totalSales = 0;
+    let totalCommission = 0;
+    const commissionRate = manager.commissionRate || 10;
+
+    for (const item of deliveredOrderItems) {
+      const orderId = item.orderId;
+
+      if (!deliveredOrdersMap.has(orderId)) {
+        deliveredOrdersMap.set(orderId, []);
+      }
+
+      deliveredOrdersMap.get(orderId)!.push(item);
+    }
+
+    for (const items of deliveredOrdersMap.values()) {
+      let orderTotal = 0;
+
+      for (const item of items) {
+        orderTotal += item.unitPrice * item.quantity;
+      }
+
+      const orderCommission = (orderTotal * commissionRate) / 100;
+      totalSales += orderTotal;
+      totalCommission += orderCommission;
+    }
+
+    // 7. Calculer les commissions en attente
+    type PendingItem = (typeof pendingOrderItems)[number];
+    const pendingOrdersMap = new Map<string, PendingItem[]>();
+    let pendingSales = 0;
+    let pendingCommissions = 0;
+
+    for (const item of pendingOrderItems) {
+      const orderId = item.orderId;
+
+      if (!pendingOrdersMap.has(orderId)) {
+        pendingOrdersMap.set(orderId, []);
+      }
+
+      pendingOrdersMap.get(orderId)!.push(item);
+    }
+
+    for (const items of pendingOrdersMap.values()) {
+      let orderTotal = 0;
+
+      for (const item of items) {
+        orderTotal += item.unitPrice * item.quantity;
+      }
+
+      const orderCommission = (orderTotal * commissionRate) / 100;
+      pendingSales += orderTotal;
+      pendingCommissions += orderCommission;
+    }
+
+    // 8. Calculer le classement du manager
+    const ranking = await this.getManagerRanking(manager.id, period);
+
+    // 9. Retourner les résultats
+    return {
+      managerId: manager.userId,
+      managerName: `${manager.user.firstName} ${manager.user.lastName}`.trim(),
+      companyName: manager.companyName,
+      commissionRate: commissionRate,
+      period: period,
+      // Commissions acquises (commandes livrées)
+      totalSales: Math.round(totalSales * 100) / 100,
+      totalCommission: Math.round(totalCommission * 100) / 100,
+      totalOrders: deliveredOrdersMap.size,
+      averageCommissionPerOrder:
+        deliveredOrdersMap.size > 0
+          ? Math.round((totalCommission / deliveredOrdersMap.size) * 100) / 100
+          : 0,
+      // Commissions en attente (commandes en cours)
+      pendingOrders: pendingOrdersMap.size,
+      pendingSales: Math.round(pendingSales * 100) / 100,
+      pendingCommissions: Math.round(pendingCommissions * 100) / 100,
+      // Classement
+      ranking: ranking,
+      currency: 'EUR',
+      calculatedAt: new Date(),
+    };
+  }
+
+  /**
+   * Obtenir la plage de dates selon la période
+   */
+  private getDateRangeForPeriod(period: string): { gte: Date; lte?: Date } {
+    const now = new Date();
+    const start = new Date();
+
+    switch (period) {
+      case 'day':
+        start.setHours(0, 0, 0, 0);
+        return { gte: start };
+      case 'week':
+        start.setDate(now.getDate() - 7);
+        return { gte: start };
+      case 'month':
+        start.setMonth(now.getMonth() - 1);
+        return { gte: start };
+      case 'year':
+        start.setFullYear(now.getFullYear() - 1);
+        return { gte: start };
+      case 'all':
+      default:
+        return { gte: new Date(0) };
+    }
+  }
+
+  /**
+   * Obtenir le classement du manager parmi tous les managers
+   */
+  private async getManagerRanking(
+    managerId: string,
+    period: string,
+  ): Promise<{
+    rank: number;
+    totalManagers: number;
+    percentile: number;
+    topPerformers: Array<{ name: string; commission: number }>;
+  }> {
+    const dateRange = this.getDateRangeForPeriod(period);
+
+    // Récupérer tous les managers avec leurs profils
+    const allManagers = await this.prisma.managerProfile.findMany({
+      include: {
+        user: {
+          select: {
+            firstName: true,
+            lastName: true,
+            email: true,
+          },
+        },
+        products: {
+          where: { isDeleted: false },
+          select: { id: true },
+        },
+      },
+    });
+
+    // Calculer les commissions pour chaque manager
+    const managerCommissions = [];
+
+    for (const mgr of allManagers) {
+      const productIds = mgr.products.map((p) => p.id);
+
+      if (productIds.length === 0) {
+        managerCommissions.push({
+          managerId: mgr.userId,
+          managerName: `${mgr.user.firstName} ${mgr.user.lastName}`.trim(),
+          commission: 0,
+        });
+        continue;
+      }
+
+      const orderItems = await this.prisma.orderItem.findMany({
+        where: {
+          productId: { in: productIds },
+          order: {
+            createdAt: dateRange,
+            orderStatus: 'DELIVERED',
+          },
+        },
+        include: {
+          order: true,
+        },
+      });
+
+      // Grouper par commande
+      type OrderItemEntry = (typeof orderItems)[number];
+      const ordersMap = new Map<string, OrderItemEntry[]>();
+      for (const item of orderItems) {
+        if (!ordersMap.has(item.orderId)) {
+          ordersMap.set(item.orderId, []);
+        }
+        ordersMap.get(item.orderId)!.push(item);
+      }
+
+      let totalSales = 0;
+      for (const items of ordersMap.values()) {
+        let orderTotal = 0;
+        for (const item of items) {
+          orderTotal += item.quantity * item.unitPrice;
+        }
+        totalSales += orderTotal;
+      }
+
+      const commission = (totalSales * (mgr.commissionRate || 10)) / 100;
+
+      managerCommissions.push({
+        managerId: mgr.userId,
+        managerName: `${mgr.user.firstName} ${mgr.user.lastName}`.trim(),
+        commission: commission,
+      });
+    }
+
+    // Trier par commission décroissante
+    managerCommissions.sort((a, b) => b.commission - a.commission);
+
+    // Trouver le rang du manager actuel
+    const rank =
+      managerCommissions.findIndex((m) => m.managerId === managerId) + 1;
+    const totalManagers = managerCommissions.length;
+    const percentile =
+      totalManagers > 0 ? ((totalManagers - rank) / totalManagers) * 100 : 0;
+
+    // Top 5 performers
+    const topPerformers = managerCommissions.slice(0, 5).map((m) => ({
+      name: m.managerName,
+      commission: Math.round(m.commission * 100) / 100,
+    }));
+
+    return {
+      rank: rank,
+      totalManagers: totalManagers,
+      percentile: Math.round(percentile * 100) / 100,
+      topPerformers: topPerformers,
+    };
+  }
+
+  /**
+   * Calculer les métriques de revenus pour un manager
+   */
+  async getRevenueCalculation(
+    managerId: string,
+    period?: { from: Date; to: Date },
+  ): Promise<RevenueCalculation> {
+    const dateFilter = period
+      ? {
+          createdAt: {
+            gte: period.from,
+            lte: period.to,
+          },
+        }
+      : {};
+
+    const revenueResult = await this.prisma.order.aggregate({
+      where: {
+        ...dateFilter,
+        items: {
+          some: {
+            product: {
+              managerProfileId: managerId,
+            },
+          },
+        },
+      },
+      _sum: { totalAmount: true },
+    });
+
+    const orderCount = await this.prisma.order.count({
+      where: {
+        ...dateFilter,
+        items: {
+          some: {
+            product: {
+              managerProfileId: managerId,
+            },
+          },
+        },
+      },
+    });
+
+    const cartCount = await this.prisma.cart.count({
+      where: {
+        ...dateFilter,
+        items: {
+          some: {
+            product: {
+              managerProfileId: managerId,
+            },
+          },
+        },
+      },
+    });
+
+    const ca = revenueResult._sum.totalAmount || 0;
+    const averageOrderValue = orderCount > 0 ? ca / orderCount : 0;
+    const conversionRate = cartCount > 0 ? orderCount / cartCount : 0;
+
+    return {
+      ca,
+      averageOrderValue,
+      conversionRate,
+    };
+  }
+
+  /**
+   * Récupérer toutes les commissions (Admin)
+   */
+  // Dans getAllCommissions, remplacer la partie problématique :
+
+  async getAllCommissions(managerId?: string): Promise<{
+    commissions: Array<{
+      id: string;
+      managerProfileId: string;
+      companyName: string;
+      periodStart: Date;
+      periodEnd: Date;
+      totalSales: number;
+      commissionRate: number;
+      commissionAmount: number;
+      orderCount: number;
+      createdAt: Date;
+    }>;
+    summary: {
+      totalCommissions: number;
+      totalAmount: number;
+    };
+  }> {
+    const where: Prisma.CommissionWhereInput = {};
+    if (managerId) where.managerProfileId = managerId;
+
+    const commissions = await this.prisma.commission.findMany({
+      where,
+      orderBy: { createdAt: 'desc' },
+      include: {
+        managerProfile: {
+          select: { companyName: true },
+        },
+      },
+    });
+
+    const formattedCommissions = commissions.map((c) => ({
+      id: c.id,
+      managerProfileId: c.managerProfileId,
+      companyName: c.managerProfile.companyName,
+      periodStart: c.periodStart,
+      periodEnd: c.periodEnd,
+      totalSales: c.totalSales,
+      commissionRate: c.commissionRate,
+      commissionAmount: c.commissionAmount,
+      orderCount: c.orderCount,
+      createdAt: c.createdAt,
+    }));
+
+    const summary = {
+      totalCommissions: formattedCommissions.length,
+      totalAmount: formattedCommissions.reduce(
+        (sum: number, c) => sum + c.commissionAmount,
+        0,
+      ),
+    };
+
+    return { commissions: formattedCommissions, summary };
+  }
+  /**
+   * Exporter les données du manager (PDF/CSV)
+   */
+  async exportManagerData(
+    managerId: string,
+    format: 'PDF' | 'CSV',
+    period?: { from: Date; to: Date },
+  ): Promise<string> {
+    const manager = await this.prisma.managerProfile.findUnique({
+      where: { id: managerId },
+    });
+
+    if (!manager) {
+      throw new ForbiddenException('Manager non trouvé');
+    }
+
+    const jobId = await this.queueService.addJob(
+      'EXPORT_MANAGER_DATA',
+      {
+        managerId,
+        format,
+        period,
+        companyName: manager.companyName,
+        timestamp: new Date().toISOString(),
+      },
+      {
+        attempts: 3,
+        delay: 1000,
+      },
+    );
+
+    this.logger.log(`Job d'export créé pour le manager ${managerId}: ${jobId}`);
+    return jobId;
   }
 }

@@ -2,11 +2,10 @@
  * Hook de gestion des contacts
  * Intégration avec Zustand store et validation Zod
  */
-
-import { useCallback, useState } from "react";
-import { contactsService } from "@/src/services/contacts.service";
-import { useContactsStore } from "@/src/stores/contactsStore";
-import { useAuthStore } from "@/src/stores/authStore";
+import { useCallback, useState } from 'react';
+import { contactsService } from '@/src/services/contacts.service';
+import { useAuthStore } from '@/src/stores/authStore';
+import { useContactsStore } from '@/src/stores/contactsStore';
 import {
   CreateContactData,
   RespondContactData,
@@ -15,23 +14,23 @@ import {
   ContactListResponse,
   ContactStatistics,
   MarkAllReadResponse,
-} from "@/src/types/contacts.types";
+} from '@/src/types/contacts.types';
 import {
   createContactSchema,
   respondContactSchema,
   contactQuerySchema,
-} from "@/src/validators/contacts";
-import { ZodError } from "zod";
+} from '@/src/validators/contacts';
+import { ZodError } from 'zod';
 
 // ============================================================================
 // Helper pour formater les erreurs Zod
 // ============================================================================
 
 function formatZodErrors(
-  error: ZodError,
+  error: ZodError
 ): Array<{ path: string; message: string }> {
-  return error.issues.map((issue) => ({
-    path: issue.path.join("."),
+  return error.issues.map(issue => ({
+    path: issue.path.join('.'),
     message: issue.message,
   }));
 }
@@ -52,7 +51,7 @@ export function useContacts() {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const isAdmin = user?.role === "ADMIN";
+  const isAdmin = user?.role === 'ADMIN';
 
   const clearError = useCallback(() => {
     setError(null);
@@ -63,10 +62,10 @@ export function useContacts() {
   // -------------------------------------------------------------------------
   const fetchContacts = useCallback(
     async (
-      query?: ContactQuery,
+      query?: ContactQuery
     ): Promise<MutationResult<ContactListResponse>> => {
       if (!isAdmin) {
-        return { error: "Accès réservé aux administrateurs" };
+        return { error: 'Accès réservé aux administrateurs' };
       }
 
       setIsLoading(true);
@@ -77,17 +76,17 @@ export function useContacts() {
 
         if (!validationResult.success) {
           return {
-            error: "Paramètres de requête invalides",
+            error: 'Paramètres de requête invalides',
             validationErrors: formatZodErrors(validationResult.error),
           };
         }
 
         const response = await contactsService.getAllContacts(
-          validationResult.data,
+          validationResult.data
         );
 
         if (!response.success) {
-          setError(response.error?.message || "Erreur lors de la récupération");
+          setError(response.error?.message || 'Erreur lors de la récupération');
           return { error: response.error?.message };
         }
 
@@ -97,14 +96,14 @@ export function useContacts() {
 
         return { data: response.data };
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Erreur inconnue";
+        const message = err instanceof Error ? err.message : 'Erreur inconnue';
         setError(message);
         return { error: message };
       } finally {
         setIsLoading(false);
       }
     },
-    [isAdmin, store, clearError],
+    [isAdmin, store, clearError]
   );
 
   // -------------------------------------------------------------------------
@@ -113,7 +112,7 @@ export function useContacts() {
   const getContact = useCallback(
     async (id: string): Promise<MutationResult<ContactResponse>> => {
       if (!isAdmin) {
-        return { error: "Accès réservé aux administrateurs" };
+        return { error: 'Accès réservé aux administrateurs' };
       }
 
       setIsLoading(true);
@@ -123,7 +122,7 @@ export function useContacts() {
         const response = await contactsService.getContactById(id);
 
         if (!response.success) {
-          setError(response.error?.message || "Contact non trouvé");
+          setError(response.error?.message || 'Contact non trouvé');
           return { error: response.error?.message };
         }
 
@@ -133,14 +132,14 @@ export function useContacts() {
 
         return { data: response.data };
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Erreur inconnue";
+        const message = err instanceof Error ? err.message : 'Erreur inconnue';
         setError(message);
         return { error: message };
       } finally {
         setIsLoading(false);
       }
     },
-    [isAdmin, store, clearError],
+    [isAdmin, store, clearError]
   );
 
   // -------------------------------------------------------------------------
@@ -149,10 +148,10 @@ export function useContacts() {
   const respondToContact = useCallback(
     async (
       id: string,
-      data: RespondContactData,
+      data: RespondContactData
     ): Promise<MutationResult<ContactResponse>> => {
       if (!isAdmin) {
-        return { error: "Accès réservé aux administrateurs" };
+        return { error: 'Accès réservé aux administrateurs' };
       }
 
       setIsLoading(true);
@@ -163,18 +162,18 @@ export function useContacts() {
 
         if (!validationResult.success) {
           return {
-            error: "Données de réponse invalides",
+            error: 'Données de réponse invalides',
             validationErrors: formatZodErrors(validationResult.error),
           };
         }
 
         const response = await contactsService.respondToContact(
           id,
-          validationResult.data,
+          validationResult.data
         );
 
         if (!response.success) {
-          setError(response.error?.message || "Erreur lors de la réponse");
+          setError(response.error?.message || 'Erreur lors de la réponse');
           return { error: response.error?.message };
         }
 
@@ -185,14 +184,14 @@ export function useContacts() {
 
         return { data: response.data };
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Erreur inconnue";
+        const message = err instanceof Error ? err.message : 'Erreur inconnue';
         setError(message);
         return { error: message };
       } finally {
         setIsLoading(false);
       }
     },
-    [isAdmin, store, clearError],
+    [isAdmin, store, clearError]
   );
 
   // -------------------------------------------------------------------------
@@ -201,10 +200,10 @@ export function useContacts() {
   const markAsRead = useCallback(
     async (
       id: string,
-      isRead: boolean = true,
+      isRead: boolean = true
     ): Promise<MutationResult<ContactResponse>> => {
       if (!isAdmin) {
-        return { error: "Accès réservé aux administrateurs" };
+        return { error: 'Accès réservé aux administrateurs' };
       }
 
       setIsLoading(true);
@@ -214,7 +213,7 @@ export function useContacts() {
         const response = await contactsService.markAsRead(id, isRead);
 
         if (!response.success) {
-          setError(response.error?.message || "Erreur lors de la mise à jour");
+          setError(response.error?.message || 'Erreur lors de la mise à jour');
           return { error: response.error?.message };
         }
 
@@ -224,14 +223,14 @@ export function useContacts() {
 
         return { data: response.data };
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Erreur inconnue";
+        const message = err instanceof Error ? err.message : 'Erreur inconnue';
         setError(message);
         return { error: message };
       } finally {
         setIsLoading(false);
       }
     },
-    [isAdmin, store, clearError],
+    [isAdmin, store, clearError]
   );
 
   // -------------------------------------------------------------------------
@@ -241,7 +240,7 @@ export function useContacts() {
     MutationResult<MarkAllReadResponse>
   > => {
     if (!isAdmin) {
-      return { error: "Accès réservé aux administrateurs" };
+      return { error: 'Accès réservé aux administrateurs' };
     }
 
     setIsLoading(true);
@@ -251,7 +250,7 @@ export function useContacts() {
       const response = await contactsService.markAllAsRead();
 
       if (!response.success) {
-        setError(response.error?.message || "Erreur lors de la mise à jour");
+        setError(response.error?.message || 'Erreur lors de la mise à jour');
         return { error: response.error?.message };
       }
 
@@ -259,7 +258,7 @@ export function useContacts() {
 
       return { data: response.data };
     } catch (err) {
-      const message = err instanceof Error ? err.message : "Erreur inconnue";
+      const message = err instanceof Error ? err.message : 'Erreur inconnue';
       setError(message);
       return { error: message };
     } finally {
@@ -273,10 +272,10 @@ export function useContacts() {
   const deleteContact = useCallback(
     async (
       id: string,
-      permanent: boolean = false,
+      permanent: boolean = false
     ): Promise<MutationResult<void>> => {
       if (!isAdmin) {
-        return { error: "Accès réservé aux administrateurs" };
+        return { error: 'Accès réservé aux administrateurs' };
       }
 
       setIsLoading(true);
@@ -286,7 +285,7 @@ export function useContacts() {
         const response = await contactsService.deleteContact(id, permanent);
 
         if (!response.success) {
-          setError(response.error?.message || "Erreur lors de la suppression");
+          setError(response.error?.message || 'Erreur lors de la suppression');
           return { error: response.error?.message };
         }
 
@@ -294,14 +293,14 @@ export function useContacts() {
 
         return {};
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Erreur inconnue";
+        const message = err instanceof Error ? err.message : 'Erreur inconnue';
         setError(message);
         return { error: message };
       } finally {
         setIsLoading(false);
       }
     },
-    [isAdmin, store, clearError],
+    [isAdmin, store, clearError]
   );
 
   // -------------------------------------------------------------------------
@@ -311,7 +310,7 @@ export function useContacts() {
     MutationResult<ContactStatistics>
   > => {
     if (!isAdmin) {
-      return { error: "Accès réservé aux administrateurs" };
+      return { error: 'Accès réservé aux administrateurs' };
     }
 
     try {
@@ -323,7 +322,7 @@ export function useContacts() {
 
       return { data: response.data };
     } catch (err) {
-      const message = err instanceof Error ? err.message : "Erreur inconnue";
+      const message = err instanceof Error ? err.message : 'Erreur inconnue';
       return { error: message };
     }
   }, [isAdmin]);
@@ -335,7 +334,7 @@ export function useContacts() {
     MutationResult<{ count: number }>
   > => {
     if (!isAdmin) {
-      return { error: "Accès réservé aux administrateurs" };
+      return { error: 'Accès réservé aux administrateurs' };
     }
 
     try {
@@ -347,7 +346,7 @@ export function useContacts() {
 
       return { data: response.data };
     } catch (err) {
-      const message = err instanceof Error ? err.message : "Erreur inconnue";
+      const message = err instanceof Error ? err.message : 'Erreur inconnue';
       return { error: message };
     }
   }, [isAdmin]);
@@ -396,7 +395,7 @@ export function useContactForm() {
 
   const submitContact = useCallback(
     async (
-      data: CreateContactData,
+      data: CreateContactData
     ): Promise<MutationResult<ContactResponse>> => {
       setIsLoading(true);
       clearError();
@@ -407,13 +406,13 @@ export function useContactForm() {
 
         if (!validationResult.success) {
           return {
-            error: "Données invalides",
+            error: 'Données invalides',
             validationErrors: formatZodErrors(validationResult.error),
           };
         }
 
         const response = await contactsService.createContact(
-          validationResult.data,
+          validationResult.data
         );
 
         if (!response.success) {
@@ -424,14 +423,14 @@ export function useContactForm() {
         setIsSuccess(true);
         return { data: response.data };
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Erreur inconnue";
+        const message = err instanceof Error ? err.message : 'Erreur inconnue';
         setError(message);
         return { error: message };
       } finally {
         setIsLoading(false);
       }
     },
-    [clearError],
+    [clearError]
   );
 
   const reset = useCallback(() => {

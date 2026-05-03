@@ -1,12 +1,12 @@
-import { useCallback } from "react";
-import { useWebSocket } from "./useWebSocket";
+import { useCallback } from 'react';
+import { DashboardStatsUpdatedEvent } from '@/src/types/websocket.types';
 import {
   SalesReportPayload,
   TopProductsPayload,
   salesReportPayloadSchema,
   topProductsPayloadSchema,
-} from "@/src/validators/websocket";
-import { DashboardStatsUpdatedEvent } from "@/src/types/websocket.types";
+} from '@/src/validators/websocket';
+import { useWebSocket } from './useWebSocket';
 
 /**
  * Hook spécialisé pour les opérations WebSocket sur les analytics
@@ -27,7 +27,7 @@ export const useAnalyticsWebSocket = () => {
    * Obtenir les statistiques du dashboard
    */
   const getDashboardStats = useCallback(() => {
-    emit("getDashboardStats");
+    emit('getDashboardStats');
   }, [emit]);
 
   /**
@@ -36,9 +36,9 @@ export const useAnalyticsWebSocket = () => {
   const getSalesReport = useCallback(
     (payload?: SalesReportPayload) => {
       const validated = payload ? salesReportPayloadSchema.parse(payload) : {};
-      emit("getSalesReport", validated);
+      emit('getSalesReport', validated);
     },
-    [emit],
+    [emit]
   );
 
   /**
@@ -47,16 +47,16 @@ export const useAnalyticsWebSocket = () => {
   const getTopProducts = useCallback(
     (payload?: TopProductsPayload) => {
       const validated = payload ? topProductsPayloadSchema.parse(payload) : {};
-      emit("getTopProducts", validated);
+      emit('getTopProducts', validated);
     },
-    [emit],
+    [emit]
   );
 
   /**
    * Obtenir les statistiques des managers
    */
   const getManagerStats = useCallback(() => {
-    emit("getManagerStats");
+    emit('getManagerStats');
   }, [emit]);
 
   /**
@@ -64,9 +64,9 @@ export const useAnalyticsWebSocket = () => {
    */
   const onDashboardStatsUpdated = useCallback(
     (callback: (event: DashboardStatsUpdatedEvent) => void) => {
-      return on("dashboardStatsUpdated", callback as (event: unknown) => void);
+      return on('dashboardStatsUpdated', callback as (event: unknown) => void);
     },
-    [on],
+    [on]
   );
 
   return {

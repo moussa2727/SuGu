@@ -50,7 +50,7 @@ export interface ContactQuery {
   startDate?: string;
   endDate?: string;
   sortBy?: string;
-  sortOrder?: "asc" | "desc";
+  sortOrder?: 'asc' | 'desc';
   showDeleted?: boolean;
   isReplied?: boolean;
 }

@@ -35,7 +35,7 @@ export class NotificationProcessor {
         await this.mailService.sendAdminAlert(
           data.title,
           data.body,
-          'info',
+          'normal',
           data.metadata,
           user.email, // Email dynamique de l'utilisateur
           `${user.firstName} ${user.lastName}`, // Nom dynamique de l'utilisateur

@@ -36,20 +36,6 @@ export interface EnvConfig {
   REDIS_PASSWORD: string;
   REDIS_DB: string;
 
-  // Stripe
-  STRIPE_SECRET_KEY: string;
-  STRIPE_PUBLISHABLE_KEY: string;
-  STRIPE_WEBHOOK_SECRET: string;
-  STRIPE_WEBHOOK_TOLERANCE: string;
-  STRIPE_CURRENCY: string;
-  STRIPE_PRICE_BASIC: string;
-  STRIPE_PRICE_PRO: string;
-  STRIPE_PRICE_ENTERPRISE: string;
-  STRIPE_DELIVERY_BASE_FEE: string;
-  STRIPE_DELIVERY_PER_KM_FEE: string;
-  STRIPE_DELIVERY_MINIMUM_FEE: string;
-  STRIPE_DELIVERY_MAXIMUM_FEE: string;
-
   // Cloudinary
   CLOUDINARY_CLOUD_NAME: string;
   CLOUDINARY_API_KEY: string;
@@ -86,9 +72,6 @@ export interface EnvConfig {
   BACKUP_ENABLED: string;
   BACKUP_PATH: string;
   BACKUP_RETENTION_DAYS: string;
-
-  // Webhook
-  WEBHOOK_SECRET: string;
 
   // Cache
   CACHE_TTL: string;
@@ -143,23 +126,6 @@ export default registerAs(
     REDIS_PASSWORD: process.env.REDIS_PASSWORD as string,
     REDIS_DB: process.env.REDIS_DB as string,
 
-    // Stripe
-    STRIPE_SECRET_KEY: process.env.STRIPE_SECRET_KEY as string,
-    STRIPE_PUBLISHABLE_KEY: process.env.STRIPE_PUBLISHABLE_KEY as string,
-    STRIPE_WEBHOOK_SECRET: process.env.STRIPE_WEBHOOK_SECRET as string,
-    STRIPE_WEBHOOK_TOLERANCE: process.env.STRIPE_WEBHOOK_TOLERANCE as string,
-    STRIPE_CURRENCY: process.env.STRIPE_CURRENCY as string,
-    STRIPE_PRICE_BASIC: process.env.STRIPE_PRICE_BASIC as string,
-    STRIPE_PRICE_PRO: process.env.STRIPE_PRICE_PRO as string,
-    STRIPE_PRICE_ENTERPRISE: process.env.STRIPE_PRICE_ENTERPRISE as string,
-    STRIPE_DELIVERY_BASE_FEE: process.env.STRIPE_DELIVERY_BASE_FEE as string,
-    STRIPE_DELIVERY_PER_KM_FEE: process.env
-      .STRIPE_DELIVERY_PER_KM_FEE as string,
-    STRIPE_DELIVERY_MINIMUM_FEE: process.env
-      .STRIPE_DELIVERY_MINIMUM_FEE as string,
-    STRIPE_DELIVERY_MAXIMUM_FEE: process.env
-      .STRIPE_DELIVERY_MAXIMUM_FEE as string,
-
     // Cloudinary
     CLOUDINARY_CLOUD_NAME: process.env.CLOUDINARY_CLOUD_NAME as string,
     CLOUDINARY_API_KEY: process.env.CLOUDINARY_API_KEY as string,
@@ -196,9 +162,6 @@ export default registerAs(
     BACKUP_ENABLED: process.env.BACKUP_ENABLED as string,
     BACKUP_PATH: process.env.BACKUP_PATH as string,
     BACKUP_RETENTION_DAYS: process.env.BACKUP_RETENTION_DAYS as string,
-
-    // Webhook
-    WEBHOOK_SECRET: process.env.WEBHOOK_SECRET as string,
 
     // Cache
     CACHE_TTL: process.env.CACHE_TTL as string,

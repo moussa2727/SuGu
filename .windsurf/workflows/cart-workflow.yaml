@@ -1,0 +1,223 @@
+cart-workflow:
+  version: 1.0
+  description: Workflow complet du panier dans la marketplace
+
+  roles_et_permissions:
+    CLIENT:
+      - Créer et gérer son propre panier
+      - Ajouter, modifier, supprimer des articles
+      - Vider le panier
+      - Déclencher le checkout
+    ANONYME:
+      - Panier persisté en base avec sessionId (pas de userId)
+      - Fusion automatique avec le panier CLIENT à la connexion
+    MANAGER:
+      - Aucun accès au panier — rôle non concerné
+    ADMIN:
+      - Aucun accès au panier — rôle non concerné
+
+  structure_panier:
+    cart:
+      - id
+      - userId (null si anonyme)
+      - sessionId (null si authentifié)
+      - status: ACTIVE | ABANDONED | CONVERTED | EXPIRED
+      - totalAmount: recalculé à chaque mutation
+      - itemCount: recalculé à chaque mutation
+      - lastActivity: mis à jour à chaque interaction
+    cart_item:
+      - cartId
+      - productId
+      - quantity (min 1, max 100 global)
+      - unitPrice: snapshot du prix au moment de l'ajout
+      - totalPrice: quantity * unitPrice recalculé à chaque mutation
+      - isUnavailable: produit désactivé ou company/manager désactivé
+      - priceChanged: prix actuel différent de unitPrice snapshot
+      - stockChanged: stock insuffisant par rapport à la quantité
+
+  contrainte_unicite:
+    description: Un seul panier ACTIVE par userId — un seul panier ACTIVE par sessionId
+    application:
+      - À la création, vérifier l'existence d'un panier ACTIVE pour cet userId ou sessionId
+      - Si existant, réutiliser le panier existant plutôt qu'en créer un nouveau
+
+  workflow_panier_anonyme:
+    creation:
+      1: Générer un sessionId unique côté client (UUID stocké en cookie httpOnly)
+      2: Premier ajout au panier — créer Cart avec sessionId et userId null
+      3: Les opérations suivantes réutilisent le panier via sessionId
+    persistance: En base de données — pas en localStorage ni en session serveur
+    duree_de_vie:
+      - lastActivity mis à jour à chaque interaction
+      - Cron quotidien supprime les paniers anonymes sans activité depuis 7 jours
+      - Cron quotidien passe les paniers sans activité depuis 24h en status ABANDONED
+
+  workflow_fusion_post_login:
+    declencheur: Connexion réussie d'un CLIENT ayant un sessionId avec panier actif
+    etapes:
+      1: Récupérer le panier anonyme via sessionId
+      2: Récupérer le panier existant du CLIENT via userId (créer si absent)
+      3: Pour chaque article du panier anonyme
+         a: Si le produit existe déjà dans le panier CLIENT — additionner les quantités dans la limite de min(cumul, stockQuantity, 100)
+         b: Si le produit n'existe pas dans le panier CLIENT — transférer l'article avec revalidation
+         c: Si le produit est inactif ou indisponible — ignorer sans erreur
+      4: Supprimer le panier anonyme et ses articles
+      5: Recalculer totalAmount et itemCount du panier CLIENT
+      6: Invalider le cache du panier CLIENT
+      7: Retourner le panier fusionné avec le nombre d'articles récupérés
+    note: La fusion est silencieuse si le panier anonyme est vide ou inexistant
+
+  workflow_ajout_article:
+    1: Vérifier que le produit existe et satisfait la règle de visibilité complète
+    2: Vérifier que stockQuantity > 0
+    3: Récupérer ou créer le panier ACTIVE pour cet utilisateur
+    4: Si l'article existe déjà dans le panier — additionner quantity dans la limite de min(nouvelle_quantite, stockQuantity, 100)
+    5: Si l'article n'existe pas — créer CartItem avec snapshot unitPrice = prix actuel du produit
+    6: Recalculer totalAmount et itemCount du panier
+    7: Mettre à jour lastActivity
+    8: Invalider le cache du panier
+    9: Émettre WebSocket cart:updated sur la room user:{userId}
+    erreurs:
+      - 404 si produit non trouvé ou invisible
+      - 400 si stock insuffisant avec quantité max disponible dans le message
+      - 400 si quantity > 100
+
+  workflow_modification_quantite:
+    1: Vérifier que le CartItem appartient au panier de l'utilisateur
+    2: Vérifier que le stock est suffisant pour la nouvelle quantité
+    3: Mettre à jour quantity et totalPrice
+    4: Recalculer totalAmount et itemCount du panier
+    5: Mettre à jour lastActivity
+    6: Invalider le cache
+    7: Émettre WebSocket cart:updated
+    erreurs:
+      - 404 si CartItem non trouvé ou n'appartient pas à cet utilisateur
+      - 400 si nouvelle quantité > stockQuantity
+      - 400 si nouvelle quantité > 100 ou < 1
+
+  workflow_suppression_article:
+    1: Vérifier que le CartItem appartient au panier de l'utilisateur
+    2: Supprimer le CartItem
+    3: Recalculer totalAmount et itemCount
+    4: Mettre à jour lastActivity
+    5: Invalider le cache
+    6: Émettre WebSocket cart:updated
+
+  workflow_vider_panier:
+    1: Vérifier que le panier appartient à l'utilisateur
+    2: Supprimer tous les CartItem du panier en masse (deleteMany)
+    3: Remettre totalAmount à 0 et itemCount à 0
+    4: Mettre à jour lastActivity
+    5: Invalider le cache
+    6: Émettre WebSocket cart:cleared
+
+  revalidation_avant_checkout:
+    description: Vérification complète de chaque article avant conversion en commande
+    declencheur: Appel explicite ou automatique avant checkout
+    etapes:
+      1: Pour chaque CartItem du panier
+         a: Vérifier règle de visibilité complète du produit — marquer isUnavailable si échoue
+         b: Comparer unitPrice snapshot avec prix actuel — marquer priceChanged si différent
+         c: Vérifier stockQuantity >= quantity — marquer stockChanged si insuffisant
+      2: Mettre à jour les flags isUnavailable, priceChanged, stockChanged sur chaque CartItem
+      3: Retourner le panier avec les flags mis à jour
+    blocage_checkout:
+      - Au moins un article avec isUnavailable === true bloque le checkout
+      - stockChanged === true bloque le checkout
+      - priceChanged === true n'est pas bloquant — le client est informé et confirme
+
+  workflow_checkout:
+    prerequis:
+      - Panier non vide
+      - Aucun article avec isUnavailable === true
+      - Aucun article avec stockChanged === true
+    etapes_atomiques:
+      description: Tout se passe dans une seule transaction Prisma — si une étape échoue tout est annulé
+      1: Revalider chaque article (visibilité + stock) une dernière fois dans la transaction
+      2: Créer la commande Order avec snapshot clientName, clientPhone, clientEmail
+      3: Pour chaque CartItem — créer OrderItem avec snapshot productName, unitPrice, quantity, subtotal
+      4: Pour chaque OrderItem — créer StockMovement de type ORDER et décrémenter stockQuantity
+      5: Mettre à jour isOutOfStock si stockQuantity atteint 0
+      6: Passer le Cart en status CONVERTED
+      7: Vider les CartItem du panier converti
+      8: Remettre totalAmount et itemCount à 0
+    post_transaction_asynchrone:
+      - Envoyer email de confirmation via QueueService
+      - Créer notification in-app pour le manager concerné
+      - Émettre WebSocket order:created sur la room company du manager
+      - Émettre WebSocket cart:converted sur la room user:{userId}
+      - Invalider le cache panier et commandes
+    retour: orderId et orderNumber
+
+  propagation_changements_produit_vers_panier:
+    desactivation_produit:
+      declencheur: product.isActive passe à false ou company/manager désactivé
+      action: Tous les CartItem liés à ce produit passent isUnavailable à true en masse
+      websocket: Émettre cart:item_unavailable sur les rooms user des clients concernés
+    modification_prix:
+      declencheur: product.price modifié
+      action: Tous les CartItem liés passent priceChanged à true en masse
+      websocket: Émettre cart:price_changed sur les rooms user des clients concernés
+    rupture_stock:
+      declencheur: stockQuantity passe en dessous de la quantité dans un CartItem
+      action: CartItem.stockChanged passe à true
+      websocket: Émettre cart:stock_changed sur les rooms user des clients concernés
+
+  crons:
+    abandon:
+      frequence: Quotidienne à 02h00
+      action: Passer en ABANDONED les paniers ACTIVE sans activité depuis 24h
+      perimetre: Paniers anonymes et authentifiés
+    nettoyage:
+      frequence: Quotidienne à 03h00
+      action: Supprimer définitivement les paniers ABANDONED ou EXPIRED sans activité depuis 7 jours avec leurs CartItem
+      perimetre: Paniers anonymes uniquement — les paniers CLIENT sont conservés plus longtemps
+    expiration_paniers_client:
+      frequence: Hebdomadaire
+      action: Passer en EXPIRED les paniers CLIENT sans activité depuis 30 jours
+      note: Le CLIENT est notifié avant expiration via notification in-app
+
+  cache:
+    cles:
+      - cart:{userId} — TTL 600s
+      - cart:session:{sessionId} — TTL 600s
+      - cart:items:{cartId} — TTL 600s
+    invalidation:
+      - Toute mutation du panier invalide cart:{userId} et cart:items:{cartId}
+      - Checkout invalide cart:{userId} et orders:{userId}
+      - Fusion invalide cart:{userId} et cart:session:{sessionId}
+
+  websocket:
+    rooms:
+      - user:{userId} — événements du panier de l'utilisateur
+    evenements_emis:
+      cart:updated: Ajout, modification ou suppression d'article
+      cart:cleared: Panier vidé
+      cart:converted: Checkout réussi — panier converti en commande
+      cart:item_unavailable: Article devenu indisponible
+      cart:price_changed: Prix d'un article modifié
+      cart:stock_changed: Stock insuffisant pour la quantité en panier
+    note: Les événements cart sont émis côté serveur uniquement — jamais côté client
+
+  securite:
+    guards_par_route:
+      POST /cart/add: JwtAuthGuard — CLIENT uniquement via vérification rôle dans le service
+      PATCH /cart/item/:id: JwtAuthGuard + CartOwnershipGuard
+      DELETE /cart/item/:id: JwtAuthGuard + CartOwnershipGuard
+      DELETE /cart/clear: JwtAuthGuard + CartOwnershipGuard
+      POST /cart/checkout: JwtAuthGuard + RolesGuard(CLIENT)
+      GET /cart: JwtAuthGuard pour panier authentifié — Public avec sessionId pour anonyme
+    cart_ownership_guard:
+      description: Vérifie que cartItem.cart.userId === currentUser.id
+      echec: ForbiddenException 403
+
+  implementation_technique:
+    ordre_interne:
+      1: Schéma Prisma déjà défini — vérifier CartStatus enum présent
+      2: CartRepository — CRUD + requêtes ownership + revalidation
+      3: CartService — logique métier + fusion + checkout + propagation
+      4: CartOwnershipGuard
+      5: CartController REST + DTOs
+      6: CartGateway WebSocket — rooms user + émission événements
+      7: Cron abandon + nettoyage + expiration
+      8: Branchement propagation depuis ProductsService (price change, deactivation)

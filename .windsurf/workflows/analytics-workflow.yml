@@ -1,0 +1,129 @@
+analytics-workflow:
+  version: 1.0
+  description: Workflow des analytics pour ADMIN et MANAGER dans la marketplace
+
+  acces_et_perimetre:
+    ADMIN:
+      perimetre: Toutes les données de tous les managers et companies sans restriction
+      export: Données globales ou filtrées par manager et par période
+    MANAGER:
+      perimetre: Uniquement ses propres données — company, produits, commandes, commissions
+      export: Ses propres données uniquement — périmètre non franchissable
+
+  granularite_temporelle:
+    intervalles_fixes:
+      - Jour
+      - Semaine
+      - Mois
+      - Année
+    periodes_glissantes:
+      - Date de début et date de fin libres configurables par l'utilisateur
+    disponibilite: Les deux modes disponibles simultanément pour tous les tableaux de bord
+
+  metriques:
+    ventes:
+      - Chiffre d'affaires total sur la période
+      - Évolution par rapport à la période précédente
+      - Panier moyen
+      - Nombre de commandes
+      - Taux de conversion panier vers commande
+      - Répartition par statut de commande
+      - Répartition par statut de paiement
+
+    produits:
+      - Produits les plus vendus
+      - Produits les plus consultés
+      - Taux de rupture de stock
+      - Évolution du stock dans le temps
+      - Nombre de produits actifs et inactifs
+
+    stock:
+      - Historique complet des mouvements par type (ORDER, RETURN, ADJUSTMENT, LOSS, IMPORT)
+      - Produits en alerte de stock bas
+      - Valeur totale du stock en cours
+
+    reviews:
+      - Note moyenne globale
+      - Évolution de la note dans le temps
+      - Nombre d'avis par période
+      - Répartition des notes
+      - Produits les mieux notés
+      - Produits les moins bien notés
+
+    commissions:
+      - Total des commissions dues sur la période selon le taux personnel du manager
+      - Évolution période par période
+      - Détail par commande contribuante
+
+    clients:
+      acces: Admin uniquement
+      metriques:
+        - Nombre de nouveaux clients sur la période
+        - Taux de rétention
+        - Clients les plus actifs par volume de commandes
+        - Clients les plus actifs par chiffre d'affaires généré
+
+    categories:
+      acces: Admin uniquement
+      metriques:
+        - Répartition des ventes par catégorie
+        - Catégories les plus actives
+        - Évolution de la popularité des catégories dans le temps
+
+  temps_reel:
+    declencheurs:
+      - Nouvelle commande créée
+      - Statut de commande modifié
+      - Statut de paiement modifié
+      - Mouvement de stock enregistré
+      - Nouvel avis créé ou modifié ou supprimé
+      - Commission recalculée
+      - Nouveau client inscrit
+    comportement:
+      - Mise à jour via WebSocket dès qu'un événement pertinent se produit
+      - Chaque mise à jour respecte le périmètre du destinataire
+      - Manager reçoit uniquement les événements liés à sa company
+      - Admin reçoit tous les événements système
+
+  historique:
+    calcul: À la demande sur la période sélectionnée
+    cache:
+      - Résultats mis en cache pour éviter les requêtes lourdes répétées
+      - Cache invalidé à chaque mutation pertinente sur les données concernées
+    comparaison:
+      - Toute période comparable automatiquement à la période précédente de même durée
+
+  export:
+    formats:
+      PDF:
+        description: Rapport mis en forme avec tableaux et graphiques
+        usage: Présentation et archivage
+      CSV:
+        description: Données brutes exportables
+        usage: Traitement externe et analyse approfondie
+    regles:
+      - Un manager ne peut exporter que ses propres données
+      - L'admin peut exporter les données globales
+      - L'admin peut filtrer par manager et par période avant export
+      - Chaque export respecte strictement le périmètre de l'utilisateur demandeur
+
+  implementation_technique:
+    securite:
+      - Guards de rôle sur chaque endpoint analytique
+      - Filtrage automatique par périmètre au niveau service — jamais au niveau contrôleur uniquement
+      - Un manager ne peut jamais accéder aux données d'un autre manager
+
+    performance:
+      - Requêtes agrégées optimisées avec index sur les champs de date et de statut
+      - Cache des résultats historiques avec invalidation ciblée par événement
+      - Calculs lourds différés en queue asynchrone pour ne pas bloquer la réponse
+
+    temps_reel:
+      - WebSocket par room — manager dans sa company room, admin dans la room globale
+      - Événements filtrés côté serveur avant émission pour ne pas surcharger le client
+      - Reconnexion automatique avec récupération du dernier état connu
+
+    coherence:
+      - Les métriques temps réel et historiques sont calculées depuis la même source de vérité
+      - Pas de duplication de données analytiques en base — tout est calculé à la volée ou mis en cache
+      - L'export génère les données au moment de la demande pour garantir la fraîcheur

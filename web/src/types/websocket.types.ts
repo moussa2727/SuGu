@@ -1,8 +1,32 @@
-import { WebhookEvent } from "../validators/websocket/webhooks.validator";
-
 /**
  * Types pour les événements WebSocket reçus
  */
+
+// Types pour les événements WebSocket (events génériques)
+export interface WebSocketEvent {
+  id: string;
+  type: string;
+  data: Record<string, unknown>;
+  timestamp: string;
+  source: string;
+}
+
+// Types pour les filtres d'événements WebSocket
+export interface WebSocketEventFilters {
+  type?: string;
+  source?: string;
+  startDate?: string;
+  endDate?: string;
+}
+
+// Types pour les états de connexion WebSocket
+export interface WebSocketConnectionStatus {
+  isConnected: boolean;
+  isConnecting: boolean;
+  lastConnected?: string;
+  lastDisconnected?: string;
+  error?: string | null;
+}
 
 // Types génériques pour les réponses DTO
 export interface CompanyResponseDto {
@@ -95,38 +119,38 @@ export interface DashboardStatsDto {
 
 // Company Events
 export interface CompanyCreatedEvent {
-  event: "companyCreated";
+  event: 'companyCreated';
   data: CompanyResponseDto;
 }
 
 export interface CompanyUpdatedEvent {
-  event: "companyUpdated";
+  event: 'companyUpdated';
   data: CompanyResponseDto;
 }
 
 export interface CompanyDeletedEvent {
-  event: "companyDeleted";
+  event: 'companyDeleted';
   data: { id: string };
 }
 
 // Products Events
 export interface ProductCreatedEvent {
-  event: "productCreated";
+  event: 'productCreated';
   data: ProductResponseDto;
 }
 
 export interface ProductUpdatedEvent {
-  event: "productUpdated";
+  event: 'productUpdated';
   data: ProductResponseDto;
 }
 
 export interface ProductDeletedEvent {
-  event: "productDeleted";
+  event: 'productDeleted';
   data: { id: string };
 }
 
 export interface ProductLowStockEvent {
-  event: "productLowStock";
+  event: 'productLowStock';
   data: {
     id: string;
     name: string;
@@ -136,7 +160,7 @@ export interface ProductLowStockEvent {
 }
 
 export interface ProductOutOfStockEvent {
-  event: "productOutOfStock";
+  event: 'productOutOfStock';
   data: {
     id: string;
     name: string;
@@ -145,17 +169,17 @@ export interface ProductOutOfStockEvent {
 
 // Orders Events
 export interface OrderCreatedEvent {
-  event: "orderCreated";
+  event: 'orderCreated';
   data: OrderResponseDto;
 }
 
 export interface OrderUpdatedEvent {
-  event: "orderUpdated";
+  event: 'orderUpdated';
   data: OrderResponseDto;
 }
 
 export interface OrderStatusChangedEvent {
-  event: "orderStatusChanged";
+  event: 'orderStatusChanged';
   data: {
     id: string;
     oldStatus: string;
@@ -166,39 +190,39 @@ export interface OrderStatusChangedEvent {
 }
 
 export interface OrderDeletedEvent {
-  event: "orderDeleted";
+  event: 'orderDeleted';
   data: { id: string };
 }
 
 // Reviews Events
 export interface ReviewCreatedEvent {
-  event: "reviewCreated";
+  event: 'reviewCreated';
   data: ReviewResponseDto;
 }
 
 export interface ReviewUpdatedEvent {
-  event: "reviewUpdated";
+  event: 'reviewUpdated';
   data: ReviewResponseDto;
 }
 
 export interface ReviewDeletedEvent {
-  event: "reviewDeleted";
+  event: 'reviewDeleted';
   data: { id: string };
 }
 
 // Payments Events
 export interface PaymentCreatedEvent {
-  event: "paymentCreated";
+  event: 'paymentCreated';
   data: PaymentResponseDto;
 }
 
 export interface PaymentUpdatedEvent {
-  event: "paymentUpdated";
+  event: 'paymentUpdated';
   data: PaymentResponseDto;
 }
 
 export interface PaymentStatusChangedEvent {
-  event: "paymentStatusChanged";
+  event: 'paymentStatusChanged';
   data: {
     id: string;
     oldStatus: string;
@@ -208,24 +232,24 @@ export interface PaymentStatusChangedEvent {
 }
 
 export interface PaymentDeletedEvent {
-  event: "paymentDeleted";
+  event: 'paymentDeleted';
   data: { id: string };
 }
 
 // Analytics Events
 export interface DashboardStatsUpdatedEvent {
-  event: "dashboardStatsUpdated";
+  event: 'dashboardStatsUpdated';
   data: DashboardStatsDto;
 }
 
-// Webhook Events (déjà typés dans webhooks.validator.ts)
-export interface WebhookEventReceived {
-  event: "webhookEvent";
-  data: WebhookEvent;
+// WebSocket Events
+export interface WebSocketEventReceived {
+  event: 'webSocketEvent';
+  data: WebSocketEvent;
 }
 
 // Union de tous les événements possibles
-export type WebSocketEvent =
+export type AllWebSocketEvents =
   | CompanyCreatedEvent
   | CompanyUpdatedEvent
   | CompanyDeletedEvent
@@ -246,18 +270,18 @@ export type WebSocketEvent =
   | PaymentStatusChangedEvent
   | PaymentDeletedEvent
   | DashboardStatsUpdatedEvent
-  | WebhookEventReceived;
+  | WebSocketEventReceived;
 
 // Types pour les états WebSocket
 export interface WebSocketState {
   isConnected: boolean;
   isConnecting: boolean;
   error: string | null;
-  lastEvent: WebSocketEvent | null;
+  lastEvent: AllWebSocketEvents | null;
 }
 
 // Types pour les callbacks
-export type WebSocketEventHandler = (event: WebSocketEvent) => void;
+export type WebSocketEventHandler = (event: AllWebSocketEvents) => void;
 export type WebSocketErrorEventHandler = (error: Error) => void;
 export type WebSocketConnectEventHandler = () => void;
 export type WebSocketDisconnectEventHandler = (reason: string) => void;

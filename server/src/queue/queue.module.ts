@@ -4,11 +4,8 @@ import { ConfigService } from '@nestjs/config';
 import { QueueService } from './queue.service';
 import { QueueController } from './queue.controller';
 import { EmailProcessor } from './processors/email.processor';
-import { PaymentProcessor } from './processors/payment.processor';
-import { ReceiptProcessor } from './processors/receipt.processor';
 import { CommonModule } from '../common/common.module';
 import { CloudinaryModule } from '../common/cloudinary/cloudinary.module';
-import { WebhooksModule } from '../webhooks/webhooks.module';
 
 import { RedisConfig } from '../config/redis.config';
 import { NotificationProcessor } from './processors/notification.processor';
@@ -59,8 +56,6 @@ const BULL_MAX_STALLED_COUNT = 1;
     BullModule.registerQueue(
       { name: 'email' },
       { name: 'notifications' },
-      { name: 'payment' },
-      { name: 'generate-receipt' },
       { name: 'analytics' },
       { name: 'reviews' },
       { name: 'backup' },
@@ -70,14 +65,11 @@ const BULL_MAX_STALLED_COUNT = 1;
     ),
     CommonModule,
     CloudinaryModule,
-    WebhooksModule,
   ],
   providers: [
     QueueService,
     QueueController,
     EmailProcessor,
-    PaymentProcessor,
-    ReceiptProcessor,
     NotificationProcessor,
   ],
   exports: [QueueService, BullModule],

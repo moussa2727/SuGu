@@ -1,7 +1,7 @@
-import * as React from "react";
-import * as SelectPrimitive from "@radix-ui/react-select";
-import { Check, ChevronDown, ChevronUp, X } from "lucide-react";
-import { cn } from "@/src/lib/utils";
+import * as React from 'react';
+import * as SelectPrimitive from '@radix-ui/react-select';
+import { Check, ChevronDown, ChevronUp, X } from 'lucide-react';
+import { cn } from '@/src/lib/utils';
 
 const Select = SelectPrimitive.Root;
 const SelectGroup = SelectPrimitive.Group;
@@ -17,73 +17,92 @@ const SelectTrigger = React.forwardRef<
   }
 >(
   (
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
     { className, children, placeholder, leftIcon, error, success, ...props },
-    ref,
-  ) => (
-    <SelectPrimitive.Trigger
-      ref={ref}
-      className={cn(
-        "flex h-11 w-full items-center justify-between rounded-lg border bg-white px-3 py-2 text-sm",
-        "ring-offset-white transition-all duration-200",
-        "placeholder:text-gray-400",
-        "focus:outline-none focus:border-blue-500",
-        "disabled:cursor-not-allowed disabled:opacity-50",
-        "hover:border-blue-400",
-        // États
-        error && "border-red-500 focus:border-red-500",
-        success && "border-green-500 focus:border-green-500",
-        !error && !success && "border-gray-300",
-        leftIcon && "pl-10",
-        className,
-      )}
-      {...props}
-    >
-      {leftIcon && (
-        <div className="absolute left-3 text-gray-400">{leftIcon}</div>
-      )}
+    ref
+  ) => {
+    const [isOpen, setIsOpen] = React.useState(false);
 
-      <SelectPrimitive.Value placeholder={placeholder} />
+    return (
+      <SelectPrimitive.Trigger
+        ref={ref}
+        onPointerDown={() => setIsOpen(!isOpen)}
+        className={cn(
+          'flex h-12 w-full items-center justify-between rounded-xl border bg-white px-3 py-2 text-sm',
+          'ring-offset-white transition-all duration-200',
+          'placeholder:text-gray-400',
+          'focus:outline-none focus:ring-0 focus:ring-offset-0 focus:border-blue-500',
+          'disabled:cursor-not-allowed disabled:opacity-50',
+          'hover:border-blue-300',
+          // États
+          error && 'border-red-500 focus:border-red-500',
+          success && 'border-green-500 focus:border-green-500',
+          !error && !success && 'border-gray-200',
+          leftIcon && 'pl-10',
+          isOpen && 'border-blue-500',
+          className
+        )}
+        {...props}
+      >
+        {leftIcon && (
+          <div
+            className={cn(
+              'absolute left-3 transition-colors duration-200',
+              isOpen ? 'text-blue-500' : 'text-gray-400',
+              error && 'text-red-500',
+              success && 'text-green-500'
+            )}
+          >
+            {leftIcon}
+          </div>
+        )}
 
-      <div className="flex items-center gap-1">
-        {error && <X className="h-4 w-4 text-red-500" />}
-        {success && <Check className="h-4 w-4 text-green-500" />}
-        <ChevronDown className="h-4 w-4 opacity-50 transition-transform duration-200 group-data-[state=open]:rotate-180" />
-      </div>
-    </SelectPrimitive.Trigger>
-  ),
+        <SelectPrimitive.Value placeholder={placeholder} />
+
+        <div className='flex items-center gap-1'>
+          {error && <X className='h-4 w-4 text-red-500' />}
+          {success && <Check className='h-4 w-4 text-green-500' />}
+          <ChevronDown
+            className={cn(
+              'h-4 w-4 opacity-50 transition-all duration-200',
+              isOpen && 'rotate-180'
+            )}
+          />
+        </div>
+      </SelectPrimitive.Trigger>
+    );
+  }
 );
 SelectTrigger.displayName = SelectPrimitive.Trigger.displayName;
 
 const SelectContent = React.forwardRef<
   React.ElementRef<typeof SelectPrimitive.Content>,
   React.ComponentPropsWithoutRef<typeof SelectPrimitive.Content>
->(({ className, children, position = "popper", ...props }, ref) => (
+>(({ className, children, position = 'popper', ...props }, ref) => (
   <SelectPrimitive.Portal>
     <SelectPrimitive.Content
       ref={ref}
       className={cn(
-        "relative z-50 min-w-32 overflow-hidden rounded-lg border border-gray-200 bg-white text-gray-950 shadow-lg",
-        "data-[state=open]:animate-in data-[state=closed]:animate-out",
-        "data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0",
-        "data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95",
-        "data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2",
-        "data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2",
-        position === "popper" &&
-          "data-[side=bottom]:translate-y-1 data-[side=left]:-translate-x-1",
-        className,
+        'relative z-50 min-w-32 overflow-hidden rounded-xl border border-gray-200 bg-white text-gray-950 shadow-lg',
+        'data-[state=open]:animate-in data-[state=closed]:animate-out',
+        'data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0',
+        'data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95',
+        'data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2',
+        'data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2',
+        position === 'popper' &&
+          'data-[side=bottom]:translate-y-1 data-[side=left]:-translate-x-1',
+        className
       )}
       position={position}
       {...props}
     >
-      <SelectPrimitive.ScrollUpButton className="flex items-center justify-center h-6 cursor-default hover:bg-gray-100">
-        <ChevronUp className="h-4 w-4" />
+      <SelectPrimitive.ScrollUpButton className='flex items-center justify-center h-8 cursor-default hover:bg-gray-50 rounded-t-lg'>
+        <ChevronUp className='h-4 w-4' />
       </SelectPrimitive.ScrollUpButton>
-      <SelectPrimitive.Viewport className="p-1">
+      <SelectPrimitive.Viewport className='p-1.5'>
         {children}
       </SelectPrimitive.Viewport>
-      <SelectPrimitive.ScrollDownButton className="flex items-center justify-center h-6 cursor-default hover:bg-gray-100">
-        <ChevronDown className="h-4 w-4" />
+      <SelectPrimitive.ScrollDownButton className='flex items-center justify-center h-8 cursor-default hover:bg-gray-50 rounded-b-lg'>
+        <ChevronDown className='h-4 w-4' />
       </SelectPrimitive.ScrollDownButton>
     </SelectPrimitive.Content>
   </SelectPrimitive.Portal>
@@ -97,8 +116,8 @@ const SelectLabel = React.forwardRef<
   <SelectPrimitive.Label
     ref={ref}
     className={cn(
-      "py-1.5 pl-8 pr-2 text-sm font-semibold text-gray-900",
-      className,
+      'py-1.5 pl-8 pr-2 text-sm font-semibold text-gray-700',
+      className
     )}
     {...props}
   />
@@ -112,17 +131,18 @@ const SelectItem = React.forwardRef<
   <SelectPrimitive.Item
     ref={ref}
     className={cn(
-      "relative flex w-full cursor-default select-none items-center rounded-md py-1.5 pl-8 pr-2 text-sm outline-none",
-      "transition-colors duration-150",
-      "focus:bg-blue-50 focus:text-blue-700",
-      "data-disabled:pointer-events-none data-disabled:opacity-50",
-      className,
+      'relative flex w-full cursor-default select-none items-center rounded-lg py-2 pl-8 pr-2 text-sm outline-none',
+      'transition-all duration-150',
+      'focus:bg-linear-to-r focus:from-blue-50 focus:to-blue-50/50 focus:text-blue-700',
+      'data-disabled:pointer-events-none data-disabled:opacity-50',
+      'hover:bg-blue-50',
+      className
     )}
     {...props}
   >
-    <span className="absolute left-2 flex h-3.5 w-3.5 items-center justify-center">
+    <span className='absolute left-2 flex h-3.5 w-3.5 items-center justify-center'>
       <SelectPrimitive.ItemIndicator>
-        <Check className="h-4 w-4 text-blue-600" />
+        <Check className='h-4 w-4 text-blue-600 animate-in zoom-in duration-150' />
       </SelectPrimitive.ItemIndicator>
     </span>
 
@@ -137,7 +157,10 @@ const SelectSeparator = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <SelectPrimitive.Separator
     ref={ref}
-    className={cn("-mx-1 my-1 h-px bg-gray-200", className)}
+    className={cn(
+      '-mx-1 my-1 h-px bg-linear-to-r from-transparent via-gray-200 to-transparent',
+      className
+    )}
     {...props}
   />
 ));

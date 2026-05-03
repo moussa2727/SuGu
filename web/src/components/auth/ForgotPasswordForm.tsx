@@ -1,9 +1,21 @@
-"use client";
+'use client';
 
-import { useState } from "react";
-import { useAuth } from "@/src/hooks/useAuth";
-import { ForgotPasswordData } from "@/src/types/auth.types";
-import { forgotPasswordSchema } from "@/src/validators";
+import { useState } from 'react';
+import Link from 'next/link';
+import { Mail, AlertCircle, CheckCircle2, ArrowLeft } from 'lucide-react';
+import { Alert, AlertDescription } from '@/src/components/ui/alert';
+import { Button } from '@/src/components/ui/button';
+import {
+  Card,
+  CardContent,
+  CardHeader,
+  CardTitle,
+  CardDescription,
+} from '@/src/components/ui/card';
+import { Input } from '@/src/components/ui/input';
+import { useAuth } from '@/src/hooks/useAuth';
+import { ForgotPasswordData } from '@/src/types/auth.types';
+import { forgotPasswordSchema } from '@/src/validators';
 
 interface ForgotPasswordFormProps {
   onSuccess?: () => void;
@@ -14,25 +26,25 @@ export function ForgotPasswordForm({
   onSuccess,
   onError,
 }: ForgotPasswordFormProps) {
-  const { forgotPassword, isLoading, error } = useAuth();
+  const { forgotPassword, isLoading, error, clearError } = useAuth();
   const [formData, setFormData] = useState<ForgotPasswordData>({
-    email: "",
+    email: '',
   });
 
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [isSubmitted, setIsSubmitted] = useState(false);
 
-  const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const { name, value } = e.target;
-
-    setFormData((prev) => ({
+  const handleChange = (field: keyof ForgotPasswordData, value: string) => {
+    setFormData(prev => ({
       ...prev,
-      [name]: value,
+      [field]: value,
     }));
 
-    // Effacer l'erreur du champ lorsque l'utilisateur tape
-    if (fieldErrors[name]) {
-      setFieldErrors((prev) => ({ ...prev, [name]: "" }));
+    if (fieldErrors[field]) {
+      setFieldErrors(prev => ({ ...prev, [field]: '' }));
+    }
+    if (error) {
+      clearError();
     }
   };
 
@@ -40,12 +52,11 @@ export function ForgotPasswordForm({
     e.preventDefault();
 
     try {
-      // Validation avec Zod
-      const validation = await forgotPasswordSchema.safeParseAsync(formData);
+      const validation = forgotPasswordSchema.safeParse(formData);
 
       if (!validation.success) {
         const errors: Record<string, string> = {};
-        validation.error.issues.forEach((issue) => {
+        validation.error.issues.forEach(issue => {
           const pathKey = String(issue.path[0]);
           errors[pathKey] = issue.message;
         });
@@ -53,119 +64,101 @@ export function ForgotPasswordForm({
         return;
       }
 
-      await forgotPassword(validation.data);
+      const result = await forgotPassword(validation.data);
+
+      if (result.error) {
+        onError?.(result.error);
+        return;
+      }
+
       setIsSubmitted(true);
       onSuccess?.();
     } catch (err) {
       const errorMessage =
-        err instanceof Error ? err.message : "Erreur lors de la demande";
+        err instanceof Error ? err.message : 'Erreur lors de la demande';
       onError?.(errorMessage);
     }
   };
 
   if (isSubmitted) {
     return (
-      <div className="max-w-md mx-auto p-6 bg-white rounded-lg shadow-md">
-        <div className="text-center">
-          <div className="mb-4">
-            <div className="w-16 h-16 bg-green-100 rounded-full flex items-center justify-center mx-auto">
-              <svg
-                className="w-8 h-8 text-green-600"
-                fill="none"
-                stroke="currentColor"
-                viewBox="0 0 24 24"
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth="2"
-                  d="M5 13l4 4L19 7"
-                ></path>
-              </svg>
+      <Card className='w-full shadow-xl' animated>
+        <CardContent className='pt-6'>
+          <div className='text-center'>
+            <div className='mb-4'>
+              <div className='w-16 h-16 bg-green-100 rounded-full flex items-center justify-center mx-auto'>
+                <CheckCircle2 className='w-8 h-8 text-green-600' />
+              </div>
             </div>
+            <h2 className='text-2xl font-bold text-gray-900 mb-2'>
+              Email envoyé !
+            </h2>
+            <p className='text-gray-600 mb-6'>
+              Si l&apos;email <strong>{formData.email}</strong> existe dans
+              notre base de données, vous recevrez un email avec les
+              instructions pour réinitialiser votre mot de passe.
+            </p>
+            <Button asChild fullWidth>
+              <Link href='/auth/connexion'>
+                <ArrowLeft className='mr-2 h-4 w-4' />
+                Retour à la connexion
+              </Link>
+            </Button>
           </div>
-          <h2 className="text-2xl font-bold text-gray-900 mb-2">
-            Email envoyé !
-          </h2>
-          <p className="text-gray-600 mb-6">
-            Si l&apos;email {formData.email} existe dans notre base de données,
-            vous recevrez un email avec les instructions pour réinitialiser
-            votre mot de passe.
-          </p>
-          <a
-            href="/auth/connexion"
-            className="inline-block px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 transition-colors"
-          >
-            Retour à la connexion
-          </a>
-        </div>
-      </div>
+        </CardContent>
+      </Card>
     );
   }
 
   return (
-    <div className="max-w-md mx-auto p-6 bg-white rounded-lg shadow-md">
-      <div className="text-center mb-6">
-        <h1 className="text-3xl font-bold text-gray-900 mb-2">
+    <Card className='w-full shadow-xl' animated>
+      <CardHeader className='space-y-1 text-center'>
+        <CardTitle className='text-2xl font-bold tracking-tight'>
           Mot de passe oublié
-        </h1>
-        <p className="text-gray-600">
+        </CardTitle>
+        <CardDescription>
           Entrez votre email pour recevoir un lien de réinitialisation
-        </p>
-      </div>
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        <form onSubmit={handleSubmit} className='space-y-4'>
+          {error && (
+            <Alert variant='destructive'>
+              <AlertCircle className='h-4 w-4' />
+              <AlertDescription>{error}</AlertDescription>
+            </Alert>
+          )}
 
-      {error && (
-        <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded mb-6">
-          {error}
-        </div>
-      )}
-
-      <form onSubmit={handleSubmit} className="space-y-6">
-        <div>
-          <label
-            htmlFor="email"
-            className="block text-sm font-medium text-gray-700 mb-2"
-          >
-            Email
-          </label>
-          <input
-            type="email"
-            id="email"
-            name="email"
+          <Input
+            label='Email'
+            type='email'
+            placeholder='vous@exemple.com'
             value={formData.email}
-            onChange={handleChange}
-            className={`w-full px-3 py-2 border rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 ${
-              fieldErrors.email ? "border-red-500" : "border-gray-300"
-            }`}
-            placeholder="vous@exemple.com"
+            onChange={e => handleChange('email', e.target.value)}
+            error={!!fieldErrors.email}
+            helperText={fieldErrors.email}
+            startIcon={<Mail className='h-4 w-4' />}
+            disabled={isLoading}
             required
           />
-          {fieldErrors.email && (
-            <p className="mt-1 text-sm text-red-600">{fieldErrors.email}</p>
-          )}
-        </div>
 
-        <div>
-          <button
-            type="submit"
-            disabled={isLoading}
-            className="w-full flex justify-center py-2 px-4 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 disabled:opacity-50 disabled:cursor-not-allowed"
-          >
+          <Button type='submit' loading={isLoading} fullWidth size='lg'>
             {isLoading
-              ? "Envoi en cours..."
-              : "Envoyer le lien de réinitialisation"}
-          </button>
-        </div>
+              ? 'Envoi en cours...'
+              : 'Envoyer le lien de réinitialisation'}
+          </Button>
 
-        <div className="text-center">
-          <a
-            href="/auth/connexion"
-            className="text-sm text-blue-600 hover:text-blue-500"
-          >
-            Retour à la connexion
-          </a>
-        </div>
-      </form>
-    </div>
+          <div className='text-center'>
+            <Link
+              href='/auth/connexion'
+              className='text-sm text-blue-600 hover:text-blue-500 transition-colors inline-flex items-center'
+            >
+              <ArrowLeft className='mr-1 h-4 w-4' />
+              Retour à la connexion
+            </Link>
+          </div>
+        </form>
+      </CardContent>
+    </Card>
   );
 }

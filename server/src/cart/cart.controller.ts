@@ -6,31 +6,211 @@ import {
   Delete,
   Body,
   Param,
+  Headers,
   UseGuards,
-  Request,
+  BadRequestException,
 } from '@nestjs/common';
-import { CurrentUser } from '../common/decorators/current-user.decorator';
 import {
   ApiTags,
   ApiOperation,
   ApiResponse,
   ApiBearerAuth,
+  ApiHeader,
 } from '@nestjs/swagger';
-import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
+import { CurrentUser } from '@/common/decorators/current-user.decorator';
+import { Public } from '@/common/decorators/public.decorator';
+import { JwtAuthGuard } from '@/common/guards/jwt-auth.guard';
 import { CartService } from './cart.service';
-import { AddToCartDto } from './dto/add-to-cart.dto';
-import { UpdateCartItemDto } from './dto/update-cart-item.dto';
-import { CartResponseDto } from './dto/cart-response.dto';
+import { AddToCartDto, UpdateCartItemDto, CartResponseDto } from './dto';
+
+// ============================================================================
+// CART CONTROLLER
+// ============================================================================
+// ORDRE DES ROUTES (CRITIQUE) :
+//   1. Routes statiques publiques (anonymes) : GET /anonymous, POST /anonymous/add
+//   2. Routes statiques authentifiées : GET /, POST /add, DELETE /clear, POST /checkout
+//   3. Routes dynamiques authentifiées : PATCH /item/:id, DELETE /item/:id
+// ============================================================================
+//
+// RÈGLES D'ACCÈS :
+//   - Routes avec @Public() : Accessibles sans authentification (sessionId requis)
+//   - Routes sans @Public() : Protégées par JwtAuthGuard (userId requis)
+//
+// PANIER ANONYME :
+//   - Utilise x-session-id header (UUID généré côté client, stocké en cookie httpOnly)
+//   - Persisté en base avec userId = null
+//   - Fusion automatique avec panier CLIENT à la connexion (via CartService.mergeCarts)
+//
+// PANIER AUTHENTIFIÉ :
+//   - Un seul panier ACTIVE par userId
+//   - Cache Redis (TTL 600s) invalidé à chaque mutation
+//   - WebSocket cart:updated émis sur user:{userId} uniquement
+// ============================================================================
 
 @ApiTags('Cart')
 @Controller('cart')
-@UseGuards(JwtAuthGuard)
-@ApiBearerAuth()
 export class CartController {
   constructor(private readonly cartService: CartService) {}
 
+  // ==========================================================================
+  // SECTION 1: ROUTES PUBLIQUES (PANIER ANONYME)
+  // ==========================================================================
+  // Ces routes sont accessibles sans authentification JWT.
+  // Nécessitent un header x-session-id pour identifier le panier de session.
+  // ==========================================================================
+
+  @Public()
+  @Get('anonymous')
+  @ApiOperation({
+    summary: 'Récupérer le panier anonyme par sessionId',
+    description:
+      'Accessible sans authentification. Utilise x-session-id pour identifier le panier de session.',
+  })
+  @ApiHeader({
+    name: 'x-session-id',
+    description: 'Identifiant unique de session (UUID généré côté client)',
+    required: true,
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Panier anonyme récupéré avec succès',
+    type: CartResponseDto,
+  })
+  @ApiResponse({
+    status: 400,
+    description: 'Session ID manquant',
+  })
+  async getAnonymousCart(
+    @Headers('x-session-id') sessionId: string,
+  ): Promise<CartResponseDto> {
+    if (!sessionId) {
+      throw new BadRequestException('x-session-id header requis');
+    }
+    return this.cartService.getAnonymousCart(sessionId);
+  }
+
+  @Public()
+  @Post('anonymous/add')
+  @ApiOperation({
+    summary: 'Ajouter un produit au panier anonyme',
+    description:
+      'Accessible sans authentification. Utilise x-session-id pour identifier le panier de session.',
+  })
+  @ApiHeader({
+    name: 'x-session-id',
+    description: 'Identifiant unique de session (UUID généré côté client)',
+    required: true,
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Produit ajouté au panier anonyme',
+    type: CartResponseDto,
+  })
+  @ApiResponse({
+    status: 400,
+    description:
+      'Stock insuffisant, produit non disponible, ou sessionId manquant',
+  })
+  @ApiResponse({ status: 404, description: 'Produit non trouvé' })
+  async addToAnonymousCart(
+    @Headers('x-session-id') sessionId: string,
+    @Body() dto: AddToCartDto,
+  ): Promise<CartResponseDto> {
+    if (!sessionId) {
+      throw new BadRequestException('x-session-id header requis');
+    }
+    return this.cartService.addToAnonymousCart(sessionId, dto);
+  }
+
+  @Public()
+  @Patch('anonymous/item/:id')
+  @ApiOperation({
+    summary: "Mettre à jour la quantité d'un article dans le panier anonyme",
+  })
+  @ApiHeader({
+    name: 'x-session-id',
+    description: 'Identifiant unique de session',
+    required: true,
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Quantité mise à jour',
+    type: CartResponseDto,
+  })
+  @ApiResponse({ status: 400, description: 'Stock insuffisant' })
+  @ApiResponse({ status: 404, description: 'Article non trouvé' })
+  async updateAnonymousCartItem(
+    @Param('id') itemId: string,
+    @Headers('x-session-id') sessionId: string,
+    @Body() dto: UpdateCartItemDto,
+  ): Promise<CartResponseDto> {
+    if (!sessionId) {
+      throw new BadRequestException('x-session-id header requis');
+    }
+    return this.cartService.updateAnonymousCartItem(sessionId, itemId, dto);
+  }
+
+  @Public()
+  @Delete('anonymous/item/:id')
+  @ApiOperation({
+    summary: 'Supprimer un article du panier anonyme',
+  })
+  @ApiHeader({
+    name: 'x-session-id',
+    description: 'Identifiant unique de session',
+    required: true,
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Article supprimé',
+    type: CartResponseDto,
+  })
+  @ApiResponse({ status: 404, description: 'Article non trouvé' })
+  async removeFromAnonymousCart(
+    @Param('id') itemId: string,
+    @Headers('x-session-id') sessionId: string,
+  ): Promise<CartResponseDto> {
+    if (!sessionId) {
+      throw new BadRequestException('x-session-id header requis');
+    }
+    return this.cartService.removeFromAnonymousCart(sessionId, itemId);
+  }
+
+  @Public()
+  @Delete('anonymous/clear')
+  @ApiOperation({
+    summary: 'Vider le panier anonyme',
+  })
+  @ApiHeader({
+    name: 'x-session-id',
+    description: 'Identifiant unique de session',
+    required: true,
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Panier anonyme vidé',
+    type: CartResponseDto,
+  })
+  async clearAnonymousCart(
+    @Headers('x-session-id') sessionId: string,
+  ): Promise<CartResponseDto> {
+    if (!sessionId) {
+      throw new BadRequestException('x-session-id header requis');
+    }
+    return this.cartService.clearAnonymousCart(sessionId);
+  }
+
+  // ==========================================================================
+  // SECTION 2: ROUTES AUTHENTIFIÉES (CLIENT)
+  // ==========================================================================
+  // Ces routes nécessitent une authentification JWT valide.
+  // L'utilisateur est identifié via son token (CurrentUser).
+  // ==========================================================================
+
   @Get()
-  @ApiOperation({ summary: "Récupérer le panier de l'utilisateur" })
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: "Récupérer le panier de l'utilisateur authentifié" })
   @ApiResponse({
     status: 200,
     description: 'Panier récupéré avec succès',
@@ -41,7 +221,9 @@ export class CartController {
   }
 
   @Post('add')
-  @ApiOperation({ summary: 'Ajouter un produit au panier' })
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Ajouter un produit au panier authentifié' })
   @ApiResponse({
     status: 200,
     description: 'Produit ajouté au panier',
@@ -60,6 +242,8 @@ export class CartController {
   }
 
   @Patch('item/:id')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
   @ApiOperation({ summary: "Mettre à jour la quantité d'un article" })
   @ApiResponse({
     status: 200,
@@ -77,6 +261,8 @@ export class CartController {
   }
 
   @Delete('item/:id')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
   @ApiOperation({ summary: 'Supprimer un article du panier' })
   @ApiResponse({
     status: 200,
@@ -92,6 +278,8 @@ export class CartController {
   }
 
   @Delete('clear')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
   @ApiOperation({ summary: 'Vider le panier' })
   @ApiResponse({
     status: 200,
@@ -105,6 +293,8 @@ export class CartController {
   }
 
   @Post('checkout')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
   @ApiOperation({ summary: 'Convertir le panier en commande' })
   @ApiResponse({ status: 201, description: 'Commande créée avec succès' })
   @ApiResponse({ status: 400, description: 'Panier vide ou stock insuffisant' })
@@ -112,5 +302,65 @@ export class CartController {
     @CurrentUser() user: { id: string },
   ): Promise<{ orderId: string; orderNumber: string }> {
     return this.cartService.convertToOrder(user.id);
+  }
+
+  // ==========================================================================
+  // SECTION 3: ROUTE DE FUSION (POST-LOGIN)
+  // ==========================================================================
+  // Cette route est appelée automatiquement après une connexion réussie
+  // pour fusionner le panier anonyme (sessionId) avec le panier authentifié.
+  // ==========================================================================
+
+  @Post('merge')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary:
+      'Fusionner le panier anonyme avec le panier authentifié (post-login)',
+    description:
+      'Appelé automatiquement après connexion. Fusionne le panier de session avec le panier utilisateur.',
+  })
+  @ApiHeader({
+    name: 'x-session-id',
+    description: 'Session ID du panier anonyme à fusionner',
+    required: true,
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Fusion réussie',
+  })
+  async mergeCarts(
+    @Headers('x-session-id') sessionId: string,
+    @CurrentUser() user: { id: string },
+  ): Promise<{ cart: CartResponseDto; mergedCount: number }> {
+    if (!sessionId) {
+      throw new BadRequestException(
+        'x-session-id header requis pour la fusion',
+      );
+    }
+    return this.cartService.mergeCarts(sessionId, user.id);
+  }
+
+  // ==========================================================================
+  // SECTION 4: ROUTE DE REVALIDATION (PRÉ-CHECKOUT)
+  // ==========================================================================
+
+  @Post('revalidate')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'Revalider tous les articles du panier avant checkout',
+    description:
+      'Met à jour les flags isUnavailable, priceChanged, stockChanged pour chaque article.',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Articles revalidés avec succès',
+    type: CartResponseDto,
+  })
+  async revalidateCart(
+    @CurrentUser() user: { id: string },
+  ): Promise<CartResponseDto> {
+    return this.cartService.revalidateCartItems(user.id);
   }
 }

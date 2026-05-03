@@ -26,7 +26,7 @@ export interface EmailJobData {
 
 export interface NotificationJobData {
   userId: string;
-  type: 'email' | 'sms' | 'push' | 'webhook';
+  type: 'email' | 'sms' | 'push';
   title: string;
   body: string;
   channels?: ('email' | 'sms' | 'push')[];
@@ -69,13 +69,7 @@ export interface BackupJobData {
 // ==================== REPORT JOB DATA ====================
 
 export interface ReportJobData {
-  type:
-    | 'users'
-    | 'contacts'
-    | 'statistics'
-    | 'payment'
-    | 'tracking'
-    | 'geofencing';
+  type: 'users' | 'contacts' | 'statistics' | 'tracking' | 'geofencing';
   format: 'pdf' | 'excel' | 'csv' | 'json';
   filters?: Record<string, unknown>;
   dateRange?: {

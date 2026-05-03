@@ -1,11 +1,12 @@
-import { Module } from '@nestjs/common';
+import { Global, Module } from '@nestjs/common';
 import { CloudinaryModule } from './cloudinary/cloudinary.module';
-import { PdfGeneratorModule } from './pdf/pdf-generator.module';
 import { LoggerModule } from './logger/logger.module';
-import { SessionModule } from './middlewares/session.module';
+import { AppEventsService } from './events/app-events.service';
 
+@Global()
 @Module({
-  imports: [CloudinaryModule, PdfGeneratorModule, LoggerModule, SessionModule],
-  exports: [CloudinaryModule, PdfGeneratorModule, LoggerModule, SessionModule],
+  imports: [CloudinaryModule, LoggerModule],
+  providers: [AppEventsService],
+  exports: [CloudinaryModule, LoggerModule, AppEventsService],
 })
 export class CommonModule {}

@@ -36,7 +36,7 @@ export default () => ({
 
   // Bull Queue (optionnel)
   bull: {
-    queuePrefix: 'panameconsulting',
+    queuePrefix: 'sugu',
     defaultJobOptions: {
       attempts: 3,
       backoff: {

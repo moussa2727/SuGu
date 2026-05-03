@@ -1,5 +1,5 @@
 // ==================== FILE: cache/circuit-breaker.service.ts ====================
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { RedisService } from './redis.service';
 
 export interface CircuitState {
@@ -10,7 +10,7 @@ export interface CircuitState {
 }
 
 @Injectable()
-export class CircuitBreakerService {
+export class CircuitBreakerService implements OnModuleInit {
   private readonly logger = new Logger(CircuitBreakerService.name);
   private readonly states = new Map<string, CircuitState>();
   private readonly opts = {
@@ -20,6 +20,20 @@ export class CircuitBreakerService {
   };
 
   constructor(private readonly redis: RedisService) {}
+
+  async onModuleInit() {
+    const keys = await this.redis.getClient().keys('circuit:*');
+    for (const key of keys) {
+      const state = await this.redis.get<CircuitState>(key);
+      if (state) {
+        const circuitKey = key.replace('circuit:', '');
+        this.states.set(circuitKey, state);
+      }
+    }
+    this.logger.log(
+      `Chargé ${this.states.size} états de circuits depuis Redis`,
+    );
+  }
 
   async execute<T>(
     key: string,
@@ -35,7 +49,7 @@ export class CircuitBreakerService {
     }
 
     if (state.state === 'OPEN') {
-      this.setState(key, 'HALF_OPEN', state);
+      void this.setState(key, 'HALF_OPEN', state);
     }
 
     try {
@@ -50,7 +64,7 @@ export class CircuitBreakerService {
       ]);
 
       if (state.state === 'HALF_OPEN') {
-        this.setState(key, 'CLOSED', state);
+        await this.setState(key, 'CLOSED', state);
         this.logger.log(`Circuit ${key} rétabli (CLOSED)`);
       }
 
@@ -64,11 +78,9 @@ export class CircuitBreakerService {
       );
 
       if (state.failures >= this.opts.maxFailures) {
-        this.setState(key, 'OPEN', state);
+        await this.setState(key, 'OPEN', state);
         this.logger.warn(`Circuit OPEN pour ${key}`);
       }
-
-      await this.redis.set(`circuit:${key}`, state, 3600);
 
       if (fallback) return await fallback();
       throw error;
@@ -87,11 +99,11 @@ export class CircuitBreakerService {
     return this.states.get(key)!;
   }
 
-  private setState(
+  private async setState(
     key: string,
     newState: CircuitState['state'],
     current: CircuitState,
-  ): void {
+  ): Promise<void> {
     current.state = newState;
     if (newState === 'OPEN') {
       current.nextAttemptTime = Date.now() + this.opts.resetTimeout;
@@ -100,6 +112,9 @@ export class CircuitBreakerService {
       current.lastFailureTime = 0;
       current.nextAttemptTime = 0;
     }
+
+    // Persister l'état dans Redis
+    await this.redis.set(`circuit:${key}`, current, 3600);
   }
 
   private resetFailures(key: string): void {
@@ -108,13 +123,13 @@ export class CircuitBreakerService {
     state.lastFailureTime = 0;
   }
 
-  forceClose(key: string): void {
-    this.setState(key, 'CLOSED', this.getState(key));
+  async forceClose(key: string): Promise<void> {
+    await this.setState(key, 'CLOSED', this.getState(key));
     this.logger.log(`Circuit ${key} forcé en CLOSED`);
   }
 
-  forceOpen(key: string): void {
-    this.setState(key, 'OPEN', this.getState(key));
+  async forceOpen(key: string): Promise<void> {
+    await this.setState(key, 'OPEN', this.getState(key));
     this.logger.warn(`Circuit ${key} forcé en OPEN`);
   }
 

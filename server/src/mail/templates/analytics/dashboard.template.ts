@@ -200,7 +200,7 @@ export const dashboardTemplate = (data: DashboardTemplateData): string => `
     </style>
 </head>
 <body>
-    <div class="watermark">LOGITRACK</div>
+    <div class="watermark">SuGu</div>
     <div class="container">
         <div class="header">
             <h1>Tableau de Bord</h1>
@@ -327,7 +327,7 @@ export const dashboardTemplate = (data: DashboardTemplateData): string => `
 
         <div class="footer">
             <p>Généré le ${new Date().toLocaleDateString('fr-FR')} à ${new Date().toLocaleTimeString('fr-FR')}</p>
-            <p>Tableau de bord LogiTrack - ${data.company.name}</p>
+            <p>Tableau de bord SuGu - ${data.company.name}</p>
             <p>Pour toute question, contactez-nous à ${data.company.email}</p>
         </div>
     </div>

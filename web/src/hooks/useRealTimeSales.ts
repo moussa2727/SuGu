@@ -1,19 +1,19 @@
-import { useEffect, useCallback, useRef, useState } from "react";
-import { io, Socket } from "socket.io-client";
-import { useAuthStore } from "@/src/stores/authStore";
-import { useOrdersStore } from "@/src/stores/ordersStore";
+import { useEffect, useCallback, useRef, useState } from 'react';
+import { useAuthStore } from '@/src/stores/authStore';
+import { useOrdersStore } from '@/src/stores/ordersStore';
 import {
   OrderResponse,
   OrderStatus,
   PaymentStatus,
-} from "@/src/types/orders.types";
+} from '@/src/types/orders.types';
 import {
   RealTimeSaleEvent,
   JoinCompanyRoomResponse,
   LeaveCompanyRoomResponse,
   JoinAdminRoomResponse,
   GetCompanySalesResponse,
-} from "@/src/validators/websocket/realtime-sales.validator";
+} from '@/src/validators/websocket/realtime-sales.validator';
+import { io, Socket } from 'socket.io-client';
 
 interface UseRealTimeSalesOptions {
   autoConnect?: boolean;
@@ -35,7 +35,7 @@ interface UseRealTimeSalesReturn {
 
   // État
   currentRoom: string | null;
-  roomType: "company" | "admin" | null;
+  roomType: 'company' | 'admin' | null;
 }
 
 /**
@@ -44,7 +44,7 @@ interface UseRealTimeSalesReturn {
  * Version corrigée pour éviter les erreurs React d'accès aux refs
  */
 export function useRealTimeSales(
-  options: UseRealTimeSalesOptions = {},
+  options: UseRealTimeSalesOptions = {}
 ): UseRealTimeSalesReturn {
   const { token } = useAuthStore();
   const { setOrders, addOrder, updateOrder, updateOrderStatus } =
@@ -55,11 +55,16 @@ export function useRealTimeSales(
   const [isConnecting, setIsConnecting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [currentRoom, setCurrentRoom] = useState<string | null>(null);
-  const [roomType, setRoomType] = useState<"company" | "admin" | null>(null);
+  const [roomType, setRoomType] = useState<'company' | 'admin' | null>(null);
+  const connectCalledRef = useRef(false);
 
   // Connexion au WebSocket
   useEffect(() => {
     if (!token) return;
+
+    // Éviter les reconnexions multiples
+    if (connectCalledRef.current) return;
+    connectCalledRef.current = true;
 
     // Utiliser setTimeout pour éviter les setState synchrones
     setTimeout(() => {
@@ -67,52 +72,55 @@ export function useRealTimeSales(
       setError(null);
     }, 0);
 
-    const socketInstance = io("/orders", {
+    const socketInstance = io('/orders', {
       auth: { token },
-      transports: ["websocket"],
+      transports: ['websocket'],
       upgrade: false,
+      reconnection: true,
+      reconnectionAttempts: 5,
+      reconnectionDelay: 2000,
     });
 
     socketRef.current = socketInstance;
 
     // Connexion établie
-    socketInstance.on("connect", () => {
+    socketInstance.on('connect', () => {
       setIsConnected(true);
       setIsConnecting(false);
       setError(null);
-      console.log("Connecté au WebSocket des ventes temps réel");
+      console.log('Connecté au WebSocket des ventes temps réel');
     });
 
     // Déconnexion
-    socketInstance.on("disconnect", () => {
+    socketInstance.on('disconnect', () => {
       setIsConnected(false);
       setCurrentRoom(null);
       setRoomType(null);
-      console.log("Déconnecté du WebSocket des ventes temps réel");
+      console.log('Déconnecté du WebSocket des ventes temps réel');
     });
 
     // Erreurs
-    socketInstance.on("connect_error", (error) => {
+    socketInstance.on('connect_error', error => {
       setIsConnected(false);
       setIsConnecting(false);
-      setError(error.message || "Erreur de connexion");
-      console.error("Erreur de connexion WebSocket:", error);
+      setError(error.message || 'Erreur de connexion');
+      console.error('Erreur de connexion WebSocket:', error);
     });
 
     // Événements de ventes temps réel
-    socketInstance.on("realTimeSale", (event: RealTimeSaleEvent) => {
-      console.log("Nouvelle vente temps réel:", event);
+    socketInstance.on('realTimeSale', (event: RealTimeSaleEvent) => {
+      console.log('Nouvelle vente temps réel:', event);
 
       // Mettre à jour les commandes dans le store
-      if (event.type === "NEW_ORDER") {
+      if (event.type === 'NEW_ORDER') {
         // Convertir l'événement en OrderResponse partiel
         const orderResponse: Partial<OrderResponse> = {
           id: event.orderId,
           orderNumber: event.orderNumber,
-          clientId: "",
-          clientName: "",
-          clientPhone: "",
-          clientEmail: "",
+          clientId: '',
+          clientName: '',
+          clientPhone: '',
+          clientEmail: '',
           subtotal: event.totalAmount,
           shippingCost: 0,
           taxAmount: 0,
@@ -120,8 +128,8 @@ export function useRealTimeSales(
           totalAmount: event.totalAmount,
           orderStatus: event.orderStatus as OrderStatus,
           paymentStatus: event.paymentStatus as PaymentStatus,
-          items: event.items.map((item) => ({
-            id: "",
+          items: event.items.map(item => ({
+            id: '',
             productId: item.productId,
             productName: item.productName,
             unitPrice: item.unitPrice,
@@ -135,9 +143,9 @@ export function useRealTimeSales(
           updatedAt: event.createdAt.toISOString(),
         };
         addOrder(orderResponse as OrderResponse);
-      } else if (event.type === "ORDER_STATUS_UPDATE") {
+      } else if (event.type === 'ORDER_STATUS_UPDATE') {
         updateOrderStatus(event.orderId, event.orderStatus as OrderStatus);
-      } else if (event.type === "PAYMENT_CONFIRMED") {
+      } else if (event.type === 'PAYMENT_CONFIRMED') {
         updateOrder(event.orderId, {
           paymentStatus: event.paymentStatus as PaymentStatus,
           orderStatus: event.orderStatus as OrderStatus,
@@ -155,6 +163,7 @@ export function useRealTimeSales(
         socketRef.current.disconnect();
         socketRef.current = null;
       }
+      connectCalledRef.current = false;
     };
   }, [
     token,
@@ -169,23 +178,23 @@ export function useRealTimeSales(
   const joinCompanyRoom =
     useCallback(async (): Promise<JoinCompanyRoomResponse> => {
       if (!socketRef.current) {
-        throw new Error("WebSocket non connecté");
+        throw new Error('WebSocket non connecté');
       }
 
-      return new Promise<JoinCompanyRoomResponse>((resolve) => {
+      return new Promise<JoinCompanyRoomResponse>(resolve => {
         socketRef.current!.emit(
-          "joinCompanyRoom",
+          'joinCompanyRoom',
           {},
           (response: JoinCompanyRoomResponse) => {
             if (response.success) {
               setCurrentRoom(response.roomName);
-              setRoomType("company");
+              setRoomType('company');
               console.log("Rejoint la room d'entreprise:", response.roomName);
             } else {
               setError(response.message);
             }
             resolve(response);
-          },
+          }
         );
       });
     }, []);
@@ -194,12 +203,12 @@ export function useRealTimeSales(
   const leaveCompanyRoom =
     useCallback(async (): Promise<LeaveCompanyRoomResponse> => {
       if (!socketRef.current) {
-        throw new Error("WebSocket non connecté");
+        throw new Error('WebSocket non connecté');
       }
 
-      return new Promise<LeaveCompanyRoomResponse>((resolve) => {
+      return new Promise<LeaveCompanyRoomResponse>(resolve => {
         socketRef.current!.emit(
-          "leaveCompanyRoom",
+          'leaveCompanyRoom',
           {},
           (response: LeaveCompanyRoomResponse) => {
             if (response.success) {
@@ -210,7 +219,7 @@ export function useRealTimeSales(
               setError(response.message);
             }
             resolve(response);
-          },
+          }
         );
       });
     }, []);
@@ -219,23 +228,23 @@ export function useRealTimeSales(
   const joinAdminRoom =
     useCallback(async (): Promise<JoinAdminRoomResponse> => {
       if (!socketRef.current) {
-        throw new Error("WebSocket non connecté");
+        throw new Error('WebSocket non connecté');
       }
 
-      return new Promise<JoinAdminRoomResponse>((resolve) => {
+      return new Promise<JoinAdminRoomResponse>(resolve => {
         socketRef.current!.emit(
-          "joinAdminRoom",
+          'joinAdminRoom',
           {},
           (response: JoinAdminRoomResponse) => {
             if (response.success) {
-              setCurrentRoom("admins");
-              setRoomType("admin");
-              console.log("Rejoint la room admin");
+              setCurrentRoom('admins');
+              setRoomType('admin');
+              console.log('Rejoint la room admin');
             } else {
               setError(response.message);
             }
             resolve(response);
-          },
+          }
         );
       });
     }, []);
@@ -247,12 +256,12 @@ export function useRealTimeSales(
       companySlug?: string;
     }): Promise<GetCompanySalesResponse> => {
       if (!socketRef.current) {
-        throw new Error("WebSocket non connecté");
+        throw new Error('WebSocket non connecté');
       }
 
-      return new Promise<GetCompanySalesResponse>((resolve) => {
+      return new Promise<GetCompanySalesResponse>(resolve => {
         socketRef.current!.emit(
-          "getCompanySales",
+          'getCompanySales',
           filters || {},
           (response: GetCompanySalesResponse) => {
             if (response.orders) {
@@ -262,14 +271,14 @@ export function useRealTimeSales(
                 meta: response.meta,
               });
             } else {
-              setError("Erreur lors de la récupération des ventes");
+              setError('Erreur lors de la récupération des ventes');
             }
             resolve(response);
-          },
+          }
         );
       });
     },
-    [setOrders],
+    [setOrders]
   );
 
   // Le socket n'est pas exposé directement pour éviter les erreurs React

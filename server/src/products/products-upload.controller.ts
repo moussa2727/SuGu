@@ -21,37 +21,40 @@ import {
   ApiOperation,
   ApiResponse,
 } from '@nestjs/swagger';
-import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
-import { RolesGuard } from '../common/guards/roles.guard';
-import { Roles } from '../common/decorators/roles.decorator';
+import { JwtAuthGuard } from '@/common/guards/jwt-auth.guard';
+import { RolesGuard } from '@/common/guards/roles.guard';
+import { Roles } from '@/common/decorators/roles.decorator';
 import { UserRole } from '@prisma/client';
-import { CloudinaryService } from '../common/cloudinary/cloudinary.service';
-import { ProductsRepository } from './repositories/products.repository';
+import { CloudinaryService } from '@/common/cloudinary/cloudinary.service';
+import { ProductsRepository } from '@/products/repositories/products.repository';
 import {
   UploadProductImageResponseDto,
   UpdateImageAltTextDto,
   ReorderImagesDto,
   DeleteImageResponseDto,
   ProductImagesListDto,
-} from './dto/upload-product-image.dto';
-import { multerConfig } from '../upload/multer.config';
-import type { CurrentUser } from '../interfaces/current-user.interface';
+} from '@/products/dto/upload-product-image.dto';
+import { multerConfig } from '@/upload/multer.config';
+import { CurrentUser } from '@/interfaces/current-user.interface';
 
 @ApiTags('Products Upload')
 @Controller('products/:productId/images')
 @UseGuards(JwtAuthGuard, RolesGuard)
 @ApiBearerAuth()
 export class ProductsUploadController {
+  private readonly MAX_IMAGES_PER_PRODUCT = 5;
+
   constructor(
     private readonly cloudinaryService: CloudinaryService,
     private readonly productsRepository: ProductsRepository,
   ) {}
 
   /**
-   * Upload une image produit vers Cloudinary
+   * Upload une image produit
+   *  MANAGER uniquement
    */
   @Post()
-  @Roles(UserRole.ADMIN, UserRole.MANAGER)
+  @Roles(UserRole.MANAGER)
   @UseInterceptors(FileInterceptor('image', multerConfig))
   @ApiConsumes('multipart/form-data')
   @ApiBody({
@@ -85,28 +88,42 @@ export class ProductsUploadController {
     }
 
     const userId = req.user.id;
-    const userRole = req.user.role as UserRole;
+    const userRole = req.user.role;
 
-    // Vérifier que le produit existe et appartient au manager
+    if (userRole !== UserRole.MANAGER) {
+      throw new BadRequestException(
+        'Seul un manager peut gérer les images produits',
+      );
+    }
+
     const product = await this.productsRepository.findById(productId, true);
     if (!product) {
       throw new BadRequestException('Produit non trouvé');
     }
 
-    // Vérifier les permissions
-    if (userRole === UserRole.MANAGER) {
-      const managerProfile =
-        await this.productsRepository.getManagerProfileByUserId(userId);
-      if (!managerProfile || product.managerProfileId !== managerProfile.id) {
-        throw new BadRequestException(
-          'Vous ne pouvez modifier que vos propres produits',
-        );
-      }
+    const managerProfile =
+      await this.productsRepository.getManagerProfileByUserId(userId);
+    if (!managerProfile || product.managerProfileId !== managerProfile.id) {
+      throw new BadRequestException(
+        'Vous ne pouvez modifier que vos propres produits',
+      );
     }
+
+    //  Vérifier la limite de 5 images
+    const currentImageCount =
+      await this.productsRepository.countProductImages(productId);
+    if (currentImageCount >= this.MAX_IMAGES_PER_PRODUCT) {
+      throw new BadRequestException(
+        `Maximum ${this.MAX_IMAGES_PER_PRODUCT} images par produit`,
+      );
+    }
+
+    const isFirstImage = currentImageCount === 0;
+    const shouldBePrimary = isPrimary === 'true' || isFirstImage;
 
     // Upload vers Cloudinary
     const result = await this.cloudinaryService.uploadFile(file, {
-      folder: 'products',
+      folder: 'uploads/SuGu/products',
       transformations: [
         { width: 800, height: 800, crop: 'fill' },
         { quality: 'auto' },
@@ -114,15 +131,28 @@ export class ProductsUploadController {
       ],
     });
 
-    // Créer l'entrée ProductImage en base
+    if (shouldBePrimary) {
+      await this.productsRepository.updateManyProductImages(
+        { productId },
+        { isPrimary: false },
+      );
+    }
+
     const productImage = await this.productsRepository.createProductImage({
       product: { connect: { id: productId } },
       url: result.url,
       publicId: result.publicId,
       altText: altText || null,
-      isPrimary: isPrimary === 'true',
-      sortOrder: 0,
+      isPrimary: shouldBePrimary,
+      sortOrder: currentImageCount,
     });
+
+    if (shouldBePrimary && !product.photoUrl) {
+      await this.productsRepository.update(productId, {
+        photoUrl: result.url,
+        photoPublicId: result.publicId,
+      });
+    }
 
     return {
       id: productImage.id,
@@ -137,6 +167,7 @@ export class ProductsUploadController {
 
   /**
    * Liste des images d'un produit
+   *  Public (visibilité stricte)
    */
   @Get()
   @ApiOperation({ summary: "Liste des images d'un produit" })
@@ -144,6 +175,18 @@ export class ProductsUploadController {
   async getProductImages(
     @Param('productId') productId: string,
   ): Promise<ProductImagesListDto> {
+    //  Vérifier la visibilité publique
+    const product = await this.productsRepository.findById(productId, false);
+    if (!product || !product.isActive || product.isDeleted) {
+      throw new BadRequestException('Produit non disponible');
+    }
+    if (
+      !product.managerProfile?.user?.isActive ||
+      !product.managerProfile?.companyIsActive
+    ) {
+      throw new BadRequestException('Produit non disponible');
+    }
+
     const images = await this.productsRepository.findProductImages(productId);
 
     return {
@@ -163,9 +206,10 @@ export class ProductsUploadController {
 
   /**
    * Définir une image comme principale
+   *  MANAGER uniquement
    */
   @Patch(':imageId/primary')
-  @Roles(UserRole.ADMIN, UserRole.MANAGER)
+  @Roles(UserRole.MANAGER)
   @ApiOperation({ summary: 'Définir une image comme principale' })
   @ApiResponse({ status: 200, type: UploadProductImageResponseDto })
   async setPrimaryImage(
@@ -174,36 +218,33 @@ export class ProductsUploadController {
     @Request() req: { user: CurrentUser },
   ): Promise<UploadProductImageResponseDto> {
     const userId = req.user.id;
-    const userRole = req.user.role as UserRole;
 
-    // Vérifier le produit
     const product = await this.productsRepository.findById(productId, true);
     if (!product) {
       throw new BadRequestException('Produit non trouvé');
     }
 
-    // Vérifier les permissions
-    if (userRole === UserRole.MANAGER) {
-      const managerProfile =
-        await this.productsRepository.getManagerProfileByUserId(userId);
-      if (!managerProfile || product.managerProfileId !== managerProfile.id) {
-        throw new BadRequestException('Accès non autorisé');
-      }
+    const managerProfile =
+      await this.productsRepository.getManagerProfileByUserId(userId);
+    if (!managerProfile || product.managerProfileId !== managerProfile.id) {
+      throw new BadRequestException('Accès non autorisé');
     }
 
-    // Mettre toutes les images à isPrimary = false
+    const image = await this.productsRepository.findProductImageById(imageId);
+    if (!image || image.productId !== productId) {
+      throw new BadRequestException('Image non trouvée');
+    }
+
     await this.productsRepository.updateManyProductImages(
       { productId },
       { isPrimary: false },
     );
 
-    // Mettre l'image sélectionnée à isPrimary = true
     const updatedImage = await this.productsRepository.updateProductImage(
       imageId,
       { isPrimary: true },
     );
 
-    // Mettre à jour le produit avec la nouvelle photoUrl
     await this.productsRepository.update(productId, {
       photoUrl: updatedImage.url,
       photoPublicId: updatedImage.publicId,
@@ -221,10 +262,11 @@ export class ProductsUploadController {
   }
 
   /**
-   * Mettre à jour le texte alternatif
+   * Mettre à jour le texte alternatif d'une image
+   *  MANAGER uniquement
    */
   @Patch(':imageId/alt')
-  @Roles(UserRole.ADMIN, UserRole.MANAGER)
+  @Roles(UserRole.MANAGER)
   @ApiOperation({ summary: 'Mettre à jour le texte alternatif' })
   @ApiResponse({ status: 200, type: UploadProductImageResponseDto })
   async updateAltText(
@@ -234,21 +276,21 @@ export class ProductsUploadController {
     @Request() req: { user: CurrentUser },
   ): Promise<UploadProductImageResponseDto> {
     const userId = req.user.id;
-    const userRole = req.user.role as UserRole;
 
-    // Vérifier le produit
     const product = await this.productsRepository.findById(productId, true);
     if (!product) {
       throw new BadRequestException('Produit non trouvé');
     }
 
-    // Vérifier les permissions
-    if (userRole === UserRole.MANAGER) {
-      const managerProfile =
-        await this.productsRepository.getManagerProfileByUserId(userId);
-      if (!managerProfile || product.managerProfileId !== managerProfile.id) {
-        throw new BadRequestException('Accès non autorisé');
-      }
+    const managerProfile =
+      await this.productsRepository.getManagerProfileByUserId(userId);
+    if (!managerProfile || product.managerProfileId !== managerProfile.id) {
+      throw new BadRequestException('Accès non autorisé');
+    }
+
+    const image = await this.productsRepository.findProductImageById(imageId);
+    if (!image || image.productId !== productId) {
+      throw new BadRequestException('Image non trouvée');
     }
 
     const updatedImage = await this.productsRepository.updateProductImage(
@@ -269,31 +311,35 @@ export class ProductsUploadController {
 
   /**
    * Réordonner les images
+   *  MANAGER uniquement
    */
   @Patch('reorder')
-  @Roles(UserRole.ADMIN, UserRole.MANAGER)
+  @Roles(UserRole.MANAGER)
   @ApiOperation({ summary: 'Réordonner les images' })
   @ApiResponse({ status: 200 })
   async reorderImages(
     @Param('productId') productId: string,
     @Body() dto: ReorderImagesDto,
     @Request() req: { user: CurrentUser },
-  ): Promise<void> {
+  ): Promise<{ success: boolean }> {
     const userId = req.user.id;
-    const userRole = req.user.role;
 
-    // Vérifier le produit
     const product = await this.productsRepository.findById(productId, true);
     if (!product) {
       throw new BadRequestException('Produit non trouvé');
     }
 
-    // Vérifier les permissions
-    if (userRole === UserRole.MANAGER) {
-      const managerProfile =
-        await this.productsRepository.getManagerProfileByUserId(userId);
-      if (!managerProfile || product.managerProfileId !== managerProfile.id) {
-        throw new BadRequestException('Accès non autorisé');
+    const managerProfile =
+      await this.productsRepository.getManagerProfileByUserId(userId);
+    if (!managerProfile || product.managerProfileId !== managerProfile.id) {
+      throw new BadRequestException('Accès non autorisé');
+    }
+
+    // Vérifier que toutes les images appartiennent au produit
+    for (const imageId of dto.imageIds) {
+      const image = await this.productsRepository.findProductImageById(imageId);
+      if (!image || image.productId !== productId) {
+        throw new BadRequestException(`Image ${imageId} invalide`);
       }
     }
 
@@ -303,13 +349,16 @@ export class ProductsUploadController {
         sortOrder: i,
       });
     }
+
+    return { success: true };
   }
 
   /**
    * Supprimer une image
+   *  MANAGER uniquement
    */
   @Delete(':imageId')
-  @Roles(UserRole.ADMIN, UserRole.MANAGER)
+  @Roles(UserRole.MANAGER)
   @ApiOperation({ summary: 'Supprimer une image' })
   @ApiResponse({ status: 200, type: DeleteImageResponseDto })
   async deleteImage(
@@ -318,28 +367,30 @@ export class ProductsUploadController {
     @Request() req: { user: CurrentUser },
   ): Promise<DeleteImageResponseDto> {
     const userId = req.user.id;
-    const userRole = req.user.role;
 
-    // Vérifier le produit
     const product = await this.productsRepository.findById(productId, true);
     if (!product) {
       throw new BadRequestException('Produit non trouvé');
     }
 
-    // Vérifier les permissions
-    if (userRole === UserRole.MANAGER) {
-      const managerProfile =
-        await this.productsRepository.getManagerProfileByUserId(userId);
-      if (!managerProfile || product.managerProfileId !== managerProfile.id) {
-        throw new BadRequestException('Accès non autorisé');
-      }
+    const managerProfile =
+      await this.productsRepository.getManagerProfileByUserId(userId);
+    if (!managerProfile || product.managerProfileId !== managerProfile.id) {
+      throw new BadRequestException('Accès non autorisé');
     }
 
-    // Récupérer l'image
     const image = await this.productsRepository.findProductImageById(imageId);
-
-    if (!image) {
+    if (!image || image.productId !== productId) {
       throw new BadRequestException('Image non trouvée');
+    }
+
+    //  Vérifier que ce n'est pas la dernière image
+    const imageCount =
+      await this.productsRepository.countProductImages(productId);
+    if (imageCount === 1) {
+      throw new BadRequestException(
+        'Impossible de supprimer la seule image du produit',
+      );
     }
 
     // Supprimer de Cloudinary
@@ -350,7 +401,7 @@ export class ProductsUploadController {
     // Supprimer de la base
     await this.productsRepository.deleteProductImage(imageId);
 
-    // Si c'était l'image principale, mettre à jour le produit
+    //  Si c'était l'image principale, promouvoir la suivante
     if (image.isPrimary) {
       const nextImage = await this.productsRepository.findFirstProductImage(
         { productId },
@@ -364,12 +415,6 @@ export class ProductsUploadController {
         await this.productsRepository.update(productId, {
           photoUrl: nextImage.url,
           photoPublicId: nextImage.publicId,
-        });
-      } else {
-        // Plus d'images, mettre photoUrl à null
-        await this.productsRepository.update(productId, {
-          photoUrl: undefined,
-          photoPublicId: undefined,
         });
       }
     }

@@ -2,7 +2,6 @@ import { Logger } from '@nestjs/common';
 import { Processor, Process } from '@nestjs/bull';
 import type { Job } from 'bull';
 import { EmailConfig } from '../../config/email.config';
-import { LoggerSanitizer } from '../../common/utils/logger-sanitizer.util';
 import { EmailJobData } from '../../interfaces/queue.interface';
 
 const EMAIL_SEND_TIMEOUT = 180000;
@@ -18,10 +17,13 @@ export class EmailProcessor {
   @Process('send-email')
   async handleSendEmail(job: Job<EmailJobData>) {
     const { data } = job;
+    const toAddresses = Array.isArray(data.to) ? data.to : [data.to || ''];
+    const domains = toAddresses
+      .map((email) => email.split('@')[1] || 'unknown')
+      .filter(Boolean)
+      .join(', ');
 
-    const toEmail = Array.isArray(data.to) ? data.to.join(', ') : data.to;
-    const domain = toEmail.split('@')[1];
-    this.logger.log(`Traitement email pour domaine ${domain}`);
+    this.logger.log(`Traitement email pour domaine(s) ${domains}`);
 
     try {
       const timeoutPromise = new Promise((_, reject) => {
@@ -36,11 +38,9 @@ export class EmailProcessor {
         );
       });
 
-      const toAddress = Array.isArray(data.to) ? data.to[0] : data.to || '';
-
-      // Utiliser EmailConfig directement au lieu de MailService
+      // Transmettre tous les destinataires prévus
       const emailPromise = this.emailConfig.sendEmail({
-        to: toAddress,
+        to: data.to || '',
         subject: data.subject || '',
         html: data.html || '',
       });
@@ -54,7 +54,7 @@ export class EmailProcessor {
       if (!result.success) {
         throw new Error(result.error || 'Échec envoi email');
       }
-      this.logger.log(`Email envoyé avec succès à ${domain}`);
+      this.logger.log(`Email envoyé avec succès à ${domains}`);
 
       return {
         success: true,
@@ -64,7 +64,7 @@ export class EmailProcessor {
       };
     } catch (error) {
       const errorMessage = (error as Error).message;
-      this.logger.error(`Erreur d'envoi d'email à ${domain}`, errorMessage);
+      this.logger.error(`Erreur d'envoi d'email à ${domains}`, errorMessage);
 
       if (
         errorMessage.includes('ENETUNREACH') ||
@@ -72,7 +72,7 @@ export class EmailProcessor {
         errorMessage.includes('ECONNREFUSED')
       ) {
         this.logger.error(
-          `Problème de connexion Gmail API pour ${domain} - tentative ${job.attemptsMade + 1}/${job.opts.attempts || 3}`,
+          `Problème de connexion Gmail API pour ${domains} - tentative ${job.attemptsMade + 1}/${job.opts.attempts || 3}`,
         );
         if (job.attemptsMade < (job.opts.attempts || 3) - 1) {
           throw error;
@@ -81,7 +81,7 @@ export class EmailProcessor {
 
       if (job.attemptsMade >= (job.opts.attempts || 3) - 1) {
         this.logger.error(
-          `Échec définitif d'envoi d'email à ${domain} après ${job.attemptsMade + 1} tentatives`,
+          `Échec définitif d'envoi d'email à ${domains} après ${job.attemptsMade + 1} tentatives`,
         );
       }
 
@@ -104,13 +104,8 @@ export class EmailProcessor {
 
     for (const email of emails) {
       try {
-        const toAddress = Array.isArray(email.to)
-          ? email.to[0]
-          : email.to || '';
-
-        // Utiliser EmailConfig directement
         const result = await this.emailConfig.sendEmail({
-          to: toAddress,
+          to: email.to || '',
           subject: email.subject,
           html: email.html,
         });
@@ -118,16 +113,16 @@ export class EmailProcessor {
         results.push({
           success: result.success,
           to: Array.isArray(email.to)
-            ? email.to.map((e: string) => LoggerSanitizer.maskEmail(e))
-            : LoggerSanitizer.maskEmail(email.to),
+            ? email.to.map((e: string) => e)
+            : email.to,
           messageId: result.messageId,
         });
       } catch (error) {
         results.push({
           success: false,
           to: Array.isArray(email.to)
-            ? email.to.map((e: string) => LoggerSanitizer.maskEmail(e))
-            : LoggerSanitizer.maskEmail(email.to),
+            ? email.to.map((e: string) => e)
+            : email.to,
           error: (error as Error).message,
         });
       }
@@ -138,14 +133,4 @@ export class EmailProcessor {
     return results;
   }
 
-  // Méthode pour nettoyer les jobs en erreur
-  cleanFailedJobs(): void {
-    try {
-      // Note: L'accès à la queue nécessite l'injection de Queue
-      // Cette méthode devrait être déplacée ou supprimée si non utilisée
-      this.logger.log('Nettoyage des jobs échoués');
-    } catch (error) {
-      this.logger.error('Erreur lors du nettoyage des jobs', error);
-    }
-  }
 }

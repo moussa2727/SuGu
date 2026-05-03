@@ -1,7 +1,7 @@
 import { PartialType, OmitType } from '@nestjs/mapped-types';
 import { CreateProductDto } from './create-product.dto';
-import { IsUUID, IsOptional } from 'class-validator';
-import { ApiProperty } from '@nestjs/swagger';
+import { IsUUID, IsOptional, IsBoolean } from 'class-validator';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export class UpdateProductDto extends PartialType(
   OmitType(CreateProductDto, ['photoUrl'] as const),
@@ -27,4 +27,12 @@ export class UpdateProductDto extends PartialType(
   @ApiProperty({ example: '2025-01-31', description: 'Date fin promotion' })
   @IsOptional()
   discountEnd?: string;
+
+  @ApiPropertyOptional({
+    example: true,
+    description: 'Statut actif du produit',
+  })
+  @IsOptional()
+  @IsBoolean()
+  isActive?: boolean;
 }

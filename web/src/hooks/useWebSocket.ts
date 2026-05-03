@@ -1,12 +1,12 @@
-import { useEffect, useRef, useState, useCallback } from "react";
-import { Socket } from "socket.io-client";
-import { websocketService } from "@/src/lib/websocket";
-import { useAuthStore } from "@/src/stores/authStore";
+import { useEffect, useRef, useState, useCallback } from 'react';
+import { websocketService } from '@/src/lib/websocket';
+import { useAuthStore } from '@/src/stores/authStore';
 import {
   WebSocketState,
-  WebSocketEvent,
+  AllWebSocketEvents,
   WebSocketEventHandler,
-} from "@/src/types/websocket.types";
+} from '@/src/types/websocket.types';
+import { Socket } from 'socket.io-client';
 
 /**
  * Hook principal pour la gestion WebSocket
@@ -21,16 +21,29 @@ export const useWebSocket = () => {
   });
 
   const eventHandlersRef = useRef<Map<string, WebSocketEventHandler[]>>(
-    new Map(),
+    new Map()
   );
   const socketRef = useRef<Socket | null>(null);
+  const connectCalledRef = useRef(false);
+  const retryCountRef = useRef(0);
+  const maxRetries = 3;
 
   /**
    * Connexion au WebSocket
    */
   const connect = useCallback(async () => {
+    // Prevent infinite retries
+    if (retryCountRef.current >= maxRetries) {
+      setState(prev => ({
+        ...prev,
+        error:
+          'Serveur WebSocket non disponible. Vérifiez que le serveur backend est démarré.',
+      }));
+      return;
+    }
+
     if (!token) {
-      setState((prev) => ({
+      setState(prev => ({
         ...prev,
         error: "Token d'authentification requis",
       }));
@@ -41,7 +54,8 @@ export const useWebSocket = () => {
       return;
     }
 
-    setState((prev) => ({ ...prev, isConnecting: true, error: null }));
+    retryCountRef.current++;
+    setState(prev => ({ ...prev, isConnecting: true, error: null }));
 
     try {
       await websocketService.connect(token);
@@ -49,10 +63,11 @@ export const useWebSocket = () => {
 
       if (socket) {
         socketRef.current = socket;
+        retryCountRef.current = 0; // Reset retry count on success
 
         // Configuration des écouteurs d'événements
-        socket.on("connect", () => {
-          setState((prev) => ({
+        socket.on('connect', () => {
+          setState(prev => ({
             ...prev,
             isConnected: true,
             isConnecting: false,
@@ -60,17 +75,17 @@ export const useWebSocket = () => {
           }));
         });
 
-        socket.on("disconnect", (reason) => {
-          setState((prev) => ({
+        socket.on('disconnect', reason => {
+          setState(prev => ({
             ...prev,
             isConnected: false,
             isConnecting: false,
           }));
-          console.log("WebSocket déconnecté:", reason);
+          console.log('WebSocket déconnecté:', reason);
         });
 
-        socket.on("connect_error", (error) => {
-          setState((prev) => ({
+        socket.on('connect_error', error => {
+          setState(prev => ({
             ...prev,
             isConnected: false,
             isConnecting: false,
@@ -80,16 +95,16 @@ export const useWebSocket = () => {
 
         // Écoute des événements génériques
         socket.onAny((eventName, ...args) => {
-          const event: WebSocketEvent = {
+          const event: AllWebSocketEvents = {
             event: eventName,
             data: args[0],
           };
 
-          setState((prev) => ({ ...prev, lastEvent: event }));
+          setState(prev => ({ ...prev, lastEvent: event }));
 
           // Notifier tous les handlers enregistrés
           const handlers = eventHandlersRef.current.get(eventName) || [];
-          handlers.forEach((handler) => {
+          handlers.forEach(handler => {
             try {
               handler(event);
             } catch (error) {
@@ -99,10 +114,10 @@ export const useWebSocket = () => {
         });
       }
     } catch (error) {
-      setState((prev) => ({
+      setState(prev => ({
         ...prev,
         isConnecting: false,
-        error: error instanceof Error ? error.message : "Erreur de connexion",
+        error: error instanceof Error ? error.message : 'Erreur de connexion',
       }));
     }
   }, [token, state.isConnected, state.isConnecting]);
@@ -140,7 +155,7 @@ export const useWebSocket = () => {
         }
       };
     },
-    [],
+    []
   );
 
   /**
@@ -153,7 +168,7 @@ export const useWebSocket = () => {
     } else {
       console.warn(
         "WebSocket non connecté, impossible d'envoyer l'événement:",
-        eventName,
+        eventName
       );
     }
   }, []);
@@ -164,53 +179,48 @@ export const useWebSocket = () => {
   const joinNamespace = useCallback((namespace: string) => {
     const socket = websocketService.getSocket();
     if (socket?.connected) {
-      socket.emit("joinNamespace", namespace);
+      socket.emit('joinNamespace', namespace);
     }
   }, []);
 
   /**
-   * S'abonner aux événements d'une commande (webhooks)
+   * S'abonner aux événements d'une commande (websocket)
    */
   const subscribeToOrder = useCallback((orderId: string) => {
     websocketService.subscribeToOrder(orderId);
   }, []);
 
   /**
-   * S'abonner aux événements utilisateur (webhooks)
+   * S'abonner aux événements utilisateur (websocket)
    */
   const subscribeToUser = useCallback((userId: string) => {
     websocketService.subscribeToUser(userId);
   }, []);
 
   /**
-   * Se désabonner d'une room (webhooks)
+   * Se désabonner d'une room (websocket)
    */
   const unsubscribe = useCallback((room: string) => {
     websocketService.unsubscribe(room);
   }, []);
 
-  // Connexion automatique quand le token est disponible
+  // Connexion automatique quand le token est disponible (une seule fois)
   useEffect(() => {
-    if (token && !state.isConnected && !state.isConnecting) {
+    if (
+      token &&
+      !state.isConnected &&
+      !state.isConnecting &&
+      !connectCalledRef.current
+    ) {
+      connectCalledRef.current = true;
       connect();
     }
-  }, [token, connect, state.isConnected, state.isConnecting]);
-
-  // Health check périodique
-  useEffect(() => {
-    if (!state.isConnected) return;
-
-    const interval = setInterval(async () => {
-      const isHealthy = await websocketService.healthCheck();
-      if (!isHealthy && state.isConnected) {
-        console.log("Health check failed, attempting reconnection...");
-        setState((prev) => ({ ...prev, isConnected: false }));
-        connect();
-      }
-    }, 30000); // Check every 30 seconds
-
-    return () => clearInterval(interval);
-  }, [state.isConnected, connect]);
+    // Reset le flag quand déconnecté
+    if (!token) {
+      connectCalledRef.current = false;
+      retryCountRef.current = 0;
+    }
+  }, [token, state.isConnected, state.isConnecting, connect]);
 
   // Déconnexion quand le composant est démonté ou que l'utilisateur se déconnecte
   useEffect(() => {
@@ -241,12 +251,12 @@ export const useWebSocket = () => {
     unsubscribe,
 
     // Namespaces
-    joinCompanyNamespace: () => joinNamespace("/companies"),
-    joinProductsNamespace: () => joinNamespace("/products"),
-    joinOrdersNamespace: () => joinNamespace("/orders"),
-    joinReviewsNamespace: () => joinNamespace("/reviews"),
-    joinPaymentsNamespace: () => joinNamespace("/payments"),
-    joinAnalyticsNamespace: () => joinNamespace("/analytics"),
-    joinWebhooksNamespace: () => joinNamespace("/webhooks"),
+    joinCompanyNamespace: () => joinNamespace('/companies'),
+    joinProductsNamespace: () => joinNamespace('/products'),
+    joinOrdersNamespace: () => joinNamespace('/orders'),
+    joinReviewsNamespace: () => joinNamespace('/reviews'),
+    joinPaymentsNamespace: () => joinNamespace('/payments'),
+    joinAnalyticsNamespace: () => joinNamespace('/analytics'),
+    joinWebhooksNamespace: () => joinNamespace('/webhooks'),
   };
 };

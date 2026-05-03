@@ -8,6 +8,7 @@ import {
   Body,
   Param,
   Query,
+  Headers,
   UseGuards,
   Request,
   ForbiddenException,
@@ -19,25 +20,26 @@ import {
   ApiTags,
   ApiQuery,
 } from '@nestjs/swagger';
-import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
-import { RolesGuard } from '../common/guards/roles.guard';
-import { Roles } from '../common/decorators/roles.decorator';
-import { Public } from '../common/decorators/public.decorator';
-import { UserRole } from '@prisma/client';
-import type { CurrentUser } from '../interfaces/current-user.interface';
-import { ProductsService } from './products.service';
-import { CreateProductDto } from './dto/create-product.dto';
-import { UpdateProductDto } from './dto/update-product.dto';
+import { JwtAuthGuard } from '@/common/guards/jwt-auth.guard';
+import { RolesGuard } from '@/common/guards/roles.guard';
+import { Roles } from '@/common/decorators/roles.decorator';
+import { Public } from '@/common/decorators/public.decorator';
+import { PriceHistory, UserRole } from '@prisma/client';
+import { CurrentUser } from '@/interfaces/current-user.interface';
+import { ProductsService } from '@/products/products.service';
+import { CreateProductDto } from '@/products/dto/create-product.dto';
+import { UpdateProductDto } from '@/products/dto/update-product.dto';
 import {
   ProductResponseDto,
   ProductListResponseDto,
   ProductDetailResponseDto,
   ProductDashboardDto,
-  ManagerProductsSummaryDto,
   StockAlertResponseDto,
-  ManagerDeactivationResultDto,
   CheckAvailabilityResultDto,
-} from './dto/product-response.dto';
+  ManagerDeactivationResultDto,
+} from '@/products/dto/product-response.dto';
+import { StockMovementDto } from '@/products/dto/stock-movement.dto';
+import { PriceUpdateDto } from '@/products/dto/price-update.dto';
 
 @ApiTags('Products')
 @Controller('products')
@@ -46,13 +48,21 @@ import {
 export class ProductsController {
   constructor(private readonly productsService: ProductsService) {}
 
+  // ==================== ROUTES MANAGER (création / modification / suppression) ====================
+
   /**
    * Créer un nouveau produit
-   * - MANAGER : peut créer un produit pour son propre compte
-   * - ADMIN : peut créer un produit pour n'importe quel manager
+   * MANAGER uniquement (ADMIN ne peut PAS créer)
+   * - Vérifie que la company du manager est active
+   * - Vérifie que le manager est vérifié
+   * - Génère slug automatiquement si absent
+   * - Calcule discountPrice si discount fourni
+   * - Initialise stockQuantity à 0, isOutOfStock à true
+   * - Émet WebSocket product:created sur la room company
    */
   @Post()
-  @ApiOperation({ summary: 'Créer un nouveau produit' })
+  @Roles(UserRole.MANAGER) // MANAGER ONLY
+  @ApiOperation({ summary: 'Créer un nouveau produit (manager uniquement)' })
   @ApiResponse({ status: 201, type: ProductResponseDto })
   async create(
     @Body() createProductDto: CreateProductDto,
@@ -66,77 +76,17 @@ export class ProductsController {
   }
 
   /**
-   * Récupérer tous les produits (avec filtres)
-   * PUBLIC : accessible sans authentification pour les clients
-   */
-  @Public()
-  @Get()
-  @ApiOperation({ summary: 'Lister tous les produits' })
-  @ApiQuery({ name: 'page', required: false, type: Number })
-  @ApiQuery({ name: 'limit', required: false, type: Number })
-  @ApiQuery({ name: 'search', required: false, type: String })
-  @ApiQuery({ name: 'categoryId', required: false, type: String })
-  @ApiQuery({ name: 'managerId', required: false, type: String })
-  @ApiQuery({ name: 'isActive', required: false, type: Boolean })
-  @ApiQuery({ name: 'lowStock', required: false, type: Boolean })
-  @ApiResponse({ status: 200, type: ProductListResponseDto })
-  async findAll(
-    @Query('page') page?: string,
-    @Query('limit') limit?: string,
-    @Query('search') search?: string,
-    @Query('categoryId') categoryId?: string,
-    @Query('managerId') managerId?: string,
-    @Query('isActive') isActive?: string,
-    @Query('lowStock') lowStock?: string,
-    @Query('sortBy') sortBy?: string,
-    @Query('order') order?: 'asc' | 'desc',
-  ): Promise<ProductListResponseDto> {
-    return this.productsService.findAll({
-      page: page ? parseInt(page, 10) : 1,
-      limit: limit ? parseInt(limit, 10) : 10,
-      search,
-      categoryId,
-      managerId,
-      isActive: isActive !== undefined ? isActive === 'true' : undefined,
-      lowStock: lowStock !== undefined ? lowStock === 'true' : undefined,
-      sortBy,
-      order,
-    });
-  }
-
-  /**
-   * Récupérer un produit par ID
-   * PUBLIC : accessible sans authentification pour les clients
-   */
-  @Public()
-  @Get(':id')
-  @ApiOperation({ summary: 'Récupérer un produit par ID' })
-  @ApiResponse({ status: 200, type: ProductResponseDto })
-  async findById(@Param('id') id: string): Promise<ProductResponseDto> {
-    return this.productsService.findById(id, false);
-  }
-
-  /**
-   * Récupérer les détails complets d'un produit
-   * PUBLIC : accessible sans authentification pour les clients
-   */
-  @Public()
-  @Get(':id/details')
-  @ApiOperation({ summary: "Récupérer les détails complets d'un produit" })
-  @ApiResponse({ status: 200, type: ProductDetailResponseDto })
-  async findDetailById(
-    @Param('id') id: string,
-  ): Promise<ProductDetailResponseDto> {
-    return this.productsService.findDetailById(id);
-  }
-
-  /**
    * Mettre à jour un produit
-   * - MANAGER : peut modifier uniquement ses propres produits
-   * - ADMIN : peut modifier tous les produits
+   * MANAGER uniquement (ADMIN ne peut PAS modifier le contenu)
+   * - Vérifie que le produit appartient au manager
+   * - Si prix modifié : crée PriceHistory + impact panier
+   * - Si slug modifié : vérifie unicité globale
+   * - Met à jour updatedBy
+   * - Émet WebSocket product:updated sur la room company
    */
   @Put(':id')
-  @ApiOperation({ summary: 'Mettre à jour un produit' })
+  @Roles(UserRole.MANAGER) // MANAGER ONLY
+  @ApiOperation({ summary: 'Mettre à jour un produit (manager uniquement)' })
   @ApiResponse({ status: 200, type: ProductResponseDto })
   async update(
     @Param('id') id: string,
@@ -153,11 +103,20 @@ export class ProductsController {
 
   /**
    * Supprimer un produit (soft delete)
-   * - MANAGER : peut supprimer uniquement ses propres produits
-   * - ADMIN : peut supprimer tous les produits
+   * MANAGER uniquement
+   * - Vérifie que le produit appartient au manager
+   * - Vérifie qu'il n'y a pas de commandes en cours
+   * - Soft delete uniquement (isDeleted = true)
+   * - Décrémente les compteurs du manager
+   * - Retire le produit de tous les paniers actifs
+   * - Émet WebSocket product:deleted
+   * - RESTAURATION NON AUTORISÉE (définitif côté manager)
    */
   @Delete(':id')
-  @ApiOperation({ summary: 'Supprimer un produit (soft delete)' })
+  @Roles(UserRole.MANAGER)
+  @ApiOperation({
+    summary: 'Supprimer un produit (soft delete - définitif pour le manager)',
+  })
   @ApiResponse({ status: 204 })
   async remove(
     @Param('id') id: string,
@@ -166,8 +125,37 @@ export class ProductsController {
     await this.productsService.remove(id, req.user.id, req.user.role);
   }
 
+  // ==================== ROUTES ADMIN (uniquement gestion statut / cascade) ====================
+
   /**
-   * Suppression définitive d'un produit (admin uniquement)
+   * Activer/Désactiver un produit
+   * ADMIN uniquement (manager ne peut pas désactiver ses propres produits via cette route)
+   * - Admin peut activer/désactiver n'importe quel produit
+   * - Marque CartItem.isUnavailable à true pour tous les paniers contenant ce produit (si désactivation)
+   * - Émet WebSocket product:deactivated sur la room company + role:CLIENT
+   */
+  @Patch(':id/status')
+  @Roles(UserRole.ADMIN) // ADMIN ONLY
+  @ApiOperation({ summary: 'Activer/Désactiver un produit (admin uniquement)' })
+  @ApiResponse({ status: 200, type: ProductResponseDto })
+  async toggleStatus(
+    @Param('id') id: string,
+    @Body('isActive') isActive: boolean,
+    @Body('reason') reason: string,
+    @Request() req: { user: CurrentUser },
+  ): Promise<ProductResponseDto> {
+    return this.productsService.toggleStatus(
+      id,
+      isActive,
+      req.user.id,
+      req.user.role,
+      reason,
+    );
+  }
+
+  /**
+   * Suppression définitive d'un produit
+   * ADMIN uniquement
    */
   @Delete(':id/hard')
   @Roles(UserRole.ADMIN)
@@ -180,47 +168,92 @@ export class ProductsController {
     return this.productsService.hardRemove(id, req.user.id);
   }
 
+  // ==================== ROUTES PUBLIQUES (visibilité stricte) ====================
+
   /**
-   * Activer/Désactiver un produit
+   * Récupérer tous les produits (avec filtres)
+   * PUBLIC
+   * APPLIQUE LA RÈGLE DE VISIBILITÉ COMPLÈTE:
+   * - product.isActive === true
+   * - product.isDeleted === false
+   * - managerProfile.user.isActive === true
+   * - managerProfile.companyIsActive === true
    */
-  @Patch(':id/status')
-  @ApiOperation({ summary: 'Activer/Désactiver un produit' })
-  @ApiResponse({ status: 200, type: ProductResponseDto })
-  async toggleStatus(
-    @Param('id') id: string,
-    @Body('isActive') isActive: boolean,
-    @Request() req: { user: CurrentUser },
-  ): Promise<ProductResponseDto> {
-    return this.productsService.toggleStatus(
-      id,
-      isActive,
-      req.user.id,
-      req.user.role,
-    );
+  @Public()
+  @Get()
+  @ApiOperation({ summary: 'Lister tous les produits (public)' })
+  @ApiQuery({ name: 'page', required: false, type: Number })
+  @ApiQuery({ name: 'limit', required: false, type: Number })
+  @ApiQuery({ name: 'search', required: false, type: String })
+  @ApiQuery({ name: 'categoryId', required: false, type: String })
+  @ApiQuery({ name: 'minPrice', required: false, type: Number })
+  @ApiQuery({ name: 'maxPrice', required: false, type: Number })
+  @ApiResponse({ status: 200, type: ProductListResponseDto })
+  async findAll(
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+    @Query('search') search?: string,
+    @Query('categoryId') categoryId?: string,
+    @Query('minPrice') minPrice?: string,
+    @Query('maxPrice') maxPrice?: string,
+    @Query('sortBy') sortBy?: string,
+    @Query('order') order?: 'asc' | 'desc',
+  ): Promise<ProductListResponseDto> {
+    return this.productsService.findAll({
+      page: page ? parseInt(page, 10) : 1,
+      limit: limit ? parseInt(limit, 10) : 20,
+      search,
+      categoryId,
+      minPrice: minPrice ? parseFloat(minPrice) : undefined,
+      maxPrice: maxPrice ? parseFloat(maxPrice) : undefined,
+      sortBy,
+      order,
+    });
   }
 
   /**
-   * Mettre à jour le stock d'un produit
+   * Récupérer un produit par ID
+   * PUBLIC
+   * APPLIQUE LA MÊME RÈGLE DE VISIBILITÉ COMPLÈTE
    */
-  @Patch(':id/stock')
-  @ApiOperation({ summary: "Mettre à jour le stock d'un produit" })
+  @Public()
+  @Get(':id')
+  @ApiOperation({ summary: 'Récupérer un produit par ID (public)' })
   @ApiResponse({ status: 200, type: ProductResponseDto })
-  async updateStock(
+  async findById(@Param('id') id: string): Promise<ProductResponseDto> {
+    return this.productsService.findById(id);
+  }
+
+  /**
+   * Récupérer les détails complets d'un produit
+   * PUBLIC
+   */
+  @Public()
+  @Get(':id/details')
+  @ApiOperation({
+    summary: "Récupérer les détails complets d'un produit (public)",
+  })
+  @ApiResponse({ status: 200, type: ProductDetailResponseDto })
+  async findDetailById(
     @Param('id') id: string,
-    @Body('quantity') quantity: number,
-    @Request() req: { user: CurrentUser },
-  ): Promise<ProductResponseDto> {
-    return this.productsService.updateStock(
-      id,
-      quantity,
-      req.user.id,
-      req.user.role,
-    );
+    @Headers('x-session-id') sessionId?: string,
+    @Request() req?: { user?: CurrentUser },
+  ): Promise<ProductDetailResponseDto> {
+    if (sessionId) {
+      await this.productsService.recordProductView(
+        id,
+        sessionId,
+        req?.user?.id,
+      );
+    }
+    return this.productsService.findDetailById(id);
   }
 
   /**
    * Vérifier la disponibilité d'un produit
+   * PUBLIC
    */
+  @Public()
   @Get(':id/availability')
   @ApiOperation({ summary: "Vérifier la disponibilité d'un produit" })
   @ApiResponse({ status: 200, type: CheckAvailabilityResultDto })
@@ -234,12 +267,14 @@ export class ProductsController {
     );
   }
 
-  // ==================== ROUTES MANAGER ====================
+  // ==================== ROUTES MANAGER (dashboard + gestion interne) ====================
 
   /**
-   * Dashboard du manager (produits, stocks, alertes)
+   * Dashboard du manager
+   * MANAGER uniquement
    */
   @Get('manager/dashboard')
+  @Roles(UserRole.MANAGER)
   @ApiOperation({ summary: 'Dashboard du manager' })
   @ApiResponse({ status: 200, type: ProductDashboardDto })
   async getManagerDashboard(
@@ -251,41 +286,15 @@ export class ProductsController {
     if (!managerProfile) {
       throw new ForbiddenException('Profil manager non trouvé');
     }
-
-    return this.productsService.getManagerDashboard(
-      managerProfile.id,
-      req.user.id,
-      req.user.role,
-    );
+    return this.productsService.getManagerDashboard(managerProfile.id);
   }
 
   /**
-   * Statistiques des produits du manager connecté
-   */
-  @Get('manager/stats')
-  @ApiOperation({ summary: 'Statistiques des produits du manager' })
-  @ApiResponse({ status: 200, type: ManagerProductsSummaryDto })
-  async getManagerStats(
-    @Request() req: { user: CurrentUser },
-  ): Promise<ManagerProductsSummaryDto> {
-    const managerProfile = await this.productsService.getManagerProfileByUserId(
-      req.user.id,
-    );
-    if (!managerProfile) {
-      throw new ForbiddenException('Profil manager non trouvé');
-    }
-
-    return this.productsService.getManagerStats(
-      managerProfile.id,
-      req.user.id,
-      req.user.role,
-    );
-  }
-
-  /**
-   * Produits du manager connecté
+   * Produits du manager
+   * MANAGER uniquement (voit tous ses produits, y compris inactifs)
    */
   @Get('manager/products')
+  @Roles(UserRole.MANAGER)
   @ApiOperation({ summary: 'Liste des produits du manager' })
   @ApiResponse({ status: 200, type: [ProductResponseDto] })
   async getManagerProducts(
@@ -298,48 +307,66 @@ export class ProductsController {
     if (!managerProfile) {
       throw new ForbiddenException('Profil manager non trouvé');
     }
-
     return this.productsService.findByManager(
       managerProfile.id,
-      req.user.id,
-      req.user.role,
       includeInactive === 'true',
     );
   }
 
   /**
-   * Alertes stock bas pour le manager connecté
+   * Mise à jour du stock manuelle
+   * MANAGER uniquement
    */
-  @Get('manager/alerts')
-  @ApiOperation({ summary: 'Alertes stock bas pour le manager' })
-  @ApiResponse({ status: 200, type: [StockAlertResponseDto] })
-  async getManagerAlerts(
+  @Post(':id/stock/manual')
+  @Roles(UserRole.MANAGER)
+  @ApiOperation({ summary: 'Mise à jour manuelle du stock (ADD/REMOVE)' })
+  @ApiResponse({ status: 200, type: ProductResponseDto })
+  async updateStockManual(
+    @Param('id') id: string,
+    @Body() data: StockMovementDto,
     @Request() req: { user: CurrentUser },
-    @Query('threshold') threshold?: string,
-  ): Promise<StockAlertResponseDto[]> {
-    const managerProfile = await this.productsService.getManagerProfileByUserId(
+  ): Promise<ProductResponseDto> {
+    return this.productsService.updateStockManual(
+      id,
+      data.quantity,
+      data.type,
       req.user.id,
-    );
-    if (!managerProfile) {
-      throw new ForbiddenException('Profil manager non trouvé');
-    }
-
-    return this.productsService.getLowStockAlerts(
-      managerProfile.id,
-      threshold ? parseInt(threshold, 10) : 5,
+      data.reason,
+      data.reference,
     );
   }
 
-  // ==================== ROUTES ADMIN ====================
+  /**
+   * Mise à jour du prix avec historique
+   * MANAGER uniquement
+   */
+  @Post(':id/price')
+  @Roles(UserRole.MANAGER)
+  @ApiOperation({ summary: 'Mettre à jour le prix avec historique' })
+  @ApiResponse({ status: 200, type: ProductResponseDto })
+  async updatePrice(
+    @Param('id') id: string,
+    @Body() data: PriceUpdateDto,
+    @Request() req: { user: CurrentUser },
+  ): Promise<ProductResponseDto> {
+    return this.productsService.updatePrice(
+      id,
+      data.price,
+      data.discountPrice ?? null,
+      req.user.id,
+      data.reason,
+    );
+  }
+
+  // ==================== ROUTES ADMIN (gestion globale) ====================
 
   /**
    * Désactiver tous les produits d'un manager (cascade)
+   * ADMIN uniquement
    */
   @Post('admin/deactivate-manager-products/:managerId')
   @Roles(UserRole.ADMIN)
-  @ApiOperation({
-    summary: "Désactiver tous les produits d'un manager (admin only)",
-  })
+  @ApiOperation({ summary: "Désactiver tous les produits d'un manager" })
   @ApiResponse({ status: 200, type: ManagerDeactivationResultDto })
   async deactivateManagerProducts(
     @Param('managerId') managerId: string,
@@ -352,53 +379,12 @@ export class ProductsController {
   }
 
   /**
-   * Réactiver tous les produits d'un manager
-   */
-  @Post('admin/reactivate-manager-products/:managerId')
-  @Roles(UserRole.ADMIN)
-  @ApiOperation({
-    summary: "Réactiver tous les produits d'un manager (admin only)",
-  })
-  async reactivateManagerProducts(
-    @Param('managerId') managerId: string,
-    @Request() req: { user: CurrentUser },
-  ): Promise<{
-    managerId: string;
-    reactivatedAt: Date;
-    reactivatedCount: number;
-  }> {
-    return this.productsService.reactivateManagerProducts(
-      managerId,
-      req.user.id,
-    );
-  }
-
-  /**
-   * Liste des produits d'un manager (pour admin)
-   */
-  @Get('admin/by-manager/:managerId')
-  @Roles(UserRole.ADMIN)
-  @ApiOperation({ summary: "Liste des produits d'un manager (admin only)" })
-  @ApiResponse({ status: 200, type: [ProductResponseDto] })
-  async getProductsByManager(
-    @Param('managerId') managerId: string,
-    @Request() req: { user: CurrentUser },
-    @Query('includeInactive') includeInactive?: string,
-  ): Promise<ProductResponseDto[]> {
-    return this.productsService.findByManager(
-      managerId,
-      req.user.id,
-      req.user.role,
-      includeInactive === 'true',
-    );
-  }
-
-  /**
-   * Alertes stock bas globales (pour admin)
+   * Alertes stock bas globales
+   * ADMIN uniquement
    */
   @Get('admin/low-stock-alerts')
   @Roles(UserRole.ADMIN)
-  @ApiOperation({ summary: 'Alertes stock bas globales (admin only)' })
+  @ApiOperation({ summary: 'Alertes stock bas globales' })
   @ApiResponse({ status: 200, type: [StockAlertResponseDto] })
   async getGlobalLowStockAlerts(
     @Query('threshold') threshold?: string,
@@ -407,5 +393,29 @@ export class ProductsController {
       undefined,
       threshold ? parseInt(threshold, 10) : 5,
     );
+  }
+
+  // ==================== ROUTES TECHNIQUES ====================
+
+  @Public()
+  @Post(':id/view')
+  @ApiOperation({ summary: 'Enregistrer une vue de produit' })
+  @ApiResponse({ status: 204 })
+  async recordProductView(
+    @Param('id') id: string,
+    @Headers('x-session-id') sessionId: string,
+    @Request() req: { user?: CurrentUser },
+  ): Promise<void> {
+    if (!sessionId) {
+      throw new ForbiddenException('Session ID requis');
+    }
+    await this.productsService.recordProductView(id, sessionId, req.user?.id);
+  }
+
+  @Get(':id/price/history')
+  @ApiOperation({ summary: 'Historique des changements de prix' })
+  @ApiResponse({ status: 200 })
+  async getPriceHistory(@Param('id') id: string): Promise<PriceHistory[]> {
+    return this.productsService.getPriceHistory(id);
   }
 }

@@ -1,9 +1,9 @@
 import { Module, Global } from '@nestjs/common';
-import { PrismaModule } from '../database/prisma.module';
-import { RefreshTokenRepository } from './refresh-token.repository';
-import { SessionRepository } from './session.repository';
-import { ResetTokenRepository } from './reset-token.repository';
-import { RevokedTokenRepository } from './revoked-token.repository';
+import { PrismaModule } from '@/database/prisma.module';
+import { RefreshTokenRepository } from '@/tokens/refresh-token.repository';
+import { SessionRepository } from '@/tokens/session.repository';
+import { ResetTokenRepository } from '@/tokens/reset-token.repository';
+import { RevokedTokenRepository } from '@/tokens/revoked-token.repository';
 
 @Global()
 @Module({

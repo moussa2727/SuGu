@@ -3,4 +3,4 @@
  * Correspondance stricte avec les DTOs backend
  */
 
-export * from "./orders.validator";
+export * from './orders.validator';

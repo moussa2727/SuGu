@@ -8,25 +8,22 @@
 // ============================================================================
 
 export enum NotificationType {
-  DELIVERY = "DELIVERY",
-  ORDER_STATUS = "ORDER_STATUS",
-  STOCK_ALERT = "STOCK_ALERT",
-  SYSTEM = "SYSTEM",
-  MARKETING = "MARKETING",
+  DELIVERY = 'DELIVERY',
+  ORDER_STATUS = 'ORDER_STATUS',
+  STOCK_ALERT = 'STOCK_ALERT',
+  SYSTEM = 'SYSTEM',
+  MARKETING = 'MARKETING',
 }
 
 export enum NotificationChannel {
-  EMAIL = "EMAIL",
-  SMS = "SMS",
-  PUSH = "PUSH",
-  WEBHOOK = "WEBHOOK",
+  EMAIL = 'EMAIL',
 }
 
 export enum NotificationStatus {
-  PENDING = "PENDING",
-  SENT = "SENT",
-  FAILED = "FAILED",
-  READ = "READ",
+  PENDING = 'PENDING',
+  SENT = 'SENT',
+  FAILED = 'FAILED',
+  READ = 'READ',
 }
 
 // ============================================================================
@@ -99,10 +96,9 @@ export interface UpdateNotificationData {
   readAt?: string;
   sentAt?: string;
 }
-
 export interface MarkReadData {
   all?: boolean;
-  notificationId?: string;
+  notificationId?: string; // Single ID, pas un tableau
 }
 
 // ============================================================================
@@ -134,6 +130,6 @@ export interface NotificationPreferences {
     end?: string;
     timezone?: string;
   };
-  frequency: "immediate" | "hourly" | "daily" | "weekly";
+  frequency: 'immediate' | 'hourly' | 'daily' | 'weekly';
   dailyLimit?: number;
 }

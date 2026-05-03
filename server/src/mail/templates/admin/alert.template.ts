@@ -27,7 +27,7 @@ export const adminAlertTemplate = (data: AdminAlertTemplateData): string => {
   };
 
   const timestamp = data.timestamp || new Date();
-  const source = data.source || 'LogiTrack Backend';
+  const source = data.source || 'SuGu Backend';
 
   // Format metadata if present
   let metadataHtml = '';
@@ -45,12 +45,12 @@ export const adminAlertTemplate = (data: AdminAlertTemplateData): string => {
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>LogiTrack - Alerte ${data.level}</title>
+  <title>SuGu - Alerte ${data.level}</title>
 </head>
 <body style="font-family:Arial,sans-serif;line-height:1.5;color:#333;max-width:600px;margin:0 auto;padding:20px;background-color:#ffffff;">
   <div style="background:white;border-radius:8px;overflow:hidden;box-shadow:0 2px 4px rgba(14,165,233,0.1);border:1px solid #e0f2fe;">
     <div style="background:${levelColors[data.level]};color:white;padding:30px 20px;text-align:center;">
-      <h1 style="margin:0;font-size:24px;font-weight:600;">LogiTrack</h1>
+      <h1 style="margin:0;font-size:24px;font-weight:600;">SuGu</h1>
       <p style="margin:5px 0 0;font-size:14px;">${levelLabels[data.level]} ${levelIcons[data.level]}</p>
     </div>
     <div style="padding:30px 20px;background:white;">
@@ -69,7 +69,7 @@ export const adminAlertTemplate = (data: AdminAlertTemplateData): string => {
       ${metadataHtml}
       <p style="color:#666;font-size:14px;">Cette alerte a été générée automatiquement par le système.</p>
       <div style="text-align:center;margin-top:30px;padding-top:20px;border-top:1px solid #e0f2fe;color:#666;font-size:12px;">
-        <p style="margin:0;">Cordialement,<br><strong>L'équipe LogiTrack</strong></p>
+        <p style="margin:0;">Cordialement,<br><strong>L'équipe SuGu</strong></p>
       </div>
     </div>
   </div>

@@ -1,10 +1,9 @@
 /**
  * Store Zustand pour la gestion des avis
  */
-
-import { create } from "zustand";
-import { persist, createJSONStorage } from "zustand/middleware";
-import { ReviewResponse, ReviewListResponse } from "@/src/types/reviews.types";
+import { ReviewResponse, ReviewListResponse } from '@/src/types/reviews.types';
+import { create } from 'zustand';
+import { persist, createJSONStorage } from 'zustand/middleware';
 
 interface ReviewsState {
   // Liste des avis (admin)
@@ -59,10 +58,10 @@ const initialState = {
 
 export const useReviewsStore = create<ReviewsState>()(
   persist(
-    (set) => ({
+    set => ({
       ...initialState,
 
-      setReviews: (data) =>
+      setReviews: data =>
         set({
           reviews: data.data,
           total: data.meta.total,
@@ -71,24 +70,24 @@ export const useReviewsStore = create<ReviewsState>()(
           totalPages: data.meta.totalPages,
         }),
 
-      setMyReviews: (data) =>
+      setMyReviews: data =>
         set({
           myReviews: data.data,
           myReviewsTotal: data.meta.total,
         }),
 
-      setProductReviews: (reviews) =>
+      setProductReviews: reviews =>
         set({
           productReviews: reviews,
         }),
 
-      setSelectedReview: (review) =>
+      setSelectedReview: review =>
         set({
           selectedReview: review,
         }),
 
-      addReview: (review) =>
-        set((state) => ({
+      addReview: review =>
+        set(state => ({
           reviews: [review, ...state.reviews],
           myReviews: [review, ...state.myReviews],
           total: state.total + 1,
@@ -96,12 +95,12 @@ export const useReviewsStore = create<ReviewsState>()(
         })),
 
       updateReview: (id, updates) =>
-        set((state) => ({
-          reviews: state.reviews.map((r) =>
-            r.id === id ? { ...r, ...updates } : r,
+        set(state => ({
+          reviews: state.reviews.map(r =>
+            r.id === id ? { ...r, ...updates } : r
           ),
-          myReviews: state.myReviews.map((r) =>
-            r.id === id ? { ...r, ...updates } : r,
+          myReviews: state.myReviews.map(r =>
+            r.id === id ? { ...r, ...updates } : r
           ),
           selectedReview:
             state.selectedReview?.id === id
@@ -109,10 +108,10 @@ export const useReviewsStore = create<ReviewsState>()(
               : state.selectedReview,
         })),
 
-      removeReview: (id) =>
-        set((state) => ({
-          reviews: state.reviews.filter((r) => r.id !== id),
-          myReviews: state.myReviews.filter((r) => r.id !== id),
+      removeReview: id =>
+        set(state => ({
+          reviews: state.reviews.filter(r => r.id !== id),
+          myReviews: state.myReviews.filter(r => r.id !== id),
           total: state.total - 1,
           myReviewsTotal: state.myReviewsTotal - 1,
           selectedReview:
@@ -120,34 +119,41 @@ export const useReviewsStore = create<ReviewsState>()(
         })),
 
       updateReviewLikes: (id, likes) =>
-        set((state) => ({
-          reviews: state.reviews.map((r) =>
-            r.id === id ? { ...r, likesCount: likes } : r,
-          ),
+        set(state => ({
+          reviews: state.reviews.map(r => (r.id === id ? { ...r, likes } : r)),
           selectedReview:
             state.selectedReview?.id === id
-              ? { ...state.selectedReview, likesCount: likes }
+              ? { ...state.selectedReview, likes }
               : state.selectedReview,
         })),
 
-      setLoading: (isLoading) => set({ isLoading }),
+      setLoading: isLoading => set({ isLoading }),
 
-      setError: (error) => set({ error }),
+      setError: error => set({ error }),
 
       clearError: () => set({ error: null }),
 
       reset: () => set(initialState),
     }),
     {
-      name: "reviews-storage",
-      storage: createJSONStorage(() => localStorage),
-      partialize: (state) => ({
+      name: 'reviews-storage',
+      storage: createJSONStorage(() => {
+        if (typeof window !== 'undefined') {
+          return localStorage;
+        }
+        return {
+          getItem: () => null,
+          setItem: () => {},
+          removeItem: () => {},
+        };
+      }),
+      partialize: state => ({
         // Ne persister que les données essentielles
         myReviews: state.myReviews,
         myReviewsTotal: state.myReviewsTotal,
       }),
-    },
-  ),
+    }
+  )
 );
 
 // Hook helper pour accéder au store

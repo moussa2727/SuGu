@@ -11,7 +11,7 @@ export class AuditService {
       return data;
     }
 
-    const masked = { ...data } as Record<string, unknown>;
+    const masked = { ...(data as Record<string, unknown>) };
     const sensitiveFields = [
       'email',
       'password',
@@ -55,9 +55,10 @@ export class AuditService {
     action: AuditAction,
     metadata: Record<string, Prisma.InputJsonValue>,
   ) {
-    const maskedMetadata = this.maskSensitiveData(
-      metadata as Record<string, unknown>,
-    ) as Record<string, Prisma.InputJsonValue>;
+    const maskedMetadata = this.maskSensitiveData(metadata) as Record<
+      string,
+      Prisma.InputJsonValue
+    >;
 
     return this.prisma.auditLog.create({
       data: {

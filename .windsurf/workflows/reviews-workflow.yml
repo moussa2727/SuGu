@@ -1,0 +1,110 @@
+reviews-workflow:
+  version: 1.0
+  description: Workflow complet des avis avec règles de création, modification, suppression, likes et calculs de notes moyennes
+
+  avis:
+    creation:
+      conditions:
+        - Seuls les clients connectés peuvent laisser un avis
+        - Un client ne peut laisser qu'un seul avis par produit
+        - La création d'un avis vérifie que le produit est actif et disponible avant de persister
+      atomicite:
+        - La création de l'avis est atomique
+        - La mise à jour des statistiques du produit (note moyenne, nombre d'avis) est atomique
+        - Les traitements post-création sont atomiques et asynchrones
+      recalcul_note:
+        - La note moyenne du produit est recalculée automatiquement après chaque création d'avis
+
+    modification:
+      conditions:
+        - Un client peut modifier uniquement son propre avis
+        - L'admin peut modifier n'importe quel avis sans restriction
+      recalcul_note:
+        - La note moyenne du produit est recalculée automatiquement après chaque modification d'avis
+
+    suppression:
+      conditions:
+        - Un client peut supprimer uniquement son propre avis
+        - L'admin peut supprimer n'importe quel avis sans restriction
+      recalcul_note:
+        - La note moyenne du produit est recalculée automatiquement après chaque suppression d'avis
+
+    masquage_par_admin:
+      - L'admin peut masquer n'importe quel avis sans restriction
+      - Un avis masqué par l'admin n'apparaît plus dans les récupérations publiques
+      - Un avis masqué reste en base
+
+    visibilite_publique:
+      - Les avis ne sont visibles publiquement que pour les produits dont la company est active
+      - Les avis ne sont visibles publiquement que pour les produits dont le manager est actif
+      - Cette règle est cohérente avec la règle de visibilité globale du système
+
+  likes:
+    conditions_generales:
+      - Les likes sur un avis nécessitent une authentification
+      - Un client connecté peut liker n'importe quel avis visible
+      - Un client connecté peut retirer son like sur n'importe quel avis visible
+      - Un client ne peut pas liker son propre avis
+
+  droits_manager:
+    - Le manager ne peut pas répondre aux avis
+    - Le manager ne peut pas interagir avec les avis
+    - Le manager peut uniquement consulter les avis en lecture
+    - Le manager ne voit que les avis pour les produits qui lui appartiennent
+
+  droits_admin:
+    - L'admin peut modifier n'importe quel avis sans restriction
+    - L'admin peut supprimer n'importe quel avis sans restriction
+    - L'admin peut masquer n'importe quel avis sans restriction
+
+  droits_client:
+    - Un client peut modifier uniquement son propre avis
+    - Un client peut supprimer uniquement son propre avis
+    - Un client peut liker n'importe quel avis visible sauf le sien
+    - Un client peut retirer son like sur n'importe quel avis visible sauf le sien
+
+  note_moyenne_produit:
+    declencheurs_recalcul:
+      - Après chaque création d'avis
+      - Après chaque modification d'avis
+      - Après chaque suppression d'avis
+    methode:
+      - La note moyenne du produit est recalculée automatiquement
+      - Le nombre d'avis est mis à jour automatiquement
+
+  note_moyenne_company:
+    definition:
+      - La note moyenne d'une company est la moyenne des notes moyennes de ses produits
+      - Seuls les produits ayant reçu au moins un avis sont pris en compte
+    objectif:
+      - Cette méthode neutralise le biais de volume entre produits
+      - Un produit populaire avec 500 avis pèse exactement autant qu'un produit avec 3 avis
+    caracteristique:
+      - C'est la méthode la plus juste
+      - C'est la méthode la plus résistante aux manipulations
+    mise_a_jour:
+      - La note moyenne de la company est mise à jour à chaque fois que la note moyenne d'un de ses produits change
+
+  atomicite_et_asynchronisme:
+    operations_atomiques:
+      - Création d'un avis
+      - Mise à jour des statistiques du produit
+      - Mise à jour de la note moyenne du produit
+    operations_asynchrones:
+      - Traitements post-création d'un avis
+      - Recalcul de la note moyenne de la company après modification d'un produit
+
+  recapitulatif_regles_visibilite:
+    public:
+      - Un avis est visible publiquement si le produit est actif
+      - Un avis est visible publiquement si la company du produit est active
+      - Un avis est visible publiquement si le manager du produit est actif
+      - Un avis masqué par l'admin n'est pas visible publiquement
+    manager:
+      - Un manager voit les avis des produits qui lui appartiennent
+      - Un manager ne voit pas les avis masqués par l'admin
+    client:
+      - Un client voit tous les avis visibles publiquement
+      - Un client voit ses propres avis même s'ils sont masqués
+    admin:
+      - L'admin voit tous les avis y compris ceux qui sont masqués

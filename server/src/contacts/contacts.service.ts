@@ -14,9 +14,7 @@ import {
 } from './dto';
 import { Contact, Prisma } from '@prisma/client';
 import { ConfigService } from '@nestjs/config';
-import { QueueService } from '../queue/queue.service';
-import { CurrentUser as CurrentUserType } from '../interfaces/current-user.interface';
-import { MailService } from '../mail/mail.service';
+import { MailService } from '@/mail/mail.service';
 
 @Injectable()
 export class ContactsService {
@@ -24,7 +22,6 @@ export class ContactsService {
 
   constructor(
     private contactsRepository: ContactsRepository,
-    private queueService: QueueService,
     private configService: ConfigService,
     private mailService: MailService,
   ) {}
@@ -190,9 +187,7 @@ export class ContactsService {
         isRead,
       });
       this.logger.log(`Message marqué comme ${isRead ? 'lu' : 'non lu'}`);
-      return this.toResponseDto(updatedContact) as ContactResponseDto & {
-        warning?: string;
-      };
+      return this.toResponseDto(updatedContact);
     }
 
     const updatedContact = await this.contactsRepository.update(id, { isRead });
@@ -208,11 +203,7 @@ export class ContactsService {
     return { count };
   }
 
-  async remove(
-    id: string,
-    currentUser: CurrentUserType,
-    permanent = false,
-  ): Promise<void> {
+  async remove(id: string, permanent = false): Promise<void> {
     const contact = await this.contactsRepository.findById(id, true);
 
     if (!contact) {

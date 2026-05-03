@@ -1,6 +1,6 @@
 // src/cache/redis-session.service.ts
-import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
-import Redis from 'ioredis';
+import { Injectable, Logger } from '@nestjs/common';
+import { RedisService } from './redis.service';
 
 export interface SessionData {
   id: string;
@@ -16,31 +16,14 @@ export interface SessionData {
 }
 
 @Injectable()
-export class RedisSessionService implements OnModuleInit {
+export class RedisSessionService {
   private readonly logger = new Logger(RedisSessionService.name);
-  private client!: Redis;
 
-  private readonly SESSION_TTL = 15 * 60; // 15 minutes
-  private readonly REMEMBER_ME_TTL = 7 * 24 * 3600; // 7 days
-  private readonly BLACKLIST_TTL = 24 * 3600; // 24 hours
+  private readonly SESSION_TTL = 15 * 60;
+  private readonly REMEMBER_ME_TTL = 7 * 24 * 3600;
+  private readonly BLACKLIST_TTL = 24 * 3600;
 
-  onModuleInit() {
-    this.client = new Redis(process.env.REDIS_URL!);
-
-    this.client.on('connect', () => {
-      this.logger.log('RedisSessionService: Redis connecté');
-    });
-
-    this.client.on('error', (error) => {
-      this.logger.error('RedisSessionService: Erreur Redis:', error);
-    });
-
-    this.client.on('close', () => {
-      this.logger.warn('RedisSessionService: Redis connexion fermée');
-    });
-  }
-
-  // ==================== SESSION MANAGEMENT ====================
+  constructor(private readonly redisService: RedisService) {}
 
   async storeSession(
     sessionId: string,
@@ -54,27 +37,25 @@ export class RedisSessionService implements OnModuleInit {
       createdAt: Date.now(),
     };
 
-    const pipeline = this.client.pipeline();
+    const pipeline = this.redisService.getClient().pipeline();
 
-    // Store session
     pipeline.setex(`session:${sessionId}`, ttl, JSON.stringify(session));
-
-    // Add to user sessions index
     pipeline.sadd(`user:sessions:${data.userId}`, sessionId);
     pipeline.expire(`user:sessions:${data.userId}`, ttl);
 
-    // Store socket mapping if present
     if (data.socketId) {
       pipeline.setex(`socket:${data.socketId}`, ttl, sessionId);
     }
 
     await pipeline.exec();
 
-    this.logger.debug(`Session stockée: ${sessionId} pour user ${data.userId}`);
+    this.logger.debug('');
   }
 
   async getSession(sessionId: string): Promise<SessionData | null> {
-    const data = await this.client.get(`session:${sessionId}`);
+    const data = await this.redisService
+      .getClient()
+      .get(`session:${sessionId}`);
     return data ? (JSON.parse(data) as SessionData) : null;
   }
 
@@ -85,11 +66,9 @@ export class RedisSessionService implements OnModuleInit {
       const ttl = session.isRememberMe
         ? this.REMEMBER_ME_TTL
         : this.SESSION_TTL;
-      await this.client.setex(
-        `session:${sessionId}`,
-        ttl,
-        JSON.stringify(session),
-      );
+      await this.redisService
+        .getClient()
+        .setex(`session:${sessionId}`, ttl, JSON.stringify(session));
     }
   }
 
@@ -101,7 +80,7 @@ export class RedisSessionService implements OnModuleInit {
         ? this.REMEMBER_ME_TTL
         : this.SESSION_TTL;
 
-      const pipeline = this.client.pipeline();
+      const pipeline = this.redisService.getClient().pipeline();
       pipeline.setex(`session:${sessionId}`, ttl, JSON.stringify(session));
       pipeline.setex(`socket:${socketId}`, ttl, sessionId);
       await pipeline.exec();
@@ -111,9 +90,8 @@ export class RedisSessionService implements OnModuleInit {
   async invalidateSession(sessionId: string, reason: string): Promise<void> {
     const session = await this.getSession(sessionId);
     if (session) {
-      const pipeline = this.client.pipeline();
+      const pipeline = this.redisService.getClient().pipeline();
 
-      // Blacklist the session
       pipeline.setex(
         `blacklist:session:${sessionId}`,
         this.BLACKLIST_TTL,
@@ -124,19 +102,16 @@ export class RedisSessionService implements OnModuleInit {
         }),
       );
 
-      // Remove from user sessions index
       pipeline.srem(`user:sessions:${session.userId}`, sessionId);
 
-      // Remove socket mapping
       if (session.socketId) {
         pipeline.del(`socket:${session.socketId}`);
       }
 
-      // Delete session
       pipeline.del(`session:${sessionId}`);
 
       await pipeline.exec();
-      this.logger.debug(`Session invalidée: ${sessionId}, raison: ${reason}`);
+      this.logger.debug('');
     }
   }
 
@@ -144,11 +119,13 @@ export class RedisSessionService implements OnModuleInit {
     userId: string,
     reason: string,
   ): Promise<number> {
-    const sessionIds = await this.client.smembers(`user:sessions:${userId}`);
+    const sessionIds = await this.redisService
+      .getClient()
+      .smembers(`user:sessions:${userId}`);
 
     if (sessionIds.length === 0) return 0;
 
-    const pipeline = this.client.pipeline();
+    const pipeline = this.redisService.getClient().pipeline();
 
     for (const sessionId of sessionIds) {
       const session = await this.getSession(sessionId);
@@ -166,19 +143,21 @@ export class RedisSessionService implements OnModuleInit {
     pipeline.del(`user:sessions:${userId}`);
     await pipeline.exec();
 
-    this.logger.debug(
-      `${sessionIds.length} sessions invalidées pour user ${userId}`,
-    );
+    this.logger.debug('');
     return sessionIds.length;
   }
 
   async isSessionBlacklisted(sessionId: string): Promise<boolean> {
-    const blacklisted = await this.client.get(`blacklist:session:${sessionId}`);
+    const blacklisted = await this.redisService
+      .getClient()
+      .get(`blacklist:session:${sessionId}`);
     return !!blacklisted;
   }
 
   async getUserSessions(userId: string): Promise<SessionData[]> {
-    const sessionIds = await this.client.smembers(`user:sessions:${userId}`);
+    const sessionIds = await this.redisService
+      .getClient()
+      .smembers(`user:sessions:${userId}`);
     const sessions = await Promise.all(
       sessionIds.map((id) => this.getSession(id)),
     );
@@ -186,14 +165,14 @@ export class RedisSessionService implements OnModuleInit {
   }
 
   async getSessionBySocketId(socketId: string): Promise<SessionData | null> {
-    const sessionId = await this.client.get(`socket:${socketId}`);
+    const sessionId = await this.redisService
+      .getClient()
+      .get(`socket:${socketId}`);
     if (sessionId) {
       return this.getSession(sessionId);
     }
     return null;
   }
-
-  // ==================== TOKEN BLACKLIST ====================
 
   async blacklistToken(
     token: string,
@@ -205,64 +184,60 @@ export class RedisSessionService implements OnModuleInit {
       Math.floor((expiresAt.getTime() - Date.now()) / 1000),
     );
     if (ttl > 0) {
-      await this.client.setex(
-        `blacklist:token:${token}`,
-        ttl,
-        JSON.stringify({ reason, revokedAt: Date.now() }),
-      );
+      await this.redisService
+        .getClient()
+        .setex(
+          `blacklist:token:${token}`,
+          ttl,
+          JSON.stringify({ reason, revokedAt: Date.now() }),
+        );
     }
   }
 
   async isTokenBlacklisted(token: string): Promise<boolean> {
-    const blacklisted = await this.client.get(`blacklist:token:${token}`);
+    const blacklisted = await this.redisService
+      .getClient()
+      .get(`blacklist:token:${token}`);
     return !!blacklisted;
   }
-
-  // ==================== SESSION VALIDATION ====================
 
   async validateSession(
     sessionId: string,
   ): Promise<{ valid: boolean; session?: SessionData; reason?: string }> {
-    // Check if session exists
     const session = await this.getSession(sessionId);
     if (!session) {
-      return { valid: false, reason: 'SESSION_NOT_FOUND' };
+      return { valid: false, reason: '' };
     }
 
-    // Check if blacklisted
     const isBlacklisted = await this.isSessionBlacklisted(sessionId);
     if (isBlacklisted) {
-      return { valid: false, reason: 'SESSION_BLACKLISTED' };
+      return { valid: false, reason: '' };
     }
 
-    // Check activity timeout (30 minutes inactivity)
     const inactivityTime = Date.now() - session.lastActivity;
     if (inactivityTime > 30 * 60 * 1000 && !session.isRememberMe) {
-      await this.invalidateSession(sessionId, 'INACTIVITY_TIMEOUT');
-      return { valid: false, reason: 'INACTIVITY_TIMEOUT' };
+      await this.invalidateSession(sessionId, '');
+      return { valid: false, reason: '' };
     }
 
-    // Update last activity
     await this.updateSessionActivity(sessionId);
 
     return { valid: true, session };
   }
 
-  // ==================== STATISTICS ====================
-
   async getActiveSessionsCount(): Promise<number> {
-    const keys = await this.client.keys('session:*');
+    const keys = await this.redisService.getClient().keys('session:*');
     return keys.filter((k) => !k.startsWith('blacklist:')).length;
   }
 
   async getOnlineUsers(): Promise<{ userId: string; sessionId: string }[]> {
-    const keys = await this.client.keys('session:*');
+    const keys = await this.redisService.getClient().keys('session:*');
     const users: { userId: string; sessionId: string }[] = [];
 
     for (const key of keys) {
       if (!key.startsWith('blacklist:')) {
         const sessionId = key.replace('session:', '');
-        const sessionData = await this.client.get(key);
+        const sessionData = await this.redisService.getClient().get(key);
         if (sessionData) {
           try {
             const parsed = JSON.parse(sessionData) as unknown;
@@ -280,9 +255,6 @@ export class RedisSessionService implements OnModuleInit {
     return users;
   }
 
-  /**
-   * Valide et type les données de session
-   */
   private validateSessionData(
     data: unknown,
   ): { userId: string; [key: string]: unknown } | null {
@@ -290,7 +262,7 @@ export class RedisSessionService implements OnModuleInit {
       data &&
       typeof data === 'object' &&
       'userId' in data &&
-      typeof (data as { userId: unknown }).userId === 'string'
+      typeof data.userId === 'string'
     ) {
       return data as { userId: string; [key: string]: unknown };
     }
@@ -298,7 +270,7 @@ export class RedisSessionService implements OnModuleInit {
   }
 
   async cleanupExpiredSessions(): Promise<number> {
-    const keys = await this.client.keys('session:*');
+    const keys = await this.redisService.getClient().keys('session:*');
     let cleaned = 0;
 
     for (const key of keys) {
@@ -306,24 +278,24 @@ export class RedisSessionService implements OnModuleInit {
         const sessionId = key.replace('session:', '');
         const session = await this.getSession(sessionId);
         if (session && session.lastActivity < Date.now() - 24 * 3600 * 1000) {
-          await this.invalidateSession(sessionId, 'CLEANUP_EXPIRED');
+          await this.invalidateSession(sessionId, '');
           cleaned++;
         }
       }
     }
 
-    this.logger.log(`${cleaned} sessions expirées nettoyées`);
+    this.logger.log('');
     return cleaned;
   }
-
-  // ==================== CACHE UTILITIES ====================
 
   async cacheUser(
     userId: string,
     userData: any,
     ttl: number = 3600,
   ): Promise<void> {
-    await this.client.setex(`user:${userId}`, ttl, JSON.stringify(userData));
+    await this.redisService
+      .getClient()
+      .setex(`user:${userId}`, ttl, JSON.stringify(userData));
   }
 
   async cacheUserByEmail(
@@ -331,34 +303,30 @@ export class RedisSessionService implements OnModuleInit {
     userData: any,
     ttl: number = 3600,
   ): Promise<void> {
-    await this.client.setex(
-      `user:email:${email}`,
-      ttl,
-      JSON.stringify(userData),
-    );
+    await this.redisService
+      .getClient()
+      .setex(`user:email:${email}`, ttl, JSON.stringify(userData));
   }
 
   async invalidateUser(userId: string): Promise<void> {
-    await this.client.del(`user:${userId}`);
+    await this.redisService.getClient().del(`user:${userId}`);
   }
 
   async invalidateUserByEmail(email: string): Promise<void> {
-    await this.client.del(`user:email:${email}`);
+    await this.redisService.getClient().del(`user:email:${email}`);
   }
 
   async invalidatePattern(pattern: string): Promise<number> {
-    const keys = await this.client.keys(pattern);
+    const keys = await this.redisService.getClient().keys(pattern);
     if (keys.length > 0) {
-      await this.client.del(...keys);
+      await this.redisService.getClient().del(...keys);
     }
     return keys.length;
   }
 
-  // ==================== HEALTH CHECK ====================
-
   async healthCheck(): Promise<boolean> {
     try {
-      await this.client.ping();
+      await this.redisService.getClient().ping();
       return true;
     } catch {
       return false;

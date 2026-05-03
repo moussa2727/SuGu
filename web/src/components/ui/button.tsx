@@ -1,42 +1,48 @@
-import * as React from "react";
-import { Slot } from "@radix-ui/react-slot";
-import { cva, type VariantProps } from "class-variance-authority";
-import { cn } from "@/src/lib/utils";
-import { Loader2 } from "lucide-react";
+import * as React from 'react';
+import { Slot } from '@radix-ui/react-slot';
+import { Loader2 } from 'lucide-react';
+import { cn } from '@/src/lib/utils';
+import { cva, type VariantProps } from 'class-variance-authority';
 
 const buttonVariants = cva(
-  "inline-flex items-center justify-center whitespace-nowrap rounded-md text-sm font-medium ring-offset-background transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 active:scale-[0.98]",
+  'inline-flex items-center justify-center whitespace-nowrap rounded-xl text-sm font-medium ring-offset-background transition-all duration-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 active:scale-[0.97] relative overflow-hidden group',
   {
     variants: {
       variant: {
         default:
-          "bg-blue-600 text-white hover:bg-blue-700 shadow-sm hover:shadow-md",
+          'bg-gradient-to-r from-blue-600 to-blue-500 text-white shadow-md hover:shadow-lg hover:from-blue-700 hover:to-blue-600',
         destructive:
-          "bg-red-600 text-white hover:bg-red-700 shadow-sm hover:shadow-md",
+          'bg-gradient-to-r from-red-600 to-red-500 text-white shadow-md hover:shadow-lg hover:from-red-700 hover:to-red-600',
         outline:
-          "border-2 border-blue-600 bg-transparent hover:bg-blue-50 text-blue-600 hover:text-blue-700",
-        secondary: "bg-gray-100 text-gray-900 hover:bg-gray-200",
-        ghost: "hover:bg-blue-50 hover:text-blue-600",
-        link: "text-blue-600 underline-offset-4 hover:underline",
+          'border-2 border-blue-600 bg-transparent text-blue-600 hover:bg-blue-50 hover:text-blue-700 hover:border-blue-700',
+        secondary:
+          'bg-gray-100 text-gray-900 shadow-sm hover:bg-gray-200 hover:shadow-md',
+        ghost: 'hover:bg-blue-50 hover:text-blue-600 text-gray-600',
+        link: 'text-blue-600 underline-offset-4 hover:underline',
+        glass:
+          'bg-white/20 backdrop-blur-md border border-white/30 text-white shadow-lg hover:bg-white/30',
       },
       size: {
-        default: "h-10 px-4 py-2",
-        sm: "h-8 rounded-md px-3 text-xs",
-        lg: "h-12 rounded-md px-8 text-base",
-        xl: "h-14 rounded-lg px-10 text-lg",
-        icon: "h-10 w-10",
-        "icon-sm": "h-8 w-8",
-        "icon-lg": "h-12 w-12",
+        default: 'h-11 px-5 py-2',
+        sm: 'h-9 rounded-lg px-4 text-xs',
+        lg: 'h-13 rounded-xl px-8 text-base',
+        xl: 'h-15 rounded-2xl px-10 text-lg',
+        icon: 'h-11 w-11 rounded-xl',
+        'icon-sm': 'h-9 w-9 rounded-lg',
+        'icon-lg': 'h-13 w-13 rounded-xl',
       },
       fullWidth: {
-        true: "w-full",
+        true: 'w-full',
+      },
+      glow: {
+        true: 'shadow-lg shadow-blue-500/30',
       },
     },
     defaultVariants: {
-      variant: "default",
-      size: "default",
+      variant: 'default',
+      size: 'default',
     },
-  },
+  }
 );
 
 export interface ButtonProps
@@ -47,6 +53,7 @@ export interface ButtonProps
   loading?: boolean;
   leftIcon?: React.ReactNode;
   rightIcon?: React.ReactNode;
+  glow?: boolean;
 }
 
 const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
@@ -60,36 +67,54 @@ const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
       loading,
       leftIcon,
       rightIcon,
+      glow,
       children,
       ...props
     },
-    ref,
+    ref
   ) => {
-    const Comp = asChild ? Slot : "button";
+    const Comp = asChild ? Slot : 'button';
     return (
       <Comp
-        className={cn(buttonVariants({ variant, size, fullWidth, className }))}
+        className={cn(
+          buttonVariants({ variant, size, fullWidth, glow, className })
+        )}
         ref={ref}
         disabled={loading || props.disabled}
         {...props}
       >
+        {/* Ripple effect on click */}
+        <span className='absolute inset-0 overflow-hidden rounded-xl'>
+          <span className='absolute inset-0 -translate-x-full group-active:translate-x-0 bg-white/20 transition-transform duration-500 ease-out' />
+        </span>
+
         {loading ? (
           <>
             <Loader2
-              className={cn("h-4 w-4 animate-spin", children && "mr-2")}
+              className={cn('h-4 w-4 animate-spin', children && 'mr-2')}
             />
             {children}
           </>
         ) : (
           <>
             {leftIcon && (
-              <span className={cn("mr-2", size === "icon" && "mr-0")}>
+              <span
+                className={cn(
+                  'mr-2 transition-transform duration-200 group-hover:scale-110',
+                  size === 'icon' && 'mr-0'
+                )}
+              >
                 {leftIcon}
               </span>
             )}
             {children}
             {rightIcon && (
-              <span className={cn("ml-2", size === "icon" && "ml-0")}>
+              <span
+                className={cn(
+                  'ml-2 transition-transform duration-200 group-hover:translate-x-0.5',
+                  size === 'icon' && 'ml-0'
+                )}
+              >
                 {rightIcon}
               </span>
             )}
@@ -97,8 +122,8 @@ const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
         )}
       </Comp>
     );
-  },
+  }
 );
-Button.displayName = "Button";
+Button.displayName = 'Button';
 
 export { Button, buttonVariants };

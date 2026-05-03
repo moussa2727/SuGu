@@ -1,4 +1,107 @@
-import { z } from "zod";
+import { z } from 'zod';
+
+/**
+ * Schéma de validation pour les requêtes analytics
+ * Basé sur les paramètres des endpoints backend
+ */
+
+// ============================================================================
+// Sales Report Query
+// ============================================================================
+
+export const salesReportQuerySchema = z.object({
+  days: z
+    .number()
+    .int()
+    .min(1, 'Le nombre de jours doit être au minimum 1')
+    .max(365, 'Le nombre de jours ne peut pas dépasser 365')
+    .default(30)
+    .optional(),
+});
+
+/**
+ * Type inféré du schéma de requête de rapport de ventes
+ */
+export type SalesReportQueryInput = z.infer<typeof salesReportQuerySchema>;
+
+// ============================================================================
+// Top Products Query
+// ============================================================================
+
+export const topProductsQuerySchema = z.object({
+  limit: z
+    .number()
+    .int()
+    .min(1, 'La limite doit être au minimum 1')
+    .max(100, 'La limite ne peut pas dépasser 100')
+    .default(10)
+    .optional(),
+});
+
+/**
+ * Type inféré du schéma de requête de top produits
+ */
+export type TopProductsQueryInput = z.infer<typeof topProductsQuerySchema>;
+
+// ============================================================================
+// Manager Dashboard Query
+// ============================================================================
+
+export const managerDashboardQuerySchema = z
+  .object({
+    from: z.string().datetime('Date de début invalide').optional(),
+
+    to: z.string().datetime('Date de fin invalide').optional(),
+  })
+  .refine(
+    data => {
+      if (data.from && data.to) {
+        return new Date(data.from) <= new Date(data.to);
+      }
+      return true;
+    },
+    {
+      message: 'La date de début doit être antérieure à la date de fin',
+      path: ['from'],
+    }
+  );
+
+export type ManagerDashboardQueryInput = z.infer<
+  typeof managerDashboardQuerySchema
+>;
+
+// ============================================================================
+// Export Manager Data
+// ============================================================================
+
+export const exportManagerDataSchema = z
+  .object({
+    managerId: z.string().uuid('ID du manager invalide'),
+
+    format: z.enum(['PDF', 'CSV']),
+
+    from: z.string().datetime('Date de début invalide').optional(),
+
+    to: z.string().datetime('Date de fin invalide').optional(),
+  })
+  .refine(
+    data => {
+      if (data.from && data.to) {
+        return new Date(data.from) <= new Date(data.to);
+      }
+      return true;
+    },
+    {
+      message: 'La date de début doit être antérieure à la date de fin',
+      path: ['from'],
+    }
+  );
+
+export type ExportManagerDataInput = z.infer<typeof exportManagerDataSchema>;
+
+// ============================================================================
+// Create Analytics
+// ============================================================================
 
 /**
  * Schéma de validation pour la création d'analyses
@@ -12,15 +115,15 @@ export const createAnalyticsSchema = z.object({
 
   category: z
     .enum([
-      "user",
-      "product",
-      "order",
-      "payment",
-      "system",
-      "marketing",
-      "engagement",
+      'user',
+      'product',
+      'order',
+      'payment',
+      'system',
+      'marketing',
+      'engagement',
     ])
-    .default("user"),
+    .default('user'),
 
   action: z
     .string()
@@ -39,32 +142,32 @@ export const createAnalyticsSchema = z.object({
 
   currency: z
     .string()
-    .length(3, "La devise doit contenir exactement 3 caractères")
-    .regex(/^[A-Z]{3}$/, "La devise doit être en majuscules (ex: EUR, USD)")
+    .length(3, 'La devise doit contenir exactement 3 caractères')
+    .regex(/^[A-Z]{3}$/, 'La devise doit être en majuscules (ex: EUR, USD)')
     .optional(),
 
-  timestamp: z.string().datetime("Timestamp invalide").optional(),
+  timestamp: z.string().datetime('Timestamp invalide').optional(),
   userAgent: z
     .string()
-    .max(500, "Le user agent ne peut pas dépasser 500 caractères")
+    .max(500, 'Le user agent ne peut pas dépasser 500 caractères')
     .optional(),
   ipAddress: z
     .string()
-    .regex(/^(?:[0-9]{1,3}\.){3}[0-9]{1,3}$/, "Adresse IP invalide")
+    .regex(/^(?:[0-9]{1,3}\.){3}[0-9]{1,3}$/, 'Adresse IP invalide')
     .optional(),
-  referrer: z.string().url("URL de référence invalide").optional(),
+  referrer: z.string().url('URL de référence invalide').optional(),
 
   utmSource: z
     .string()
-    .max(100, "La source UTM ne peut pas dépasser 100 caractères")
+    .max(100, 'La source UTM ne peut pas dépasser 100 caractères')
     .optional(),
   utmMedium: z
     .string()
-    .max(100, "Le medium UTM ne peut pas dépasser 100 caractères")
+    .max(100, 'Le medium UTM ne peut pas dépasser 100 caractères')
     .optional(),
   utmCampaign: z
     .string()
-    .max(100, "La campagne UTM ne peut pas dépasser 100 caractères")
+    .max(100, 'La campagne UTM ne peut pas dépasser 100 caractères')
     .optional(),
 });
 
@@ -72,6 +175,10 @@ export const createAnalyticsSchema = z.object({
  * Type inféré du schéma de création d'analyse
  */
 export type CreateAnalyticsInput = z.infer<typeof createAnalyticsSchema>;
+
+// ============================================================================
+// Update Analytics
+// ============================================================================
 
 /**
  * Schéma pour la mise à jour d'analyses
@@ -86,13 +193,13 @@ export const updateAnalyticsSchema = z.object({
 
   category: z
     .enum([
-      "user",
-      "product",
-      "order",
-      "payment",
-      "system",
-      "marketing",
-      "engagement",
+      'user',
+      'product',
+      'order',
+      'payment',
+      'system',
+      'marketing',
+      'engagement',
     ])
     .optional(),
 
@@ -107,8 +214,8 @@ export const updateAnalyticsSchema = z.object({
 
   currency: z
     .string()
-    .length(3, "La devise doit contenir exactement 3 caractères")
-    .regex(/^[A-Z]{3}$/, "La devise doit être en majuscules (ex: EUR, USD)")
+    .length(3, 'La devise doit contenir exactement 3 caractères')
+    .regex(/^[A-Z]{3}$/, 'La devise doit être en majuscules (ex: EUR, USD)')
     .optional(),
 });
 
@@ -116,6 +223,10 @@ export const updateAnalyticsSchema = z.object({
  * Type inféré du schéma de mise à jour d'analyse
  */
 export type UpdateAnalyticsInput = z.infer<typeof updateAnalyticsSchema>;
+
+// ============================================================================
+// Analytics Query
+// ============================================================================
 
 /**
  * Schéma pour la recherche et filtrage d'analyses
@@ -126,20 +237,20 @@ export const analyticsQuerySchema = z.object({
   event: z.string().min(1).optional(),
   category: z
     .enum([
-      "user",
-      "product",
-      "order",
-      "payment",
-      "system",
-      "marketing",
-      "engagement",
+      'user',
+      'product',
+      'order',
+      'payment',
+      'system',
+      'marketing',
+      'engagement',
     ])
     .optional(),
   action: z.string().min(1).optional(),
   userId: z.string().uuid("ID d'utilisateur invalide").optional(),
   sessionId: z.string().min(1).optional(),
-  dateFrom: z.string().datetime("Date de début invalide").optional(),
-  dateTo: z.string().datetime("Date de fin invalide").optional(),
+  dateFrom: z.string().datetime('Date de début invalide').optional(),
+  dateTo: z.string().datetime('Date de fin invalide').optional(),
   hasValue: z.coerce.boolean().optional(),
   minAmount: z.coerce.number().min(0).optional(),
   maxAmount: z.coerce.number().min(0).optional(),
@@ -147,9 +258,9 @@ export const analyticsQuerySchema = z.object({
   utmMedium: z.string().min(1).optional(),
   utmCampaign: z.string().min(1).optional(),
   sortBy: z
-    .enum(["timestamp", "event", "value", "category"])
-    .default("timestamp"),
-  sortOrder: z.enum(["asc", "desc"]).default("desc"),
+    .enum(['timestamp', 'event', 'value', 'category'])
+    .default('timestamp'),
+  sortOrder: z.enum(['asc', 'desc']).default('desc'),
 });
 
 /**
@@ -157,33 +268,37 @@ export const analyticsQuerySchema = z.object({
  */
 export type AnalyticsQueryInput = z.infer<typeof analyticsQuerySchema>;
 
+// ============================================================================
+// Analytics Dashboard
+// ============================================================================
+
 /**
  * Schéma pour le dashboard d'analyses
  */
 export const analyticsDashboardSchema = z.object({
   period: z
-    .enum(["hour", "day", "week", "month", "quarter", "year"])
-    .default("day"),
-  dateFrom: z.string().datetime("Date de début invalide").optional(),
-  dateTo: z.string().datetime("Date de fin invalide").optional(),
+    .enum(['hour', 'day', 'week', 'month', 'quarter', 'year'])
+    .default('day'),
+  dateFrom: z.string().datetime('Date de début invalide').optional(),
+  dateTo: z.string().datetime('Date de fin invalide').optional(),
   compareWith: z
-    .enum(["previous_period", "same_period_last_year", "none"])
-    .default("previous_period"),
+    .enum(['previous_period', 'same_period_last_year', 'none'])
+    .default('previous_period'),
 
   metrics: z
     .array(
       z.enum([
-        "page_views",
-        "unique_visitors",
-        "bounce_rate",
-        "avg_session_duration",
-        "conversion_rate",
-        "revenue",
-        "orders",
-        "events",
-      ]),
+        'page_views',
+        'unique_visitors',
+        'bounce_rate',
+        'avg_session_duration',
+        'conversion_rate',
+        'revenue',
+        'orders',
+        'events',
+      ])
     )
-    .default(["page_views", "unique_visitors", "conversion_rate"]),
+    .default(['page_views', 'unique_visitors', 'conversion_rate']),
 
   filters: z
     .object({
@@ -194,14 +309,14 @@ export const analyticsDashboardSchema = z.object({
       categories: z
         .array(
           z.enum([
-            "user",
-            "product",
-            "order",
-            "payment",
-            "system",
-            "marketing",
-            "engagement",
-          ]),
+            'user',
+            'product',
+            'order',
+            'payment',
+            'system',
+            'marketing',
+            'engagement',
+          ])
         )
         .optional(),
     })
@@ -213,54 +328,58 @@ export const analyticsDashboardSchema = z.object({
  */
 export type AnalyticsDashboardInput = z.infer<typeof analyticsDashboardSchema>;
 
+// ============================================================================
+// Analytics Report
+// ============================================================================
+
 /**
  * Schéma pour le rapport d'analyses
  */
 export const analyticsReportSchema = z.object({
   title: z
     .string()
-    .min(3, "Le titre doit contenir au moins 3 caractères")
-    .max(200, "Le titre ne peut pas dépasser 200 caractères"),
+    .min(3, 'Le titre doit contenir au moins 3 caractères')
+    .max(200, 'Le titre ne peut pas dépasser 200 caractères'),
 
   description: z
     .string()
-    .max(1000, "La description ne peut pas dépasser 1000 caractères")
+    .max(1000, 'La description ne peut pas dépasser 1000 caractères')
     .optional(),
 
   type: z
-    .enum(["summary", "detailed", "comparison", "funnel", "cohort"])
-    .default("summary"),
+    .enum(['summary', 'detailed', 'comparison', 'funnel', 'cohort'])
+    .default('summary'),
   period: z
-    .enum(["hour", "day", "week", "month", "quarter", "year"])
-    .default("month"),
+    .enum(['hour', 'day', 'week', 'month', 'quarter', 'year'])
+    .default('month'),
 
-  dateFrom: z.string().datetime("Date de début invalide"),
-  dateTo: z.string().datetime("Date de fin invalide"),
+  dateFrom: z.string().datetime('Date de début invalide'),
+  dateTo: z.string().datetime('Date de fin invalide'),
 
   compareWith: z
-    .enum(["previous_period", "same_period_last_year", "none"])
-    .default("previous_period"),
-  format: z.enum(["json", "csv", "pdf"]).default("json"),
+    .enum(['previous_period', 'same_period_last_year', 'none'])
+    .default('previous_period'),
+  format: z.enum(['json', 'csv', 'pdf']).default('json'),
 
   metrics: z
     .array(
       z.enum([
-        "page_views",
-        "unique_visitors",
-        "bounce_rate",
-        "avg_session_duration",
-        "conversion_rate",
-        "revenue",
-        "orders",
-        "events",
-        "top_pages",
-        "top_events",
-        "traffic_sources",
-        "devices",
-        "locations",
-      ]),
+        'page_views',
+        'unique_visitors',
+        'bounce_rate',
+        'avg_session_duration',
+        'conversion_rate',
+        'revenue',
+        'orders',
+        'events',
+        'top_pages',
+        'top_events',
+        'traffic_sources',
+        'devices',
+        'locations',
+      ])
     )
-    .default(["page_views", "unique_visitors", "conversion_rate"]),
+    .default(['page_views', 'unique_visitors', 'conversion_rate']),
 
   filters: z
     .object({
@@ -271,14 +390,14 @@ export const analyticsReportSchema = z.object({
       categories: z
         .array(
           z.enum([
-            "user",
-            "product",
-            "order",
-            "payment",
-            "system",
-            "marketing",
-            "engagement",
-          ]),
+            'user',
+            'product',
+            'order',
+            'payment',
+            'system',
+            'marketing',
+            'engagement',
+          ])
         )
         .optional(),
       devices: z.array(z.string()).optional(),
@@ -296,37 +415,3 @@ export const analyticsReportSchema = z.object({
  * Type inféré du schéma de rapport d'analyses
  */
 export type AnalyticsReportInput = z.infer<typeof analyticsReportSchema>;
-
-/**
- * Schéma pour les paramètres de rapport de ventes
- * Basé sur les query params de l'endpoint /analytics/sales
- */
-export const salesReportQuerySchema = z.object({
-  days: z
-    .string()
-    .transform((val) => (val ? parseInt(val, 10) : 30))
-    .pipe(z.number().min(1).max(365))
-    .optional(),
-});
-
-/**
- * Type inféré du schéma de requête de rapport de ventes
- */
-export type SalesReportQueryInput = z.infer<typeof salesReportQuerySchema>;
-
-/**
- * Schéma pour les paramètres de top produits
- * Basé sur les query params de l'endpoint /analytics/top-products
- */
-export const topProductsQuerySchema = z.object({
-  limit: z
-    .string()
-    .transform((val) => (val ? parseInt(val, 10) : 10))
-    .pipe(z.number().min(1).max(100))
-    .optional(),
-});
-
-/**
- * Type inféré du schéma de requête de top produits
- */
-export type TopProductsQueryInput = z.infer<typeof topProductsQuerySchema>;

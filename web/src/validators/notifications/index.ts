@@ -3,4 +3,4 @@
  * Correspondance stricte avec les DTOs backend
  */
 
-export * from "./notifications.validator";
+export * from './notifications.validator';

@@ -9,47 +9,40 @@ import { ApiProperty } from '@nestjs/swagger';
 
 export class RegisterDto {
   @ApiProperty({ example: 'Jean', description: 'Prénom' })
-  @IsString({ message: 'Le prénom doit être une chaîne de caractères' })
-  @MinLength(2, { message: 'Le prénom doit contenir au moins 2 caractères' })
-  @IsNotEmpty({ message: 'Le prénom est requis' })
+  @IsString()
+  @MinLength(2)
+  @IsNotEmpty()
   firstName!: string;
 
   @ApiProperty({ example: 'Dupont', description: 'Nom' })
-  @IsString({ message: 'Le nom doit être une chaîne de caractères' })
-  @MinLength(2, { message: 'Le nom doit contenir au moins 2 caractères' })
-  @IsNotEmpty({ message: 'Le nom est requis' })
+  @IsString()
+  @MinLength(2)
+  @IsNotEmpty()
   lastName!: string;
 
   @ApiProperty({ example: 'jean.dupont@example.com', description: 'Email' })
   @IsEmail({}, { message: 'Email invalide' })
-  @IsNotEmpty({ message: "L'email est requis" })
+  @IsNotEmpty()
   email!: string;
 
   @ApiProperty({ example: 'Password123!', description: 'Mot de passe' })
-  @IsString({ message: 'Le mot de passe doit être une chaîne de caractères' })
-  @MinLength(8, {
-    message: 'Le mot de passe doit contenir au moins 8 caractères',
-  })
+  @IsString()
+  @MinLength(8)
   @Matches(
     /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[@$!%*?&])[A-Za-z\d@$!%*?&]{8,}$/,
     {
       message:
-        'Le mot de passe doit contenir au moins une majuscule, une minuscule, un chiffre et un caractère spécial',
+        'Le mot de passe doit contenir majuscule, minuscule, chiffre et caractère spécial',
     },
   )
-  @IsNotEmpty({ message: 'Le mot de passe est requis' })
+  @IsNotEmpty()
   password!: string;
 
-  @ApiProperty({
-    example: '+33612345678',
-    description:
-      'Téléphone (format international ou local — ex: +33612345678, 0612345678, +1-800-555-0199)',
-  })
-  @IsString({ message: 'Le téléphone doit être une chaîne de caractères' })
-  @IsNotEmpty({ message: 'Le téléphone est requis' })
+  @ApiProperty({ example: '+33612345678', description: 'Téléphone' })
+  @IsString()
+  @IsNotEmpty()
   @Matches(/^\+?[\d\s.\-()]{7,20}$/, {
-    message:
-      'Format de téléphone invalide. Exemples valides : +33612345678, 0612345678, +1-800-555-0199',
+    message: 'Format de téléphone invalide',
   })
   phone!: string;
 }

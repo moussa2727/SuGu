@@ -3,33 +3,33 @@
  */
 
 export enum OrderStatus {
-  PENDING = "PENDING",
-  CONFIRMED = "CONFIRMED",
-  PROCESSING = "PROCESSING",
-  SHIPPED = "SHIPPED",
-  DELIVERED = "DELIVERED",
-  CANCELLED = "CANCELLED",
+  PENDING = 'PENDING',
+  CONFIRMED = 'CONFIRMED',
+  PROCESSING = 'PROCESSING',
+  SHIPPED = 'SHIPPED',
+  DELIVERED = 'DELIVERED',
+  CANCELLED = 'CANCELLED',
 }
 
 export enum PaymentStatus {
-  PENDING = "PENDING",
-  PAID = "PAID",
-  FAILED = "FAILED",
-  REFUNDED = "REFUNDED",
+  PENDING = 'PENDING',
+  PAID = 'PAID',
+  FAILED = 'FAILED',
+  REFUNDED = 'REFUNDED',
 }
 
 export enum PaymentMethod {
-  CASH = "CASH",
-  CARD = "CARD",
-  TRANSFER = "TRANSFER",
+  CASH = 'CASH',
+  CARD = 'CARD',
+  TRANSFER = 'TRANSFER',
 }
 
 export enum PaymentProvider {
-  STRIPE = "STRIPE",
-  ORANGE_MONEY = "ORANGE_MONEY",
-  PAYPAL = "PAYPAL",
-  CASH_ON_DELIVERY = "CASH_ON_DELIVERY",
-  BANK_TRANSFER = "BANK_TRANSFER",
+  STRIPE = 'STRIPE',
+  ORANGE_MONEY = 'ORANGE_MONEY',
+  PAYPAL = 'PAYPAL',
+  CASH_ON_DELIVERY = 'CASH_ON_DELIVERY',
+  BANK_TRANSFER = 'BANK_TRANSFER',
 }
 
 export interface OrderItem {
@@ -39,9 +39,6 @@ export interface OrderItem {
   unitPrice: number;
   quantity: number;
   subtotal?: number; // Calculé automatiquement par le backend
-  managerProfileId?: string; // Ajouté pour le tracking par entreprise
-  companyName?: string; // Ajouté pour le tracking par entreprise
-  companySlug?: string; // Ajouté pour le tracking par entreprise
 }
 
 export interface CreateOrderData {

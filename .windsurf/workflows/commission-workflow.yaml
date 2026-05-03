@@ -1,0 +1,264 @@
+commission-workflow:
+  version: 1.0
+  description: Workflow complet du cycle de vie des commissions manager
+
+  cycle_de_calcul:
+    periode: 14 jours glissants à partir de la date courante
+    declencheur: Cron automatique à la fin de chaque période
+    perimetre:
+      - Commandes payées uniquement (paymentStatus = PAID)
+      - Commandes non annulées (orderStatus != CANCELLED)
+      - Articles appartenant au manager uniquement
+      - Période : date courante - 14 jours → date courante
+    calcul:
+      1: Agréger le sous-total de tous les articles du manager sur la période
+      2: Appliquer le taux de commission personnel du manager (snapshot au moment du calcul)
+      3: commissionAmount = totalSales * commissionRate / 100
+      4: Arrondir à 2 décimales
+    snapshot_taux:
+      - Le taux appliqué est figé au moment de la génération — stocké dans commission.commissionRate
+      - Si l'admin modifie le taux après génération, les commissions passées ne sont pas recalculées
+    dueDate:
+      - Calculée à la génération : date de génération + 14 jours
+      - Représente la deadline avant suspension automatique
+
+  statuts:
+    PENDING:
+      description: Commission générée, en attente de paiement du manager
+      transitions_autorisees:
+        - PROOF_SUBMITTED (manager soumet une preuve)
+        - SUSPENDED (système automatique si dueDate dépassée)
+    PROOF_SUBMITTED:
+      description: Preuve uploadée par le manager, en attente de validation admin
+      transitions_autorisees:
+        - PAID (admin valide)
+        - DISPUTED (admin rejette)
+    PAID:
+      description: Commission validée et payée — statut terminal
+      transitions_autorisees: []
+    DISPUTED:
+      description: Preuve rejetée par l'admin — manager doit re-soumettre
+      transitions_autorisees:
+        - PROOF_SUBMITTED (manager re-soumet une nouvelle preuve)
+    SUSPENDED:
+      description: Company suspendue pour non-paiement — même cascade que désactivation admin
+      transitions_autorisees:
+        - PENDING (admin lève la suspension après régularisation)
+    regles:
+      - Une commission ne peut jamais revenir en arrière sauf DISPUTED → PROOF_SUBMITTED
+      - Toute transition non listée est rejetée explicitement
+
+  workflow_generation:
+    cron:
+      frequence: Tous les 14 jours à 00h00
+      action:
+        1: Calculer les ventes de chaque manager actif sur les 14 derniers jours
+        2: Si totalSales > 0 — créer une Commission avec statut PENDING
+        3: Calculer dueDate = now + 14 jours
+        4: Snapshot commissionRate du manager au moment de la création
+        5: Envoyer notification in-app au manager
+        6: Envoyer email au manager avec montant dû et deadline
+        7: Émettre WebSocket commission:generated sur la room company et admins
+      cas_zero_ventes:
+        - Si totalSales = 0 sur la période — ne pas créer de commission
+        - Le manager n'est pas notifié
+
+  workflow_soumission_preuve:
+    acteur: MANAGER
+    etapes:
+      1: Manager uploade une preuve (PDF ou image — max 10MB)
+      2: Fichier stocké sur Cloudinary  — URL persistée dans commission.proofUrl
+      3: commission.proofSubmittedAt = now
+      4: Transition PENDING → PROOF_SUBMITTED ou DISPUTED → PROOF_SUBMITTED
+      5: commission.reminderCount non réinitialisé (traçabilité conservée)
+      6: Notification in-app immédiate à l'admin — preuve en attente de validation
+      7: Émettre WebSocket commission:proof_submitted sur admins
+    restrictions:
+      - Seul le manager propriétaire peut soumettre une preuve
+      - La preuve ne peut être soumise que si statut = PENDING ou DISPUTED
+      - Une nouvelle soumission écrase l'ancienne proofUrl
+
+  workflow_validation_admin:
+    acteur: ADMIN
+    validation:
+      etapes:
+        1: Admin consulte la liste des commissions PROOF_SUBMITTED
+        2: Admin visualise la preuve (PDF/image) depuis son dashboard
+        3: Admin clique "Valider" en un clic
+        4: Transition PROOF_SUBMITTED → PAID
+        5: commission.validatedBy = adminId
+        6: commission.validatedAt = now
+        7: Notification in-app au manager — commission validée
+        8: Émettre WebSocket commission:paid sur la room company et admins
+    rejet:
+      etapes:
+        1: Admin clique "Rejeter" avec raison obligatoire
+        2: Transition PROOF_SUBMITTED → DISPUTED
+        3: commission.rejectedBy = adminId
+        4: commission.rejectedAt = now
+        5: commission.rejectionReason = raison saisie
+        6: Notification in-app au manager avec la raison du rejet
+        7: Émettre WebSocket commission:disputed sur la room company et admins
+
+  workflow_rappels_progressifs:
+    declencheur: Cron quotidien à 09h00
+    logique:
+      J3_apres_generation:
+        condition: statut = PENDING ET now >= generatedAt + 3 jours
+        action:
+          - Premier rappel notification in-app + email
+          - commission.reminderCount = 1
+          - commission.lastReminderAt = now
+      J7_apres_generation:
+        condition: statut = PENDING ET now >= generatedAt + 7 jours
+        action:
+          - Deuxième rappel notification in-app + email (ton plus ferme)
+          - commission.reminderCount = 2
+          - commission.lastReminderAt = now
+      J10_apres_generation:
+        condition: statut = PENDING ET now >= generatedAt + 10 jours
+        action:
+          - Avertissement de suspension imminente notification in-app + email (urgent)
+          - commission.reminderCount = 3
+          - commission.lastReminderAt = now
+          - Notification in-app à l'admin — manager proche de la suspension
+      J14_apres_generation:
+        condition: statut = PENDING ET now >= dueDate
+        action:
+          - Transition PENDING → SUSPENDED
+          - commission.suspendedAt = now
+          - commission.suspendedBy = "system"
+          - Déclencher cascade désactivation company (identique à désactivation admin)
+          - Notification in-app au manager — company suspendue
+          - Notification in-app à l'admin — company suspendue automatiquement
+          - Émettre WebSocket commission:suspended sur la room company et admins
+    regles:
+      - Un rappel par palier uniquement — pas de spam
+      - Les rappels s'arrêtent dès que la commission passe à PROOF_SUBMITTED ou PAID
+      - reminderCount conservé même après soumission de preuve pour traçabilité
+
+  workflow_suspension:
+    declencheur_automatique: dueDate dépassée avec statut PENDING
+    cascade:
+      - Identique à désactivation admin d'une company
+      - user.isActive = false
+      - managerProfile.isActive = false
+      - managerProfile.companyIsActive = false
+      - Tous les produits.isActive = false
+      - Sessions et refresh tokens révoqués
+      - commission.suspendedBy = "system"
+    lever_suspension:
+      acteur: ADMIN uniquement
+      declencheur: Admin lève la suspension après régularisation hors système
+      etapes:
+        1: Admin marque la commission comme PENDING (retour au cycle normal)
+        2: Déclencher réactivation company (identique à réactivation admin)
+        3: Nouvelle dueDate = now + 7 jours (délai réduit pour régularisation)
+        4: Notification in-app au manager — company réactivée
+        5: Émettre WebSocket commission:reactivated sur la room company et admins
+
+  acces_et_visibilite:
+    MANAGER:
+      - Voit uniquement ses propres commissions
+      - Peut soumettre une preuve si statut PENDING ou DISPUTED
+      - Voit l'historique complet de ses commissions (statut, montant, taux appliqué, dates)
+      - Ne peut pas voir les commissions des autres managers
+    ADMIN:
+      - Voit toutes les commissions de tous les managers
+      - Peut filtrer par statut, manager, période
+      - Peut valider ou rejeter une preuve
+      - Peut lever une suspension
+      - Peut modifier le taux de commission d'un manager (effet sur prochaine période uniquement)
+
+  historique_tracabilite:
+    champs_traces:
+      - periodStart et periodEnd
+      - totalSales (montant des ventes de la période)
+      - commissionRate (snapshot au moment de la génération)
+      - commissionAmount (montant calculé)
+      - status (statut courant)
+      - proofUrl (dernière preuve soumise)
+      - proofSubmittedAt
+      - validatedBy et validatedAt
+      - rejectedBy, rejectedAt, rejectionReason
+      - suspendedAt et suspendedBy
+      - reminderCount et lastReminderAt
+      - dueDate
+    immuabilite:
+      - Les montants et taux sont figés à la génération
+      - Aucune modification rétroactive des commissions PAID
+
+  notifications:
+    manager:
+      commission:generated: Nouvelle commission générée avec montant et deadline
+      commission:reminder_1: Premier rappel J+3
+      commission:reminder_2: Deuxième rappel J+7
+      commission:reminder_urgent: Avertissement suspension J+10
+      commission:suspended: Company suspendue pour non-paiement
+      commission:disputed: Preuve rejetée avec raison
+      commission:paid: Commission validée par l'admin
+      commission:reactivated: Suspension levée par l'admin
+    admin:
+      commission:proof_submitted: Preuve en attente de validation (avec lien direct)
+      commission:suspended: Company suspendue automatiquement
+      commission:manager_at_risk: Manager à J+10 sans paiement
+
+  websocket:
+    rooms:
+      - company:{managerProfileId} — événements du manager concerné
+      - admins — tous les événements système
+    evenements:
+      commission:generated: Nouvelle commission créée
+      commission:proof_submitted: Preuve soumise — admins uniquement
+      commission:paid: Commission validée
+      commission:disputed: Preuve rejetée
+      commission:suspended: Suspension automatique
+      commission:reactivated: Suspension levée
+
+  schema_prisma:
+    enum_CommissionStatus:
+      - PENDING
+      - PROOF_SUBMITTED
+      - PAID
+      - DISPUTED
+      - SUSPENDED
+
+    model_Commission:
+      id: String @id @default(cuid())
+      managerProfileId: String @map("manager_profile_id")
+      periodStart: DateTime @map("period_start")
+      periodEnd: DateTime @map("period_end")
+      totalSales: Float @map("total_sales")
+      commissionRate: Float @map("commission_rate")
+      commissionAmount: Float @map("commission_amount")
+      orderCount: Int @map("order_count")
+      status: CommissionStatus @default(PENDING)
+      dueDate: DateTime @map("due_date")
+      proofUrl: String? @map("proof_url")
+      proofSubmittedAt: DateTime? @map("proof_submitted_at")
+      validatedBy: String? @map("validated_by")
+      validatedAt: DateTime? @map("validated_at")
+      rejectedBy: String? @map("rejected_by")
+      rejectedAt: DateTime? @map("rejected_at")
+      rejectionReason: String? @map("rejection_reason")
+      suspendedAt: DateTime? @map("suspended_at")
+      suspendedBy: String? @map("suspended_by")
+      reminderCount: Int @default(0) @map("reminder_count")
+      lastReminderAt: DateTime? @map("last_reminder_at")
+      createdAt: DateTime @default(now()) @map("created_at")
+      index:
+        - managerProfileId
+        - status
+        - dueDate
+        - periodStart + periodEnd
+
+  implementation_technique:
+    ordre_interne:
+      1: Schéma Prisma — CommissionStatus enum + Commission model complet
+      2: CommissionRepository — CRUD + requêtes par statut et période
+      3: CommissionService — logique calcul + transitions statut + upload preuve
+      4: Cron génération 14 jours — CommissionGenerationCron
+      5: Cron rappels quotidien J+3/J+7/J+10/J+14 — CommissionReminderCron
+      6: CommissionController REST + DTOs
+      7: Branchement CompanyGateway pour émission événements commission
+      8: Branchement NotificationsService pour les rappels

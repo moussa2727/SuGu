@@ -2,7 +2,7 @@
  * Service de gestion des entreprises
  * Correspondance stricte avec les endpoints backend
  */
-
+import { ApiResponse } from '@/src/types/auth.types';
 import {
   CompanyResponse,
   CompanyListResponse,
@@ -14,9 +14,8 @@ import {
   StockAlertConfig,
   UpdateStockAlertConfigData,
   UploadLogoResponse,
-} from "@/src/types/company.types";
-import { ApiResponse } from "@/src/types/auth.types";
-import { authService } from "./auth.service";
+} from '@/src/types/company.types';
+import { authService } from './auth.service';
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL;
 
@@ -24,21 +23,20 @@ class CompanyService {
   private getAuthHeaders() {
     const token = authService.getToken();
     return {
-      "Content-Type": "application/json",
+      'Content-Type': 'application/json',
       ...(token && { Authorization: `Bearer ${token}` }),
     };
   }
 
   private async httpRequest<T>(
     endpoint: string,
-    options: RequestInit = {},
+    options: RequestInit = {}
   ): Promise<ApiResponse<T>> {
-    // L'API_BASE_URL contient déjà /api/v1, donc on ajoute juste l'endpoint
     const url = `${API_BASE_URL}${endpoint}`;
 
     try {
       const response = await fetch(url, {
-        credentials: "include",
+        credentials: 'include',
         headers: this.getAuthHeaders(),
         ...options,
       });
@@ -65,8 +63,8 @@ class CompanyService {
       return {
         success: false,
         error: {
-          message: "Erreur de connexion au serveur",
-          code: "NETWORK_ERROR",
+          message: 'Erreur de connexion au serveur',
+          code: 'NETWORK_ERROR',
           details: error instanceof Error ? error.message : String(error),
         },
       };
@@ -78,30 +76,30 @@ class CompanyService {
   // ============================================================================
 
   async createCompany(
-    data: CreateCompanyData,
+    data: CreateCompanyData
   ): Promise<ApiResponse<CompanyResponse>> {
-    return this.httpRequest<CompanyResponse>("/companies", {
-      method: "POST",
+    return this.httpRequest<CompanyResponse>('/companies', {
+      method: 'POST',
       body: JSON.stringify(data),
     });
   }
 
   async getAllCompanies(
-    query?: CompanyQuery,
-  ): Promise<ApiResponse<CompanyListResponse>> {
+    query?: CompanyQuery
+  ): Promise<ApiResponse<CompanyResponse[]>> {
     const queryParams = query
       ? new URLSearchParams(
           Object.entries(query)
             .filter(([, v]) => v !== undefined)
-            .map(([k, v]) => [k, String(v)]),
+            .map(([k, v]) => [k, String(v)])
         ).toString()
-      : "";
+      : '';
 
-    return this.httpRequest<CompanyListResponse>(`/companies?${queryParams}`);
+    return this.httpRequest<CompanyResponse[]>(`/companies?${queryParams}`);
   }
 
   async getMyCompany(): Promise<ApiResponse<CompanyResponse>> {
-    return this.httpRequest<CompanyResponse>("/companies/my-company");
+    return this.httpRequest<CompanyResponse>('/companies/my-company');
   }
 
   async getCompanyById(id: string): Promise<ApiResponse<CompanyResponse>> {
@@ -110,27 +108,27 @@ class CompanyService {
 
   async updateCompany(
     id: string,
-    data: UpdateCompanyData,
+    data: UpdateCompanyData
   ): Promise<ApiResponse<CompanyResponse>> {
     return this.httpRequest<CompanyResponse>(`/companies/${id}`, {
-      method: "PATCH",
+      method: 'PATCH',
       body: JSON.stringify(data),
     });
   }
 
   async updateCompanyStatus(
     id: string,
-    data: UpdateCompanyStatusData,
+    data: UpdateCompanyStatusData
   ): Promise<ApiResponse<CompanyResponse>> {
     return this.httpRequest<CompanyResponse>(`/companies/${id}/status`, {
-      method: "PATCH",
+      method: 'PATCH',
       body: JSON.stringify(data),
     });
   }
 
-  async deleteCompany(id: string): Promise<ApiResponse<{ message: string }>> {
-    return this.httpRequest<{ message: string }>(`/companies/${id}`, {
-      method: "DELETE",
+  async deleteCompany(id: string): Promise<ApiResponse<void>> {
+    return this.httpRequest<void>(`/companies/${id}`, {
+      method: 'DELETE',
     });
   }
 
@@ -139,7 +137,7 @@ class CompanyService {
   // ============================================================================
 
   async getMyStats(): Promise<ApiResponse<CompanyStats>> {
-    return this.httpRequest<CompanyStats>("/companies/my-stats");
+    return this.httpRequest<CompanyStats>('/companies/my-stats');
   }
 
   async getCompanyStats(id: string): Promise<ApiResponse<CompanyStats>> {
@@ -152,35 +150,18 @@ class CompanyService {
 
   async uploadLogo(
     id: string,
-    file: File,
+    file: File
   ): Promise<ApiResponse<UploadLogoResponse>> {
     const formData = new FormData();
-    formData.append("file", file);
+    formData.append('file', file);
 
     return this.httpRequest<UploadLogoResponse>(`/companies/${id}/logo`, {
-      method: "POST",
+      method: 'POST',
       body: formData,
       headers: {
         // Ne pas définir Content-Type pour FormData
         Authorization: `Bearer ${authService.getToken()}`,
       },
-    });
-  }
-
-  // ============================================================================
-  // Stock Alert Config (si implémenté dans le backend)
-  // ============================================================================
-
-  async getStockAlertConfig(): Promise<ApiResponse<StockAlertConfig>> {
-    return this.httpRequest<StockAlertConfig>("/companies/stock-alert-config");
-  }
-
-  async updateStockAlertConfig(
-    data: UpdateStockAlertConfigData,
-  ): Promise<ApiResponse<StockAlertConfig>> {
-    return this.httpRequest<StockAlertConfig>("/companies/stock-alert-config", {
-      method: "PATCH",
-      body: JSON.stringify(data),
     });
   }
 }

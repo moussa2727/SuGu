@@ -179,7 +179,7 @@ export const reportTemplate = (data: ReportTemplateData): string => `
     </style>
 </head>
 <body>
-    <div class="watermark">LOGITRACK</div>
+    <div class="watermark">SuGu</div>
     <div class="container">
         <div class="header">
             <h1>${data.title}</h1>
@@ -193,7 +193,7 @@ export const reportTemplate = (data: ReportTemplateData): string => `
             <h2>Vue d'Ensemble</h2>
             <div class="content-box">
                 <p>Ce rapport présente une analyse détaillée des performances pour la période du ${data.dateRange.start.toLocaleDateString('fr-FR')} au ${data.dateRange.end.toLocaleDateString('fr-FR')}.</p>
-                <p>Les données ont été collectées et analysées par l'équipe LogiTrack pour fournir des informations précieuses sur les tendances et les performances.</p>
+                <p>Les données ont été collectées et analysées par l'équipe SuGu pour fournir des informations précieuses sur les tendances et les performances.</p>
             </div>
         </div>
 
@@ -248,7 +248,7 @@ export const reportTemplate = (data: ReportTemplateData): string => `
             <p>Généré le ${data.metadata.generatedAt.toLocaleDateString('fr-FR')} à ${data.metadata.generatedAt.toLocaleTimeString('fr-FR')}</p>
             <p>Généré par: ${data.metadata.generatedBy}</p>
             <p>Format: ${data.metadata.format} | Pages: ${data.metadata.pages}</p>
-            <p>Rapport LogiTrack - ${data.company.name}</p>
+            <p>Rapport SuGu - ${data.company.name}</p>
             <p>Pour toute question, contactez-nous à ${data.company.email}</p>
         </div>
     </div>

@@ -1,64 +1,113 @@
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
-import { ValidationPipe } from '@nestjs/common';
+import { ValidationPipe, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import compression from 'compression';
 import cookieParser from 'cookie-parser';
-import * as helmet from 'helmet';
+import helmet from 'helmet';
 import type { Request, Response, NextFunction } from 'express';
 import { PrismaService } from './database/prisma.service';
 import { PrismaExceptionFilter } from './common/filters/prisma-exception.filter';
 import { JsonExceptionFilter } from './common/filters/json-exception.filter';
-import { LoggerService } from './common/logger/logger.service';
 import { RedisSocketAdapter } from './cache/redis-socket.adapter';
 
-const corsOrigins =
+const allowedOrigins =
   process.env.NODE_ENV === 'production'
     ? ['https://sugu.com', 'https://www.sugu.com', 'https://sugu.vercel.app']
-    : ['http://localhost:3000', 'http://localhost:10000'];
+    : [
+        'http://localhost:3000',
+        'http://localhost:10000',
+        'http://127.0.0.1:3000',
+      ];
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule, {
     bufferLogs: true,
-    cors: false,
     abortOnError: false,
   });
 
   const configService = app.get(ConfigService);
   const prismaService = app.get(PrismaService);
-  const logger = app.get(LoggerService);
   const redisSocketAdapter = new RedisSocketAdapter(app);
-  app.useLogger(logger);
+  const logger = new Logger('Bootstrap');
+
   app.flushLogs();
 
-  // ==================== CONFIGURATION SOCKET.IO AVEC REDIS ====================
+  // ==================== SOCKET.IO AVEC REDIS ====================
   try {
     await redisSocketAdapter.connectToRedis();
-    app.useWebSocketAdapter(redisSocketAdapter);
-    logger.log('Adaptateur Redis Socket.io configuré');
+    if (redisSocketAdapter.isActive()) {
+      app.useWebSocketAdapter(redisSocketAdapter);
+      logger.log('Adaptateur Redis Socket.io configuré');
+    } else {
+      logger.warn(
+        'WebSocket fonctionnera sans adaptateur Redis (mode single-server)',
+      );
+    }
   } catch (error) {
-    logger.warn(
-      ` Adaptateur Redis Socket.io non disponible - utilisation de la mémoire: ${(error as Error).message}`,
-    );
+    logger.warn(`Redis Socket.io non disponible: ${(error as Error).message}`);
   }
+
+  // ==================== TRUST PROXY ====================
+  try {
+    const httpAdapter = app.getHttpAdapter().getInstance();
+    if (
+      httpAdapter &&
+      'set' in httpAdapter &&
+      typeof httpAdapter.set === 'function'
+    ) {
+      (httpAdapter as { set: (key: string, value: number) => void }).set(
+        'trust proxy',
+        1,
+      );
+    }
+  } catch {
+    // Ignorer les erreurs de configuration du trust proxy
+  }
+
+  // ==================== CORS NATIF NESTJS ====================
+  // Pas de middleware manuel - uniquement la configuration native
+  app.enableCors({
+    origin: (
+      origin: string | undefined,
+      callback: (err: Error | null, allowed: boolean) => void,
+    ) => {
+      // Permettre les requêtes sans origin (apps mobiles, Postman, etc.)
+      if (!origin) {
+        return callback(null, true);
+      }
+
+      if (allowedOrigins.includes(origin)) {
+        callback(null, true);
+      } else {
+        logger.warn(`CORS: Origin refusée - ${origin}`);
+        callback(new Error(`Origin ${origin} non autorisée par CORS`), false);
+      }
+    },
+    credentials: true,
+    methods: ['GET', 'HEAD', 'PUT', 'PATCH', 'POST', 'DELETE', 'OPTIONS'],
+    allowedHeaders: [
+      'Content-Type',
+      'Authorization',
+      'X-Requested-With',
+      'Accept',
+      'Cookie',
+      'X-CSRF-Token',
+    ],
+    exposedHeaders: ['Content-Range', 'X-Content-Range'],
+    maxAge: 86400,
+    preflightContinue: false,
+    optionsSuccessStatus: 204,
+  });
 
   // ==================== SÉCURITÉ ====================
-  interface HttpAdapterWithSet {
-    set?(name: string, value: any): void;
-  }
-  const httpAdapter = app.getHttpAdapter().getInstance() as HttpAdapterWithSet;
-  if (httpAdapter?.set) {
-    httpAdapter.set('trust proxy', 1);
-  }
-
   app.use(
-    helmet.default({
+    helmet({
       crossOriginResourcePolicy: { policy: 'cross-origin' },
       contentSecurityPolicy: {
         directives: {
           defaultSrc: [`'self'`],
           scriptSrc: [`'self'`, `'unsafe-inline'`, `'unsafe-eval'`],
-          scriptSrcAttr: [`'unsafe-inline'`],
           styleSrc: [
             `'self'`,
             `'unsafe-inline'`,
@@ -71,8 +120,7 @@ async function bootstrap() {
             'validator.swagger.io',
             'res.cloudinary.com',
           ],
-          connectSrc: [`'self'`, 'gmail', 'stmp.gmail.com'],
-          frameSrc: [`'self'`, `https://www.google.com`],
+          connectSrc: [`'self'`],
         },
       },
       hsts:
@@ -82,23 +130,8 @@ async function bootstrap() {
     }),
   );
 
+  // ==================== COMPRESSION & COOKIES ====================
   app.use(compression({ level: 6, threshold: 1024 }));
-
-  app.enableCors({
-    origin: corsOrigins,
-    credentials: true,
-    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: [
-      'Content-Type',
-      'Authorization',
-      'X-Requested-With',
-      'Accept',
-      'Cookie',
-    ],
-    exposedHeaders: ['Content-Range', 'X-Content-Range'],
-    maxAge: 3600,
-  });
-
   app.use(cookieParser(configService.get('COOKIE_SECRET')));
 
   // ==================== GESTION DES ERREURS DE CONNEXION ====================
@@ -110,49 +143,17 @@ async function bootstrap() {
       next: NextFunction,
     ) => {
       if (error.code === 'ECONNRESET' || error.code === 'EPIPE') {
-        logger.warn(
-          `Connexion réinitialisée: ${req.method} ${req.url} - ${error.code}`,
-        );
+        logger.warn(`Connexion réinitialisée: ${req.method} ${req.url}`);
         return;
       }
       next(error);
     },
   );
 
-  // ==================== RAW BODY POUR WEBHOOKS ====================
-  // Capture raw body for webhook signature verification
-  app.use((req: Request, _res: Response, next: NextFunction) => {
-    if (req.url.startsWith('/webhooks/')) {
-      let rawBody = Buffer.alloc(0);
-      req.on('data', (chunk: Buffer) => {
-        rawBody = Buffer.concat([rawBody, chunk]);
-      });
-      req.on('end', () => {
-        (req as Request & { rawBody?: Buffer }).rawBody = rawBody;
-        next();
-      });
-    } else {
-      next();
-    }
-  });
-
   // ==================== PRÉFIXE GLOBAL ====================
-  app.setGlobalPrefix('api/v1', {
-    exclude: [
-      '/uploads/',
-      '/uploads/profiles/',
-      // Exclure les namespaces WebSocket pour accès direct
-      '/webhooks',
-      '/products',
-      '/orders',
-      '/payments',
-      '/analytics',
-      '/companies',
-      '/reviews',
-    ],
-  });
+  app.setGlobalPrefix('api/v2');
 
-  // ==================== PIPES ====================
+  // ==================== VALIDATION ====================
   app.useGlobalPipes(
     new ValidationPipe({
       whitelist: true,
@@ -173,50 +174,31 @@ async function bootstrap() {
 
   // ==================== FILTRES ====================
   app.useGlobalFilters(new JsonExceptionFilter(), new PrismaExceptionFilter());
-  // ==================== GESTION DES ERREURS SYSTÈME ====================
-  process.on('uncaughtException', (error) => {
-    logger.error(`Exception non capturée: ${error.message}`, error.stack);
-    process.exit(1);
-  });
-
-  process.on('unhandledRejection', (reason) => {
-    logger.error(`Rejet non géré, raison: ${String(reason)}`);
-    process.exit(1);
-  });
 
   // ==================== GRACEFUL SHUTDOWN ====================
-  async function gracefulShutdown() {
-    try {
-      logger.log('Début de la fermeture graceful...');
-      await app.close();
-      logger.log('Fermeture graceful terminée avec succès');
-    } catch (error) {
-      logger.error(
-        `Erreur lors de la fermeture graceful: ${(error as Error).message}`,
-      );
-    }
-  }
+  const gracefulShutdown = async () => {
+    logger.log('Fermeture graceful...');
+    await app.close();
+    logger.log('Fermeture terminée');
+  };
 
-  process.on(
-    'SIGTERM',
-    () => void gracefulShutdown().then(() => process.exit(0)),
-  );
-  process.on(
-    'SIGINT',
-    () => void gracefulShutdown().then(() => process.exit(0)),
-  );
-  prismaService.enableShutdownHooks();
+  process.on('SIGTERM', () => {
+    void gracefulShutdown().then(() => process.exit(0));
+  });
+  process.on('SIGINT', () => {
+    void gracefulShutdown().then(() => process.exit(0));
+  });
 
   // ==================== DÉMARRAGE ====================
   const port = configService.get<number>('PORT', 10000);
   await app.listen(port, '0.0.0.0');
 
-  logger.log(`Serveur API HTTP démarré sur : http://localhost:${port}`);
-  logger.log(`Serveur WebSocket démarré sur : ws://localhost:${port}`);
-  logger.log(`Environnement : ${process.env.NODE_ENV ?? 'development'}`);
+  logger.log(`Serveur démarré sur http://localhost:${port}`);
+  logger.log(`Environnement: ${process.env.NODE_ENV ?? 'development'}`);
+  logger.log(`CORS autorisé pour: ${allowedOrigins.join(', ')}`);
 }
 
 bootstrap().catch((error) => {
-  console.error('Erreur fatale au démarrage:', error);
+  console.error('Erreur fatale:', error);
   process.exit(1);
 });

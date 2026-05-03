@@ -1,39 +1,63 @@
+// ============================================================================
+// AUTH MODULE - Configuration centrale de l'authentification
+// ============================================================================
+// Ordre: Repository (Users) -> Services -> Gateway -> Controller
+// Note: Réutilise UsersRepository sans duplication
+// ============================================================================
+
 import { Module } from '@nestjs/common';
-import { AuthService } from './auth.service';
-import { AuthController } from './auth.controller';
 import { JwtModule } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
-import { PassportModule } from '@nestjs/passport';
-import { UsersModule } from '../users/users.module';
-import { TokensModule } from '../tokens/tokens.module';
-import { JwtStrategy } from './strategies/jwt.strategy';
-import { LocalStrategy } from './strategies/local.strategy';
-import { RefreshTokenStrategy } from './strategies/refresh-token.strategy';
+
+// Modules externes
+import { PrismaModule } from '@/database/prisma.module';
+import { MailModule } from '@/mail/mail.module';
+import { CacheModule } from '@/cache/cache.module';
+
+// Controllers
+import { AuthController } from './auth.controller';
+
+// Gateway
+import { AuthGateway } from './auth.gateway';
+
+// Services
+import { AuthService } from './auth.service';
+
+// Réutilisation des repositories existants (pas de duplication)
+import { UsersRepository } from '@/users/users.repository';
+import { RefreshTokenRepository } from '@/tokens/refresh-token.repository';
+import { ResetTokenRepository } from '@/tokens/reset-token.repository';
+
+// Services existants
+import { AuditService } from '@/common/logger/audit.service';
 
 @Module({
   imports: [
-    UsersModule,
-    TokensModule,
-    PassportModule.register({ defaultStrategy: 'jwt' }),
+    PrismaModule,
+    MailModule,
+    CacheModule,
     JwtModule.registerAsync({
       inject: [ConfigService],
-      useFactory: async (configService: ConfigService) => {
-        const secret =
-          configService.get<string>('JWT_SECRET') || process.env.JWT_SECRET;
-        const expiresIn =
-          configService.get<string>('JWT_ACCESS_EXPIRES_IN') || '15m';
-
-        return await Promise.resolve({
-          secret,
-          signOptions: {
-            expiresIn: parseInt(expiresIn),
-          },
-        });
-      },
+      useFactory: (configService: ConfigService) => ({
+        secret: configService.get<string>('JWT_SECRET'),
+        signOptions: { expiresIn: '15m' },
+      }),
     }),
   ],
   controllers: [AuthController],
-  providers: [AuthService, LocalStrategy, JwtStrategy, RefreshTokenStrategy],
+  providers: [
+    // Services principaux
+    AuthService,
+    AuthGateway,
+
+    // Repositories (réutilisés depuis users)
+    UsersRepository,
+    RefreshTokenRepository,
+    ResetTokenRepository,
+
+    // Services utilitaires
+    AuditService,
+  ],
   exports: [AuthService],
 })
 export class AuthModule {}

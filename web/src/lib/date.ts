@@ -7,12 +7,12 @@
  * Formate une date ISO en format français
  */
 export function formatDate(date: string | Date | null | undefined): string {
-  if (!date) return "-";
-  const d = typeof date === "string" ? new Date(date) : date;
-  return d.toLocaleDateString("fr-FR", {
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
+  if (!date) return '-';
+  const d = typeof date === 'string' ? new Date(date) : date;
+  return d.toLocaleDateString('fr-FR', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
   });
 }
 
@@ -20,14 +20,14 @@ export function formatDate(date: string | Date | null | undefined): string {
  * Formate une date ISO avec heure
  */
 export function formatDateTime(date: string | Date | null | undefined): string {
-  if (!date) return "-";
-  const d = typeof date === "string" ? new Date(date) : date;
-  return d.toLocaleDateString("fr-FR", {
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
+  if (!date) return '-';
+  const d = typeof date === 'string' ? new Date(date) : date;
+  return d.toLocaleDateString('fr-FR', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
   });
 }
 
@@ -35,11 +35,11 @@ export function formatDateTime(date: string | Date | null | undefined): string {
  * Formate une heure uniquement
  */
 export function formatTime(date: string | Date | null | undefined): string {
-  if (!date) return "-";
-  const d = typeof date === "string" ? new Date(date) : date;
-  return d.toLocaleTimeString("fr-FR", {
-    hour: "2-digit",
-    minute: "2-digit",
+  if (!date) return '-';
+  const d = typeof date === 'string' ? new Date(date) : date;
+  return d.toLocaleTimeString('fr-FR', {
+    hour: '2-digit',
+    minute: '2-digit',
   });
 }
 
@@ -47,8 +47,8 @@ export function formatTime(date: string | Date | null | undefined): string {
  * Retourne "il y a X minutes/heures/jours"
  */
 export function timeAgo(date: string | Date | null | undefined): string {
-  if (!date) return "-";
-  const d = typeof date === "string" ? new Date(date) : date;
+  if (!date) return '-';
+  const d = typeof date === 'string' ? new Date(date) : date;
   const now = new Date();
   const diffMs = now.getTime() - d.getTime();
   const diffSec = Math.floor(diffMs / 1000);
@@ -57,10 +57,10 @@ export function timeAgo(date: string | Date | null | undefined): string {
   const diffDay = Math.floor(diffHour / 24);
 
   if (diffSec < 60) return "à l'instant";
-  if (diffMin < 60) return `il y a ${diffMin} minute${diffMin > 1 ? "s" : ""}`;
+  if (diffMin < 60) return `il y a ${diffMin} minute${diffMin > 1 ? 's' : ''}`;
   if (diffHour < 24)
-    return `il y a ${diffHour} heure${diffHour > 1 ? "s" : ""}`;
-  if (diffDay < 30) return `il y a ${diffDay} jour${diffDay > 1 ? "s" : ""}`;
+    return `il y a ${diffHour} heure${diffHour > 1 ? 's' : ''}`;
+  if (diffDay < 30) return `il y a ${diffDay} jour${diffDay > 1 ? 's' : ''}`;
   return formatDate(date);
 }
 
@@ -68,10 +68,10 @@ export function timeAgo(date: string | Date | null | undefined): string {
  * Formate une date relative (aujourd'hui, hier, ou date)
  */
 export function formatRelativeDate(
-  date: string | Date | null | undefined,
+  date: string | Date | null | undefined
 ): string {
-  if (!date) return "-";
-  const d = typeof date === "string" ? new Date(date) : date;
+  if (!date) return '-';
+  const d = typeof date === 'string' ? new Date(date) : date;
   const now = new Date();
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   const dateDay = new Date(d.getFullYear(), d.getMonth(), d.getDate());
@@ -79,8 +79,8 @@ export function formatRelativeDate(
   const diffDays = Math.floor(diffMs / (1000 * 60 * 60 * 24));
 
   if (diffDays === 0) return "Aujourd'hui";
-  if (diffDays === 1) return "Hier";
-  if (diffDays === -1) return "Demain";
+  if (diffDays === 1) return 'Hier';
+  if (diffDays === -1) return 'Demain';
   return formatDate(date);
 }
 
@@ -89,7 +89,7 @@ export function formatRelativeDate(
  */
 export function isExpired(date: string | Date | null | undefined): boolean {
   if (!date) return false;
-  const d = typeof date === "string" ? new Date(date) : date;
+  const d = typeof date === 'string' ? new Date(date) : date;
   return d.getTime() < Date.now();
 }
 
@@ -98,7 +98,7 @@ export function isExpired(date: string | Date | null | undefined): boolean {
  */
 export function isFuture(date: string | Date | null | undefined): boolean {
   if (!date) return false;
-  const d = typeof date === "string" ? new Date(date) : date;
+  const d = typeof date === 'string' ? new Date(date) : date;
   return d.getTime() > Date.now();
 }
 
@@ -106,7 +106,7 @@ export function isFuture(date: string | Date | null | undefined): boolean {
  * Ajoute des jours à une date
  */
 export function addDays(date: string | Date, days: number): Date {
-  const d = typeof date === "string" ? new Date(date) : date;
+  const d = typeof date === 'string' ? new Date(date) : date;
   const result = new Date(d);
   result.setDate(result.getDate() + days);
   return result;
@@ -117,10 +117,10 @@ export function addDays(date: string | Date, days: number): Date {
  */
 export function compareDates(
   date1: string | Date,
-  date2: string | Date,
+  date2: string | Date
 ): number {
-  const d1 = typeof date1 === "string" ? new Date(date1) : date1;
-  const d2 = typeof date2 === "string" ? new Date(date2) : date2;
+  const d1 = typeof date1 === 'string' ? new Date(date1) : date1;
+  const d2 = typeof date2 === 'string' ? new Date(date2) : date2;
   return d1.getTime() - d2.getTime();
 }
 
@@ -131,5 +131,5 @@ export function formatDuration(minutes: number): string {
   const hours = Math.floor(minutes / 60);
   const mins = minutes % 60;
   if (hours === 0) return `${mins} min`;
-  return `${hours}h ${mins.toString().padStart(2, "0")}`;
+  return `${hours}h ${mins.toString().padStart(2, '0')}`;
 }

@@ -1,4 +1,4 @@
-import { IsString, IsInt, Min, MinLength } from 'class-validator';
+import { IsString, IsInt, Min, Max, MinLength } from 'class-validator';
 import { ApiProperty } from '@nestjs/swagger';
 
 export class AddToCartDto {
@@ -14,8 +14,10 @@ export class AddToCartDto {
     example: 2,
     description: 'Quantité à ajouter',
     minimum: 1,
+    maximum: 100,
   })
   @IsInt({ message: 'La quantité doit être un nombre entier' })
   @Min(1, { message: 'La quantité doit être au moins 1' })
+  @Max(100, { message: 'La quantité ne peut pas dépasser 100' })
   quantity!: number;
 }

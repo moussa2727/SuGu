@@ -3,8 +3,8 @@
  * Correspondance avec les montants du backend
  */
 
-const DEFAULT_CURRENCY = "XOF";
-const DEFAULT_LOCALE = "fr-FR";
+const DEFAULT_CURRENCY = 'XOF';
+const DEFAULT_LOCALE = 'fr-FR';
 
 /**
  * Formate un montant en devise
@@ -12,12 +12,12 @@ const DEFAULT_LOCALE = "fr-FR";
 export function formatCurrency(
   amount: number | null | undefined,
   currency: string = DEFAULT_CURRENCY,
-  locale: string = DEFAULT_LOCALE,
+  locale: string = DEFAULT_LOCALE
 ): string {
-  if (amount === null || amount === undefined) return "-";
+  if (amount === null || amount === undefined) return '-';
 
   return new Intl.NumberFormat(locale, {
-    style: "currency",
+    style: 'currency',
     currency,
     minimumFractionDigits: 0,
     maximumFractionDigits: 2,
@@ -29,9 +29,9 @@ export function formatCurrency(
  */
 export function formatAmount(
   amount: number | null | undefined,
-  decimals: number = 0,
+  decimals: number = 0
 ): string {
-  if (amount === null || amount === undefined) return "-";
+  if (amount === null || amount === undefined) return '-';
 
   return new Intl.NumberFormat(DEFAULT_LOCALE, {
     minimumFractionDigits: decimals,
@@ -44,12 +44,12 @@ export function formatAmount(
  */
 export function formatCompactNumber(
   amount: number | null | undefined,
-  locale: string = DEFAULT_LOCALE,
+  locale: string = DEFAULT_LOCALE
 ): string {
-  if (amount === null || amount === undefined) return "-";
+  if (amount === null || amount === undefined) return '-';
 
   return new Intl.NumberFormat(locale, {
-    notation: "compact",
+    notation: 'compact',
     maximumFractionDigits: 1,
   }).format(amount);
 }
@@ -59,7 +59,7 @@ export function formatCompactNumber(
  */
 export function parseAmount(value: string): number {
   // Supprime les espaces et remplace la virgule par un point
-  const cleaned = value.replace(/\s/g, "").replace(",", ".");
+  const cleaned = value.replace(/\s/g, '').replace(',', '.');
   const parsed = parseFloat(cleaned);
   return isNaN(parsed) ? 0 : parsed;
 }
@@ -70,7 +70,7 @@ export function parseAmount(value: string): number {
 export function calculatePercentage(
   value: number,
   total: number,
-  decimals: number = 2,
+  decimals: number = 2
 ): number {
   if (total === 0) return 0;
   const percentage = (value / total) * 100;
@@ -83,9 +83,9 @@ export function calculatePercentage(
 export function formatPercentage(
   value: number | null | undefined,
   decimals: number = 2,
-  showSymbol: boolean = true,
+  showSymbol: boolean = true
 ): string {
-  if (value === null || value === undefined) return "-";
+  if (value === null || value === undefined) return '-';
 
   const formatted = value.toFixed(decimals);
   return showSymbol ? `${formatted}%` : formatted;
@@ -96,7 +96,7 @@ export function formatPercentage(
  */
 export function calculateVariation(
   current: number,
-  previous: number,
+  previous: number
 ): { value: number; percentage: number; isPositive: boolean } {
   const diff = current - previous;
   const percentage = previous !== 0 ? (diff / previous) * 100 : 0;
@@ -129,7 +129,7 @@ export function sumAmounts(amounts: (number | null | undefined)[]): number {
  */
 export function averageAmounts(amounts: (number | null | undefined)[]): number {
   const validAmounts = amounts.filter(
-    (a): a is number => a !== null && a !== undefined && !isNaN(a),
+    (a): a is number => a !== null && a !== undefined && !isNaN(a)
   );
 
   if (validAmounts.length === 0) return 0;

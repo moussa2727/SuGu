@@ -48,7 +48,7 @@ export const moderationTemplate = (data: ModerationTemplateData): string => {
   `;
 
   return baseTemplate({
-    title: "Modération d'avis - LogiTrack",
+    title: "Modération d'avis - SuGu",
     content,
     ctaText: "Voir l'avis modéré",
     ctaLink: data.dashboardUrl,

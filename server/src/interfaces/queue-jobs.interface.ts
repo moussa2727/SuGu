@@ -1,28 +1,3 @@
-// ==================== PAYMENT JOBS ====================
-
-export interface PaymentJobData {
-  type:
-    | 'payment_intent'
-    | 'confirmation'
-    | 'webhook'
-    | 'refund'
-    | 'receipt'
-    | 'invoice';
-  userId?: string;
-  paymentId?: string;
-  amount?: number;
-  description?: string;
-  metadata?: Record<string, unknown>;
-  webhookData?: Record<string, unknown>;
-  invoiceData?: {
-    invoiceId: string;
-    emailTo: string;
-    amount: number;
-    description?: string;
-    paymentId: string;
-  };
-}
-
 // ==================== TRACKING JOBS ====================
 
 export interface TrackingJobData {

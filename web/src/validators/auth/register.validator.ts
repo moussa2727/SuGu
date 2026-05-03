@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { z } from 'zod';
 
 // Regex identiques au backend
 const PASSWORD_REGEX =
@@ -14,28 +14,28 @@ export const registerSchema = z
     // Informations de base - exactement comme dans le backend
     firstName: z
       .string()
-      .min(2, "Le prénom doit contenir au moins 2 caractères"),
+      .min(2, 'Le prénom doit contenir au moins 2 caractères'),
 
-    lastName: z.string().min(2, "Le nom doit contenir au moins 2 caractères"),
+    lastName: z.string().min(2, 'Le nom doit contenir au moins 2 caractères'),
 
-    email: z.string().email("Email invalide").min(1, "L'email est requis"),
+    email: z.string().email('Email invalide').min(1, "L'email est requis"),
 
     phone: z
       .string()
       .regex(
         PHONE_REGEX,
-        "Format de téléphone invalide. Exemples valides : +33612345678, 0612345678, +1-800-555-0199",
+        'Format de téléphone invalide. Exemples valides : +33612345678, 0612345678, +1-800-555-0199'
       )
-      .min(7, "Le téléphone doit contenir au moins 7 caractères")
-      .max(20, "Le téléphone ne peut pas dépasser 20 caractères"),
+      .min(7, 'Le téléphone doit contenir au moins 7 caractères')
+      .max(20, 'Le téléphone ne peut pas dépasser 20 caractères'),
 
     // Mot de passe avec regex identique au backend
     password: z
       .string()
-      .min(8, "Le mot de passe doit contenir au moins 8 caractères")
+      .min(8, 'Le mot de passe doit contenir au moins 8 caractères')
       .regex(
         PASSWORD_REGEX,
-        "Le mot de passe doit contenir au moins une majuscule, une minuscule, un chiffre et un caractère spécial",
+        'Le mot de passe doit contenir au moins une majuscule, une minuscule, un chiffre et un caractère spécial'
       ),
 
     // Confirmation du mot de passe (frontend uniquement)
@@ -45,16 +45,13 @@ export const registerSchema = z
     acceptTerms: z
       .boolean()
       .refine(
-        (val) => val === true,
-        "Vous devez accepter les conditions générales",
+        val => val === true,
+        'Vous devez accepter les conditions générales'
       ),
-
-    // Marketing (optionnel, frontend uniquement)
-    acceptMarketing: z.boolean().optional(),
   })
-  .refine((data) => data.password === data.confirmPassword, {
-    message: "Les mots de passe ne correspondent pas",
-    path: ["confirmPassword"],
+  .refine(data => data.password === data.confirmPassword, {
+    message: 'Les mots de passe ne correspondent pas',
+    path: ['confirmPassword'],
   });
 
 /**
@@ -64,37 +61,35 @@ export type RegisterInput = z.infer<typeof registerSchema>;
 
 /**
  * Schéma pour la mise à jour du profil (utilisateur connecté)
- * Basé sur le UpdateUserDto du backend - CORRESPONDANCE STRICTE
+ * Basé sur le UpdateProfileDto du backend - CORRESPONDANCE STRICTE
  */
 export const updateProfileSchema = z.object({
   firstName: z
     .string()
-    .min(2, "Le prénom doit contenir au moins 2 caractères")
+    .min(2, 'Le prénom doit contenir au moins 2 caractères')
     .optional(),
 
   lastName: z
     .string()
-    .min(2, "Le nom doit contenir au moins 2 caractères")
+    .min(2, 'Le nom doit contenir au moins 2 caractères')
     .optional(),
-
-  email: z.string().email("Email invalide").optional(),
 
   phone: z
     .string()
     .regex(
       PHONE_REGEX,
-      "Format de téléphone invalide. Exemples valides : +33612345678, 0612345678, +1-800-555-0199",
+      'Format de téléphone invalide. Exemples valides : +33612345678, 0612345678, +1-800-555-0199'
     )
-    .min(7, "Le téléphone doit contenir au moins 7 caractères")
-    .max(20, "Le téléphone ne peut pas dépasser 20 caractères")
+    .min(7, 'Le téléphone doit contenir au moins 7 caractères')
+    .max(20, 'Le téléphone ne peut pas dépasser 20 caractères')
     .optional(),
 
   password: z
     .string()
-    .min(8, "Le mot de passe doit contenir au moins 8 caractères")
+    .min(8, 'Le mot de passe doit contenir au moins 8 caractères')
     .regex(
       PASSWORD_REGEX,
-      "Le mot de passe doit contenir au moins une majuscule, une minuscule, un chiffre et un caractère spécial",
+      'Le mot de passe doit contenir au moins une majuscule, une minuscule, un chiffre et un caractère spécial'
     )
     .optional(),
 });
@@ -114,17 +109,17 @@ export const changePasswordSchema = z
 
     new_password: z
       .string()
-      .min(8, "Le nouveau mot de passe doit contenir au moins 8 caractères")
+      .min(8, 'Le nouveau mot de passe doit contenir au moins 8 caractères')
       .regex(
         PASSWORD_REGEX,
-        "Le mot de passe doit contenir au moins une majuscule, une minuscule, un chiffre et un caractère spécial",
+        'Le mot de passe doit contenir au moins une majuscule, une minuscule, un chiffre et un caractère spécial'
       ),
 
     confirmNewPassword: z.string(),
   })
-  .refine((data) => data.new_password === data.confirmNewPassword, {
-    message: "Les nouveaux mots de passe ne correspondent pas",
-    path: ["confirmNewPassword"],
+  .refine(data => data.new_password === data.confirmNewPassword, {
+    message: 'Les nouveaux mots de passe ne correspondent pas',
+    path: ['confirmNewPassword'],
   });
 
 /**

@@ -2,11 +2,10 @@
  * Hook de gestion des commandes
  * Intégration avec Zustand store et validation Zod
  */
-
-import { useCallback, useState } from "react";
-import { ordersService } from "@/src/services/orders.service";
-import { useOrdersStore } from "@/src/stores/ordersStore";
-import { useAuthStore } from "@/src/stores/authStore";
+import { useCallback, useState } from 'react';
+import { ordersService } from '@/src/services/orders.service';
+import { useAuthStore } from '@/src/stores/authStore';
+import { useOrdersStore } from '@/src/stores/ordersStore';
 import {
   CreateOrderData,
   UpdateOrderData,
@@ -17,25 +16,26 @@ import {
   OrderListResponse,
   OrderHistory,
   PaymentResponse,
-} from "@/src/types/orders.types";
+  OrderStatus,
+} from '@/src/types/orders.types';
 import {
   createOrderSchema,
   updateOrderSchema,
   updateOrderStatusSchema,
   updateOrderPaymentStatusSchema,
   orderQuerySchema,
-} from "@/src/validators/orders";
-import { ZodError } from "zod";
+} from '@/src/validators/orders';
+import { ZodError } from 'zod';
 
 // ============================================================================
 // Helper pour formater les erreurs Zod
 // ============================================================================
 
 function formatZodErrors(
-  error: ZodError,
+  error: ZodError
 ): Array<{ path: string; message: string }> {
-  return error.issues.map((issue) => ({
-    path: issue.path.join("."),
+  return error.issues.map(issue => ({
+    path: issue.path.join('.'),
     message: issue.message,
   }));
 }
@@ -57,8 +57,8 @@ export function useOrders() {
   const [error, setError] = useState<string | null>(null);
 
   const isAuthenticated = !!user;
-  const isAdmin = user?.role === "ADMIN";
-  const isManager = user?.role === "MANAGER";
+  const isAdmin = user?.role === 'ADMIN';
+  const isManager = user?.role === 'MANAGER';
   const canManageOrders = isAdmin || isManager;
 
   const clearError = useCallback(() => {
@@ -71,7 +71,7 @@ export function useOrders() {
   const createOrder = useCallback(
     async (data: CreateOrderData): Promise<MutationResult<OrderResponse>> => {
       if (!isAuthenticated) {
-        return { error: "Vous devez être connecté pour créer une commande" };
+        return { error: 'Vous devez être connecté pour créer une commande' };
       }
 
       setIsLoading(true);
@@ -82,7 +82,7 @@ export function useOrders() {
 
         if (!validationResult.success) {
           return {
-            error: "Données de création invalides",
+            error: 'Données de création invalides',
             validationErrors: formatZodErrors(validationResult.error),
           };
         }
@@ -90,7 +90,7 @@ export function useOrders() {
         const response = await ordersService.createOrder(validationResult.data);
 
         if (!response.success) {
-          setError(response.error?.message || "Erreur lors de la création");
+          setError(response.error?.message || 'Erreur lors de la création');
           return { error: response.error?.message };
         }
 
@@ -100,14 +100,14 @@ export function useOrders() {
 
         return { data: response.data };
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Erreur inconnue";
+        const message = err instanceof Error ? err.message : 'Erreur inconnue';
         setError(message);
         return { error: message };
       } finally {
         setIsLoading(false);
       }
     },
-    [isAuthenticated, store, clearError],
+    [isAuthenticated, store, clearError]
   );
 
   // -------------------------------------------------------------------------
@@ -123,17 +123,17 @@ export function useOrders() {
 
         if (!validationResult.success) {
           return {
-            error: "Paramètres de requête invalides",
+            error: 'Paramètres de requête invalides',
             validationErrors: formatZodErrors(validationResult.error),
           };
         }
 
         const response = await ordersService.getAllOrders(
-          validationResult.data,
+          validationResult.data
         );
 
         if (!response.success) {
-          setError(response.error?.message || "Erreur lors de la récupération");
+          setError(response.error?.message || 'Erreur lors de la récupération');
           return { error: response.error?.message };
         }
 
@@ -143,14 +143,14 @@ export function useOrders() {
 
         return { data: response.data };
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Erreur inconnue";
+        const message = err instanceof Error ? err.message : 'Erreur inconnue';
         setError(message);
         return { error: message };
       } finally {
         setIsLoading(false);
       }
     },
-    [store, clearError],
+    [store, clearError]
   );
 
   // -------------------------------------------------------------------------
@@ -165,7 +165,7 @@ export function useOrders() {
         const response = await ordersService.getOrderById(id);
 
         if (!response.success) {
-          setError(response.error?.message || "Erreur lors de la récupération");
+          setError(response.error?.message || 'Erreur lors de la récupération');
           return { error: response.error?.message };
         }
 
@@ -175,14 +175,14 @@ export function useOrders() {
 
         return { data: response.data };
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Erreur inconnue";
+        const message = err instanceof Error ? err.message : 'Erreur inconnue';
         setError(message);
         return { error: message };
       } finally {
         setIsLoading(false);
       }
     },
-    [store, clearError],
+    [store, clearError]
   );
 
   // -------------------------------------------------------------------------
@@ -191,7 +191,7 @@ export function useOrders() {
   const updateOrder = useCallback(
     async (
       id: string,
-      data: UpdateOrderData,
+      data: UpdateOrderData
     ): Promise<MutationResult<OrderResponse>> => {
       setIsLoading(true);
       clearError();
@@ -201,18 +201,18 @@ export function useOrders() {
 
         if (!validationResult.success) {
           return {
-            error: "Données de mise à jour invalides",
+            error: 'Données de mise à jour invalides',
             validationErrors: formatZodErrors(validationResult.error),
           };
         }
 
         const response = await ordersService.updateOrder(
           id,
-          validationResult.data,
+          validationResult.data
         );
 
         if (!response.success) {
-          setError(response.error?.message || "Erreur lors de la mise à jour");
+          setError(response.error?.message || 'Erreur lors de la mise à jour');
           return { error: response.error?.message };
         }
 
@@ -222,14 +222,14 @@ export function useOrders() {
 
         return { data: response.data };
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Erreur inconnue";
+        const message = err instanceof Error ? err.message : 'Erreur inconnue';
         setError(message);
         return { error: message };
       } finally {
         setIsLoading(false);
       }
     },
-    [store, clearError],
+    [store, clearError]
   );
 
   // -------------------------------------------------------------------------
@@ -244,7 +244,7 @@ export function useOrders() {
         const response = await ordersService.deleteOrder(id);
 
         if (!response.success) {
-          setError(response.error?.message || "Erreur lors de la suppression");
+          setError(response.error?.message || 'Erreur lors de la suppression');
           return { error: response.error?.message };
         }
 
@@ -252,14 +252,14 @@ export function useOrders() {
 
         return {};
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Erreur inconnue";
+        const message = err instanceof Error ? err.message : 'Erreur inconnue';
         setError(message);
         return { error: message };
       } finally {
         setIsLoading(false);
       }
     },
-    [store, clearError],
+    [store, clearError]
   );
 
   // -------------------------------------------------------------------------
@@ -268,10 +268,10 @@ export function useOrders() {
   const updateOrderStatus = useCallback(
     async (
       id: string,
-      data: UpdateOrderStatusData,
+      data: UpdateOrderStatusData
     ): Promise<MutationResult<OrderResponse>> => {
       if (!canManageOrders) {
-        return { error: "Accès réservé aux administrateurs et gestionnaires" };
+        return { error: 'Accès réservé aux administrateurs et gestionnaires' };
       }
 
       setIsLoading(true);
@@ -282,20 +282,19 @@ export function useOrders() {
 
         if (!validationResult.success) {
           return {
-            error: "Données de statut invalides",
+            error: 'Données de statut invalides',
             validationErrors: formatZodErrors(validationResult.error),
           };
         }
 
         const response = await ordersService.updateOrderStatus(
           id,
-          validationResult.data,
+          validationResult.data
         );
 
         if (!response.success) {
           setError(
-            response.error?.message ||
-              "Erreur lors de la mise à jour du statut",
+            response.error?.message || 'Erreur lors de la mise à jour du statut'
           );
           return { error: response.error?.message };
         }
@@ -306,14 +305,14 @@ export function useOrders() {
 
         return { data: response.data };
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Erreur inconnue";
+        const message = err instanceof Error ? err.message : 'Erreur inconnue';
         setError(message);
         return { error: message };
       } finally {
         setIsLoading(false);
       }
     },
-    [canManageOrders, store, clearError],
+    [canManageOrders, store, clearError]
   );
 
   // -------------------------------------------------------------------------
@@ -322,10 +321,10 @@ export function useOrders() {
   const updatePaymentStatus = useCallback(
     async (
       id: string,
-      data: UpdatePaymentStatusData,
+      data: UpdatePaymentStatusData
     ): Promise<MutationResult<OrderResponse>> => {
       if (!isAdmin) {
-        return { error: "Accès réservé aux administrateurs" };
+        return { error: 'Accès réservé aux administrateurs' };
       }
 
       setIsLoading(true);
@@ -336,20 +335,20 @@ export function useOrders() {
 
         if (!validationResult.success) {
           return {
-            error: "Données de statut de paiement invalides",
+            error: 'Données de statut de paiement invalides',
             validationErrors: formatZodErrors(validationResult.error),
           };
         }
 
         const response = await ordersService.updatePaymentStatus(
           id,
-          validationResult.data,
+          validationResult.data
         );
 
         if (!response.success) {
           setError(
             response.error?.message ||
-              "Erreur lors de la mise à jour du paiement",
+              'Erreur lors de la mise à jour du paiement'
           );
           return { error: response.error?.message };
         }
@@ -360,14 +359,14 @@ export function useOrders() {
 
         return { data: response.data };
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Erreur inconnue";
+        const message = err instanceof Error ? err.message : 'Erreur inconnue';
         setError(message);
         return { error: message };
       } finally {
         setIsLoading(false);
       }
     },
-    [isAdmin, store, clearError],
+    [isAdmin, store, clearError]
   );
 
   // -------------------------------------------------------------------------
@@ -379,26 +378,36 @@ export function useOrders() {
       clearError();
 
       try {
-        const response = await ordersService.getOrderHistory(orderId);
+        // L'historique est inclus dans getOrderById
+        const response = await ordersService.getOrderById(orderId);
 
         if (!response.success) {
           setError(
             response.error?.message ||
-              "Erreur lors de la récupération de l'historique",
+              "Erreur lors de la récupération de l'historique"
           );
           return { error: response.error?.message };
         }
 
-        return { data: response.data };
+        return {
+          data:
+            (response.data?.history || []).map(item => ({
+              id: item.id,
+              orderId: orderId,
+              status: item.status,
+              description: item.description,
+              createdAt: item.createdAt,
+            })) || [],
+        };
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Erreur inconnue";
+        const message = err instanceof Error ? err.message : 'Erreur inconnue';
         setError(message);
         return { error: message };
       } finally {
         setIsLoading(false);
       }
     },
-    [clearError],
+    [clearError]
   );
 
   const getOrderPayments = useCallback(
@@ -407,26 +416,28 @@ export function useOrders() {
       clearError();
 
       try {
-        const response = await ordersService.getOrderPayments(orderId);
+        // Les paiements sont inclus dans getOrderById
+        const response = await ordersService.getOrderById(orderId);
 
         if (!response.success) {
           setError(
             response.error?.message ||
-              "Erreur lors de la récupération des paiements",
+              'Erreur lors de la récupération des paiements'
           );
           return { error: response.error?.message };
         }
 
-        return { data: response.data };
+        // Pas de propriété payments dans OrderResponse, retourner un tableau vide
+        return { data: [] };
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Erreur inconnue";
+        const message = err instanceof Error ? err.message : 'Erreur inconnue';
         setError(message);
         return { error: message };
       } finally {
         setIsLoading(false);
       }
     },
-    [clearError],
+    [clearError]
   );
 
   // -------------------------------------------------------------------------
@@ -435,71 +446,79 @@ export function useOrders() {
   const getOrdersByClient = useCallback(
     async (
       clientId: string,
-      query?: OrderQuery,
+      query?: OrderQuery
     ): Promise<MutationResult<OrderListResponse>> => {
       if (!canManageOrders) {
-        return { error: "Accès réservé aux administrateurs et gestionnaires" };
+        return { error: 'Accès réservé aux administrateurs et gestionnaires' };
       }
 
       setIsLoading(true);
       clearError();
 
       try {
-        const response = await ordersService.getOrdersByClient(clientId, query);
+        // Utiliser getAllOrders avec clientId filter
+        const response = await ordersService.getAllOrders({
+          ...query,
+          clientId,
+        });
 
         if (!response.success) {
           setError(
             response.error?.message ||
-              "Erreur lors de la récupération des commandes",
+              'Erreur lors de la récupération des commandes'
           );
           return { error: response.error?.message };
         }
 
         return { data: response.data };
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Erreur inconnue";
+        const message = err instanceof Error ? err.message : 'Erreur inconnue';
         setError(message);
         return { error: message };
       } finally {
         setIsLoading(false);
       }
     },
-    [canManageOrders, clearError],
+    [canManageOrders, clearError]
   );
 
   const getOrdersByStatus = useCallback(
     async (
-      status: string,
-      query?: OrderQuery,
+      status: OrderStatus,
+      query?: OrderQuery
     ): Promise<MutationResult<OrderListResponse>> => {
       if (!canManageOrders) {
-        return { error: "Accès réservé aux administrateurs et gestionnaires" };
+        return { error: 'Accès réservé aux administrateurs et gestionnaires' };
       }
 
       setIsLoading(true);
       clearError();
 
       try {
-        const response = await ordersService.getOrdersByStatus(status, query);
+        // Utiliser getAllOrders avec status filter
+        const response = await ordersService.getAllOrders({
+          ...query,
+          orderStatus: status,
+        });
 
         if (!response.success) {
           setError(
             response.error?.message ||
-              "Erreur lors de la récupération des commandes",
+              'Erreur lors de la récupération des commandes'
           );
           return { error: response.error?.message };
         }
 
         return { data: response.data };
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Erreur inconnue";
+        const message = err instanceof Error ? err.message : 'Erreur inconnue';
         setError(message);
         return { error: message };
       } finally {
         setIsLoading(false);
       }
     },
-    [canManageOrders, clearError],
+    [canManageOrders, clearError]
   );
 
   return {

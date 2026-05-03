@@ -1,25 +1,28 @@
-import { z } from "zod";
+import { z } from 'zod';
 
 /**
  * Schéma de validation pour la création d'avis
  * Basé sur le CreateReviewDto du backend - CORRESPONDANCE STRICTE
  */
 export const createReviewSchema = z.object({
-  productId: z.string().uuid("ID de produit invalide"),
+  productId: z.string().uuid('ID de produit invalide'),
 
   rating: z
     .number()
-    .min(1, "La note doit être au moins 1")
-    .max(5, "La note ne peut pas dépasser 5")
-    .int("La note doit être un entier"),
+    .min(1, 'La note doit être au moins 1')
+    .max(5, 'La note ne peut pas dépasser 5')
+    .int('La note doit être un entier'),
 
   title: z
     .string()
-    .min(3, "Le titre doit contenir au moins 3 caractères")
-    .max(150, "Le titre ne peut pas dépasser 150 caractères")
+    .min(3, 'Le titre doit contenir au moins 3 caractères')
+    .max(150, 'Le titre ne peut pas dépasser 150 caractères')
     .optional(),
 
-  comment: z.string().optional(),
+  comment: z
+    .string()
+    .max(2000, 'Le commentaire ne peut pas dépasser 2000 caractères')
+    .optional(),
 });
 
 /**
@@ -34,18 +37,21 @@ export type CreateReviewInput = z.infer<typeof createReviewSchema>;
 export const updateReviewSchema = z.object({
   rating: z
     .number()
-    .min(1, "La note doit être au moins 1")
-    .max(5, "La note ne peut pas dépasser 5")
-    .int("La note doit être un entier")
+    .min(1, 'La note doit être au moins 1')
+    .max(5, 'La note ne peut pas dépasser 5')
+    .int('La note doit être un entier')
     .optional(),
 
   title: z
     .string()
-    .min(3, "Le titre doit contenir au moins 3 caractères")
-    .max(150, "Le titre ne peut pas dépasser 150 caractères")
+    .min(3, 'Le titre doit contenir au moins 3 caractères')
+    .max(150, 'Le titre ne peut pas dépasser 150 caractères')
     .optional(),
 
-  comment: z.string().optional(),
+  comment: z
+    .string()
+    .max(2000, 'Le commentaire ne peut pas dépasser 2000 caractères')
+    .optional(),
 });
 
 /**
@@ -74,7 +80,7 @@ export type ModerateReviewInput = z.infer<typeof moderateReviewSchema>;
 export const reviewQuerySchema = z.object({
   page: z.coerce.number().min(1).default(1).optional(),
   limit: z.coerce.number().min(1).max(100).default(10).optional(),
-  productId: z.string().uuid("ID de produit invalide").optional(),
+  productId: z.string().uuid('ID de produit invalide').optional(),
   userId: z.string().uuid("ID d'utilisateur invalide").optional(),
   minRating: z.coerce.number().min(1).max(5).optional(),
   isVerified: z.coerce.boolean().optional(),

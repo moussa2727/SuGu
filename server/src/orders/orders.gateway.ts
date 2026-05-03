@@ -73,6 +73,7 @@ interface RealTimeSaleEvent {
 
 @WebSocketGateway({
   namespace: '/orders',
+  cors: { origin: process.env.FRONTEND_URL },
 })
 @UseGuards(WsJwtGuard, RolesGuard)
 export class OrdersGateway implements OnGatewayConnection, OnGatewayDisconnect {
@@ -96,6 +97,12 @@ export class OrdersGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
   handleDisconnect(client: Socket) {
     this.logger.log(`Client disconnected: ${client.id}`);
+  }
+
+  // Handler pour le health check WebSocket
+  @SubscribeMessage('ping')
+  handlePing(@ConnectedSocket() client: Socket): void {
+    client.emit('pong');
   }
 
   // Helper pour extraire l'utilisateur du socket

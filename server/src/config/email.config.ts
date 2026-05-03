@@ -7,7 +7,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import * as nodemailer from 'nodemailer';
 import { Transporter } from 'nodemailer';
-import { LoggerSanitizer } from '../common/utils/logger-sanitizer.util';
+import { testEmailTemplate } from '../mail/templates/shared';
 
 export interface EmailOptions {
   to: string | string[];
@@ -91,7 +91,7 @@ export class EmailConfig implements OnApplicationBootstrap, OnModuleDestroy {
     this.fromName =
       process.env.EMAIL_FROM_NAME ||
       this.configService.get<string>('EMAIL_FROM_NAME') ||
-      'LogiTrack';
+      'SuGu';
   }
 
   async onApplicationBootstrap() {
@@ -100,6 +100,38 @@ export class EmailConfig implements OnApplicationBootstrap, OnModuleDestroy {
 
   onModuleDestroy() {
     this.close();
+  }
+
+  // Méthodes de masking
+  private maskEmail(email: string): string {
+    if (!email) return '***';
+    const [localPart, domain] = email.split('@');
+    if (localPart.length <= 2) {
+      return `${localPart.charAt(0)}***@${domain}`;
+    }
+    return `${localPart.substring(0, 2)}***${localPart.charAt(localPart.length - 1)}@${domain}`;
+  }
+
+  private maskString(
+    str: string,
+    showStart: number = 2,
+    showEnd: number = 2,
+  ): string {
+    if (!str || str.length <= showStart + showEnd) {
+      return '*'.repeat(Math.min(str.length, 4));
+    }
+    const start = str.substring(0, showStart);
+    const end = str.substring(str.length - showEnd);
+    const maskedLength = str.length - showStart - showEnd;
+    return `${start}${'*'.repeat(Math.min(maskedLength, 8))}${end}`;
+  }
+
+  private maskArrayEmails(emails: string | string[] | undefined): string {
+    if (!emails) return 'aucun';
+    const emailList = Array.isArray(emails) ? emails : [emails];
+    if (emailList.length === 0) return 'aucun';
+    if (emailList.length === 1) return this.maskEmail(emailList[0]);
+    return `${this.maskEmail(emailList[0])} + ${emailList.length - 1} autre(s)`;
   }
 
   private async initialize(): Promise<void> {
@@ -135,13 +167,18 @@ export class EmailConfig implements OnApplicationBootstrap, OnModuleDestroy {
       await this.transporter.verify();
 
       this.isAvailable = true;
+      // Log avec email masqué
       this.logger.log(
-        `Service EMAIL opérationnel (${LoggerSanitizer.maskEmail(this.emailUser)})`,
+        `Service EMAIL opérationnel (${this.maskEmail(this.emailUser)})`,
       );
       this.logger.log(` SMTP HOST: ${this.emailHost}:${this.emailPort}`);
     } catch (error) {
       const msg = (error as Error).message;
-      this.logger.error(`Échec initialisation EMAIL: ${msg}`);
+      const sanitizedMsg = msg.replace(
+        /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g,
+        (email) => this.maskEmail(email),
+      );
+      this.logger.error(`Échec initialisation EMAIL: ${sanitizedMsg}`);
 
       if (msg.includes('Invalid login') || msg.includes('535')) {
         this.logger.error(
@@ -201,7 +238,7 @@ export class EmailConfig implements OnApplicationBootstrap, OnModuleDestroy {
         attachments: options.attachments,
         headers: {
           'X-Priority': this.getPriorityHeader(options.priority),
-          'X-Mailer': 'LogiTrack Email Service',
+          'X-Mailer': 'SuGu Email Service',
         },
       });
 
@@ -211,14 +248,20 @@ export class EmailConfig implements OnApplicationBootstrap, OnModuleDestroy {
           ? // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
             String(info.messageId)
           : 'unknown';
+
+      // Log avec toutes les informations masquées
       this.logger.log(
-        `Email envoyé avec succès à ${toAddresses} (MessageId: ${messageId})`,
+        `Email envoyé avec succès - Destinataire: ${this.maskArrayEmails(options.to)}, Sujet: ${options.subject.substring(0, 30)}${options.subject.length > 30 ? '...' : ''}, MessageId: ${this.maskString(messageId, 3, 3)}`,
       );
 
       return { success: true, messageId };
     } catch (error) {
       const msg = (error as Error).message;
-      this.logger.error(`Échec envoi email: ${msg}`);
+      const sanitizedMsg = msg.replace(
+        /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g,
+        (email) => this.maskEmail(email),
+      );
+      this.logger.error(`Échec envoi email: ${sanitizedMsg}`);
 
       // Si erreur d'authentification, tenter de réinitialiser
       if (msg.includes('Invalid login') || msg.includes('535')) {
@@ -229,7 +272,7 @@ export class EmailConfig implements OnApplicationBootstrap, OnModuleDestroy {
         await this.initialize();
       }
 
-      return { success: false, error: msg };
+      return { success: false, error: sanitizedMsg };
     }
   }
 
@@ -260,6 +303,10 @@ export class EmailConfig implements OnApplicationBootstrap, OnModuleDestroy {
     let failed = 0;
     const errors: string[] = [];
 
+    this.logger.log(
+      `Envoi groupé d'emails - Destinataires: ${recipients.length}, Sujet: ${subject.substring(0, 30)}${subject.length > 30 ? '...' : ''}`,
+    );
+
     for (const recipient of recipients) {
       const result = await this.sendEmail({
         to: recipient.email,
@@ -271,12 +318,17 @@ export class EmailConfig implements OnApplicationBootstrap, OnModuleDestroy {
         success++;
       } else {
         failed++;
-        errors.push(`${recipient.email}: ${result.error}`);
+        // Ne pas logger l'email complet dans l'erreur
+        errors.push(`${this.maskEmail(recipient.email)}: ${result.error}`);
       }
 
       // Pause pour éviter le rate limiting de Gmail (max 500/jour)
       await this.delay(1000);
     }
+
+    this.logger.log(
+      `Envoi groupé terminé - Succès: ${success}, Échecs: ${failed}`,
+    );
 
     return { success, failed, errors };
   }
@@ -298,7 +350,7 @@ export class EmailConfig implements OnApplicationBootstrap, OnModuleDestroy {
       host: this.emailHost,
       port: this.emailPort,
       secure: this.emailSecure,
-      fromEmail: this.fromEmail || 'Non configuré',
+      fromEmail: this.maskEmail(this.fromEmail) || 'Non configuré',
     };
   }
 
@@ -310,30 +362,33 @@ export class EmailConfig implements OnApplicationBootstrap, OnModuleDestroy {
       await this.transporter.verify();
       return { success: true, message: 'Connexion EMAIL réussie' };
     } catch (error) {
+      const msg = (error as Error).message;
+      const sanitizedMsg = msg.replace(
+        /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g,
+        (email) => this.maskEmail(email),
+      );
       return {
         success: false,
-        message: `Échec de connexion: ${(error as Error).message}`,
+        message: `Échec de connexion: ${sanitizedMsg}`,
       };
     }
   }
 
   async sendTestEmail(to: string): Promise<boolean> {
+    const html = testEmailTemplate({
+      sentAt: new Date().toLocaleString('fr-FR'),
+      host: this.emailHost,
+      port: this.emailPort,
+      secure: this.emailSecure,
+      fromEmail: this.maskEmail(this.fromEmail),
+    });
+
     const result = await this.sendEmail({
       to,
       subject: 'Test de configuration EMAIL',
-      html: `
-        <h1>Test réussi !</h1>
-        <p>Votre configuration EMAIL fonctionne correctement.</p>
-        <p>Envoyé le : ${new Date().toLocaleString()}</p>
-        <hr>
-        <p><strong>Configuration :</strong></p>
-        <ul>
-          <li>Hôte : ${this.emailHost}:${this.emailPort}</li>
-          <li>Sécurisé : ${this.emailSecure ? 'Oui' : 'Non'}</li>
-          <li>Expéditeur : ${this.fromEmail}</li>
-        </ul>
-      `,
+      html,
     });
+
     return result.success;
   }
 

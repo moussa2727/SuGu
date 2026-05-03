@@ -1,4 +1,12 @@
-import { IsOptional, IsUUID, IsInt, Min, Max } from 'class-validator';
+// ==================== review-query.dto.ts ====================
+import {
+  IsOptional,
+  IsUUID,
+  IsInt,
+  Min,
+  Max,
+  IsBoolean,
+} from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 
@@ -15,19 +23,23 @@ export class ReviewQueryDto {
   @Type(() => Number)
   @IsInt()
   @Min(1)
+  @Max(100)
   limit?: number = 10;
 
-  @ApiPropertyOptional({ example: 'uuid', description: 'ID produit' })
+  @ApiPropertyOptional({ example: 'uuid', description: 'Filtrer par produit' })
   @IsOptional()
   @IsUUID()
   productId?: string;
 
-  @ApiPropertyOptional({ example: 'uuid', description: 'ID utilisateur' })
+  @ApiPropertyOptional({
+    example: 'uuid',
+    description: 'Filtrer par utilisateur — ADMIN uniquement',
+  })
   @IsOptional()
   @IsUUID()
   userId?: string;
 
-  @ApiPropertyOptional({ example: 5, description: 'Note min' })
+  @ApiPropertyOptional({ example: 4, description: 'Note minimum (1-5)' })
   @IsOptional()
   @Type(() => Number)
   @IsInt()
@@ -35,13 +47,21 @@ export class ReviewQueryDto {
   @Max(5)
   minRating?: number;
 
-  @ApiPropertyOptional({ example: true, description: 'Vérifiés uniquement' })
+  @ApiPropertyOptional({
+    example: true,
+    description: 'Filtrer les avis vérifiés — ADMIN uniquement',
+  })
   @IsOptional()
   @Type(() => Boolean)
+  @IsBoolean()
   isVerified?: boolean;
 
-  @ApiPropertyOptional({ example: true, description: 'Visibles uniquement' })
+  @ApiPropertyOptional({
+    example: true,
+    description: 'Filtrer par visibilité — ADMIN uniquement',
+  })
   @IsOptional()
   @Type(() => Boolean)
+  @IsBoolean()
   isVisible?: boolean;
 }

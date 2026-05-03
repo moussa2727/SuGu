@@ -1,34 +1,45 @@
-import { IsOptional, IsString, IsInt, Min } from 'class-validator';
+import { IsOptional, IsString, IsInt, Min, IsBoolean } from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 
 export class CompanyQueryDto {
-  @ApiPropertyOptional({ example: 1, description: 'Page' })
+  @ApiPropertyOptional({ example: 1 })
   @IsOptional()
   @Type(() => Number)
   @IsInt()
   @Min(1)
   page?: number = 1;
 
-  @ApiPropertyOptional({ example: 10, description: 'Limite' })
+  @ApiPropertyOptional({ example: 10 })
   @IsOptional()
   @Type(() => Number)
   @IsInt()
   @Min(1)
   limit?: number = 10;
 
-  @ApiPropertyOptional({ example: 'societe', description: 'Recherche' })
+  @ApiPropertyOptional({ example: 'tech' })
   @IsOptional()
   @IsString()
   search?: string;
 
-  @ApiPropertyOptional({ example: 'Casablanca', description: 'Ville' })
+  @ApiPropertyOptional({ example: 'Casablanca' })
   @IsOptional()
   @IsString()
   city?: string;
 
-  @ApiPropertyOptional({ example: true, description: 'Vérifié' })
+  @ApiPropertyOptional({ example: true })
   @IsOptional()
   @Type(() => Boolean)
+  @IsBoolean()
   isVerified?: boolean;
+
+  @ApiPropertyOptional({
+    example: false,
+    description:
+      'Inclure les companies désactivées — ADMIN uniquement, défaut false',
+  })
+  @IsOptional()
+  @Type(() => Boolean)
+  @IsBoolean()
+  includeInactive?: boolean = false;
 }

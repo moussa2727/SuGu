@@ -2,7 +2,7 @@
  * Service de gestion des contacts
  * Correspondance stricte avec les endpoints backend
  */
-
+import { ApiResponse } from '@/src/types/auth.types';
 import {
   ContactResponse,
   ContactListResponse,
@@ -11,9 +11,8 @@ import {
   ContactQuery,
   ContactStatistics,
   MarkAllReadResponse,
-} from "@/src/types/contacts.types";
-import { ApiResponse } from "@/src/types/auth.types";
-import { authService } from "./auth.service";
+} from '@/src/types/contacts.types';
+import { authService } from './auth.service';
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL;
 
@@ -21,21 +20,21 @@ class ContactsService {
   private getAuthHeaders() {
     const token = authService.getToken();
     return {
-      "Content-Type": "application/json",
+      'Content-Type': 'application/json',
       ...(token && { Authorization: `Bearer ${token}` }),
     };
   }
 
   private async httpRequest<T>(
     endpoint: string,
-    options: RequestInit = {},
+    options: RequestInit = {}
   ): Promise<ApiResponse<T>> {
     // L'API_BASE_URL contient déjà /api/v1, donc on ajoute juste l'endpoint
     const url = `${API_BASE_URL}${endpoint}`;
 
     try {
       const response = await fetch(url, {
-        credentials: "include",
+        credentials: 'include',
         headers: this.getAuthHeaders(),
         ...options,
       });
@@ -62,8 +61,8 @@ class ContactsService {
       return {
         success: false,
         error: {
-          message: "Erreur de connexion au serveur",
-          code: "NETWORK_ERROR",
+          message: 'Erreur de connexion au serveur',
+          code: 'NETWORK_ERROR',
           details: error instanceof Error ? error.message : String(error),
         },
       };
@@ -75,10 +74,10 @@ class ContactsService {
   // ============================================================================
 
   async createContact(
-    data: CreateContactData,
+    data: CreateContactData
   ): Promise<ApiResponse<ContactResponse>> {
-    return this.httpRequest<ContactResponse>("/contacts", {
-      method: "POST",
+    return this.httpRequest<ContactResponse>('/contacts', {
+      method: 'POST',
       body: JSON.stringify(data),
     });
   }
@@ -88,18 +87,18 @@ class ContactsService {
   // ============================================================================
 
   async getAllContacts(
-    query?: ContactQuery,
+    query?: ContactQuery
   ): Promise<ApiResponse<ContactListResponse>> {
     const queryParams = query
       ? new URLSearchParams(
           Object.entries(query)
             .filter(([, v]) => v !== undefined)
-            .map(([k, v]) => [k, String(v)]),
+            .map(([k, v]) => [k, String(v)])
         ).toString()
-      : "";
+      : '';
 
     return this.httpRequest<ContactListResponse>(
-      `/admin/contacts/all?${queryParams}`,
+      `/admin/contacts/all?${queryParams}`
     );
   }
 
@@ -109,42 +108,42 @@ class ContactsService {
 
   async respondToContact(
     id: string,
-    data: RespondContactData,
+    data: RespondContactData
   ): Promise<ApiResponse<ContactResponse>> {
     return this.httpRequest<ContactResponse>(`/admin/contacts/${id}/respond`, {
-      method: "PATCH",
+      method: 'PATCH',
       body: JSON.stringify(data),
     });
   }
 
   async markAsRead(
     id: string,
-    isRead: boolean = true,
+    isRead: boolean = true
   ): Promise<ApiResponse<ContactResponse>> {
     return this.httpRequest<ContactResponse>(`/admin/contacts/${id}/read`, {
-      method: "PATCH",
+      method: 'PATCH',
       body: JSON.stringify({ isRead }),
     });
   }
 
   async markAllAsRead(): Promise<ApiResponse<MarkAllReadResponse>> {
     return this.httpRequest<MarkAllReadResponse>(
-      "/admin/contacts/mark-all-read",
+      '/admin/contacts/mark-all-read',
       {
-        method: "POST",
-      },
+        method: 'POST',
+      }
     );
   }
 
   async deleteContact(
     id: string,
-    permanent: boolean = false,
+    permanent: boolean = false
   ): Promise<ApiResponse<void>> {
     return this.httpRequest<void>(
       `/admin/contacts/${id}/delete?permanent=${permanent}`,
       {
-        method: "DELETE",
-      },
+        method: 'DELETE',
+      }
     );
   }
 
@@ -153,11 +152,11 @@ class ContactsService {
   // ============================================================================
 
   async getStatistics(): Promise<ApiResponse<ContactStatistics>> {
-    return this.httpRequest<ContactStatistics>("/admin/contacts/statistics");
+    return this.httpRequest<ContactStatistics>('/admin/contacts/statistics');
   }
 
   async getUnreadCount(): Promise<ApiResponse<{ count: number }>> {
-    return this.httpRequest<{ count: number }>("/admin/contacts/unread-count");
+    return this.httpRequest<{ count: number }>('/admin/contacts/unread-count');
   }
 }
 

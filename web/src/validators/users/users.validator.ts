@@ -1,5 +1,5 @@
-import { z } from "zod";
-import { UserRole } from "@/src/types/auth.types";
+import { UserRole } from '@/src/types/auth.types';
+import { z } from 'zod';
 
 // Regex identiques au backend
 const PASSWORD_REGEX =
@@ -11,28 +11,28 @@ const PHONE_REGEX = /^\+?[\d\s.\-()]{7,20}$/;
  * Basé sur le CreateUserDto du backend - CORRESPONDANCE STRICTE
  */
 export const createUserSchema = z.object({
-  firstName: z.string().min(2, "Le prénom doit contenir au moins 2 caractères"),
+  firstName: z.string().min(2, 'Le prénom doit contenir au moins 2 caractères'),
 
-  lastName: z.string().min(2, "Le nom doit contenir au moins 2 caractères"),
+  lastName: z.string().min(2, 'Le nom doit contenir au moins 2 caractères'),
 
-  email: z.string().email("Email invalide").min(1, "L'email est requis"),
+  email: z.string().email('Email invalide').min(1, "L'email est requis"),
 
   password: z
     .string()
-    .min(8, "Le mot de passe doit contenir au moins 8 caractères")
+    .min(8, 'Le mot de passe doit contenir au moins 8 caractères')
     .regex(
       PASSWORD_REGEX,
-      "Le mot de passe doit contenir au moins une majuscule, une minuscule, un chiffre et un caractère spécial",
+      'Le mot de passe doit contenir au moins une majuscule, une minuscule, un chiffre et un caractère spécial'
     ),
 
   phone: z
     .string()
     .regex(
       PHONE_REGEX,
-      "Format de téléphone invalide. Exemples valides : +33612345678, 0612345678, +1-800-555-0199",
+      'Format de téléphone invalide. Exemples valides : +33612345678, 0612345678, +1-800-555-0199'
     )
-    .min(7, "Le téléphone doit contenir au moins 7 caractères")
-    .max(20, "Le téléphone ne peut pas dépasser 20 caractères"),
+    .min(7, 'Le téléphone doit contenir au moins 7 caractères')
+    .max(20, 'Le téléphone ne peut pas dépasser 20 caractères'),
 });
 
 /**
@@ -42,32 +42,32 @@ export const createUserSchema = z.object({
 export const updateUserSchema = z.object({
   firstName: z
     .string()
-    .min(2, "Le prénom doit contenir au moins 2 caractères")
+    .min(2, 'Le prénom doit contenir au moins 2 caractères')
     .optional(),
 
   lastName: z
     .string()
-    .min(2, "Le nom doit contenir au moins 2 caractères")
+    .min(2, 'Le nom doit contenir au moins 2 caractères')
     .optional(),
 
-  email: z.string().email("Email invalide").optional(),
+  email: z.string().email('Email invalide').optional(),
 
   phone: z
     .string()
     .regex(
       PHONE_REGEX,
-      "Format de téléphone invalide. Exemples valides : +33612345678, 0612345678, +1-800-555-0199",
+      'Format de téléphone invalide. Exemples valides : +33612345678, 0612345678, +1-800-555-0199'
     )
-    .min(7, "Le téléphone doit contenir au moins 7 caractères")
-    .max(20, "Le téléphone ne peut pas dépasser 20 caractères")
+    .min(7, 'Le téléphone doit contenir au moins 7 caractères')
+    .max(20, 'Le téléphone ne peut pas dépasser 20 caractères')
     .optional(),
 
   password: z
     .string()
-    .min(8, "Le mot de passe doit contenir au moins 8 caractères")
+    .min(8, 'Le mot de passe doit contenir au moins 8 caractères')
     .regex(
       PASSWORD_REGEX,
-      "Le mot de passe doit contenir au moins une majuscule, une minuscule, un chiffre et un caractère spécial",
+      'Le mot de passe doit contenir au moins une majuscule, une minuscule, un chiffre et un caractère spécial'
     )
     .optional(),
 });
@@ -79,30 +79,30 @@ export const updateUserSchema = z.object({
 export const updateProfileSchema = z.object({
   firstName: z
     .string()
-    .min(2, "Le prénom doit contenir au moins 2 caractères")
+    .min(2, 'Le prénom doit contenir au moins 2 caractères')
     .optional(),
 
   lastName: z
     .string()
-    .min(2, "Le nom doit contenir au moins 2 caractères")
+    .min(2, 'Le nom doit contenir au moins 2 caractères')
     .optional(),
 
   phone: z
     .string()
     .regex(
       PHONE_REGEX,
-      "Format de téléphone invalide. Exemples valides : +33612345678, 0612345678, +1-800-555-0199",
+      'Format de téléphone invalide. Exemples valides : +33612345678, 0612345678, +1-800-555-0199'
     )
-    .min(7, "Le téléphone doit contenir au moins 7 caractères")
-    .max(20, "Le téléphone ne peut pas dépasser 20 caractères")
+    .min(7, 'Le téléphone doit contenir au moins 7 caractères')
+    .max(20, 'Le téléphone ne peut pas dépasser 20 caractères')
     .optional(),
 
   password: z
     .string()
-    .min(8, "Le mot de passe doit contenir au moins 8 caractères")
+    .min(8, 'Le mot de passe doit contenir au moins 8 caractères')
     .regex(
       PASSWORD_REGEX,
-      "Le mot de passe doit contenir au moins une majuscule, une minuscule, un chiffre et un caractère spécial",
+      'Le mot de passe doit contenir au moins une majuscule, une minuscule, un chiffre et un caractère spécial'
     )
     .optional(),
 });
@@ -117,8 +117,8 @@ export const userQuerySchema = z.object({
   search: z.string().optional(),
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).default(10),
-  sortBy: z.string().default("createdAt"),
-  sortOrder: z.enum(["asc", "desc"]).default("desc"),
+  sortBy: z.string().default('createdAt'),
+  sortOrder: z.enum(['asc', 'desc']).default('desc'),
 });
 
 /**
@@ -127,7 +127,7 @@ export const userQuerySchema = z.object({
  */
 export const updateUserStatusSchema = z.object({
   isActive: z.boolean(),
-  logoutUntil: z.string().datetime("Date invalide").optional(),
+  logoutUntil: z.string().datetime('Date invalide').optional(),
   reason: z.string().optional(),
 });
 
@@ -138,30 +138,30 @@ export const updateUserStatusSchema = z.object({
 export const adminUpdateUserSchema = z.object({
   firstName: z
     .string()
-    .min(2, "Le prénom doit contenir au moins 2 caractères")
+    .min(2, 'Le prénom doit contenir au moins 2 caractères')
     .optional(),
 
   lastName: z
     .string()
-    .min(2, "Le nom doit contenir au moins 2 caractères")
+    .min(2, 'Le nom doit contenir au moins 2 caractères')
     .optional(),
 
-  email: z.string().email("Email invalide").optional(),
+  email: z.string().email('Email invalide').optional(),
 
   phone: z
     .string()
     .regex(
       PHONE_REGEX,
-      "Format de téléphone invalide. Exemples valides : +33612345678, 0612345678, +1-800-555-0199",
+      'Format de téléphone invalide. Exemples valides : +33612345678, 0612345678, +1-800-555-0199'
     )
     .optional(),
 
   password: z
     .string()
-    .min(8, "Le mot de passe doit contenir au moins 8 caractères")
+    .min(8, 'Le mot de passe doit contenir au moins 8 caractères')
     .regex(
       PASSWORD_REGEX,
-      "Le mot de passe doit contenir au moins une majuscule, une minuscule, un chiffre et un caractère spécial",
+      'Le mot de passe doit contenir au moins une majuscule, une minuscule, un chiffre et un caractère spécial'
     )
     .optional(),
 });

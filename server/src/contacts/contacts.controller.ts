@@ -19,11 +19,10 @@ import {
   ContactResponseDto,
   ContactQueryDto,
 } from './dto';
-import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
-import { RolesGuard } from '../common/guards/roles.guard';
-import { Roles } from '../common/decorators/roles.decorator';
-import { CurrentUser as CurrentUserDecorator } from '../common/decorators/current-user.decorator';
-import { Public } from '../common/decorators/public.decorator';
+import { JwtAuthGuard } from '@/common/guards/jwt-auth.guard';
+import { RolesGuard } from '@/common/guards/roles.guard';
+import { Roles } from '@/common/decorators/roles.decorator';
+import { Public } from '@/common/decorators/public.decorator';
 import { UserRole } from '@prisma/client';
 import {
   ApiTags,
@@ -32,7 +31,6 @@ import {
   ApiBearerAuth,
   ApiQuery,
 } from '@nestjs/swagger';
-import type { CurrentUser } from '../interfaces/current-user.interface';
 
 @ApiTags('contacts')
 @Controller('')
@@ -270,12 +268,11 @@ export class ContactsController {
   @ApiResponse({ status: 404, description: 'Message non trouvé' })
   async remove(
     @Param('id') id: string,
-    @CurrentUserDecorator() user: CurrentUser,
     @Query('permanent') permanent = false,
   ): Promise<void> {
     const startTime = Date.now();
     try {
-      await this.contactsService.remove(id, user, permanent);
+      await this.contactsService.remove(id, permanent);
       const duration = Date.now() - startTime;
       this.logger.log(
         `DELETE /admin/contacts/:id/delete -> 204 (${duration}ms)`,

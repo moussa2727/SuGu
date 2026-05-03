@@ -1,3 +1,13 @@
+// ============================================================================
+// USERS CONTROLLER - Gestion des endpoints HTTP pour les utilisateurs
+// ============================================================================
+// Ordre des méthodes:
+// 1. Routes PUBLIQUES (sans authentification)
+// 2. Routes USER (utilisateur connecté)
+// 3. Routes MANAGER (nécessite rôle MANAGER ou ADMIN)
+// 4. Routes ADMIN (nécessite rôle ADMIN uniquement)
+// ============================================================================
+
 import {
   Controller,
   Get,
@@ -14,20 +24,10 @@ import {
   ParseIntPipe,
   DefaultValuePipe,
   NotFoundException,
+  ParseUUIDPipe,
+  Res,
 } from '@nestjs/common';
-import { UsersService } from './users.service';
-import {
-  CreateUserDto,
-  UpdateUserDto,
-  UpdateUserStatusDto,
-  UserResponseDto,
-  UpdateProfileDto,
-} from './dto';
-import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
-import { RolesGuard } from '../common/guards/roles.guard';
-import { Roles } from '../common/decorators/roles.decorator';
-import { CurrentUser } from '../common/decorators/current-user.decorator';
-import { UserRole } from '@prisma/client';
+import express from 'express';
 import {
   ApiTags,
   ApiOperation,
@@ -35,9 +35,38 @@ import {
   ApiBearerAuth,
   ApiQuery,
 } from '@nestjs/swagger';
-import { Throttle } from '@nestjs/throttler';
 
-@Throttle({ default: { limit: 30, ttl: 60000 } })
+// Guards et décorateurs
+import { JwtAuthGuard } from '@/common/guards/jwt-auth.guard';
+import { RolesGuard } from '@/common/guards/roles.guard';
+import { Roles } from '@/common/decorators/roles.decorator';
+import { Public } from '@/common/decorators/public.decorator';
+import { CurrentUser } from '@/common/decorators/current-user.decorator';
+import { SelfDeactivationGuard } from '@/common/guards/self-deactivation.guard';
+
+// Types
+import type { CurrentUser as CurrentUserType } from '@/interfaces/current-user.interface';
+import { UserRole } from '@prisma/client';
+
+// DTOs
+import {
+  CreateUserDto,
+  UpdateUserDto,
+  UpdateUserStatusDto,
+  UserResponseDto,
+  UsersListResponseDto,
+  UpdateProfileDto,
+  UpdateRoleDto,
+  AdminUpdateUserDto,
+  UserQueryDto,
+  UserStatsResponseDto,
+  UserSearchResultDto,
+  BulkUserOperationDto,
+} from './dto';
+
+// Services
+import { UsersService } from './users.service';
+
 @ApiTags('users')
 @Controller('')
 @UseGuards(JwtAuthGuard, RolesGuard)
@@ -45,176 +74,52 @@ import { Throttle } from '@nestjs/throttler';
 export class UsersController {
   constructor(private readonly usersService: UsersService) {}
 
-  // ==================== ADMIN ====================
+  // ==========================================================================
+  // SECTION 1: ROUTES PUBLIQUES (accessibles sans authentification)
+  // ==========================================================================
 
-  @Post('admin/users/create')
-  @Roles(UserRole.ADMIN)
-  @ApiOperation({ summary: 'Créer un nouvel utilisateur (Admin seulement)' })
-  @ApiResponse({
-    status: 201,
-    description: 'Utilisateur créé',
-    type: UserResponseDto,
-  })
-  @ApiResponse({ status: 400, description: 'Données invalides' })
-  @ApiResponse({ status: 403, description: 'Non autorisé' })
-  async create(@Body() createUserDto: CreateUserDto): Promise<UserResponseDto> {
-    const user = await this.usersService.create(createUserDto);
-    return this.usersService.toResponseDto(user);
-  }
-
-  @Get('admin/users/all')
-  @Roles(UserRole.ADMIN)
-  @ApiOperation({ summary: 'Liste tous les utilisateurs (Admin seulement)' })
-  @ApiQuery({ name: 'page', required: false, type: Number })
-  @ApiQuery({ name: 'limit', required: false, type: Number })
-  @ApiResponse({ status: 200, description: 'Liste des utilisateurs' })
-  async findAll(
-    @Query('page', new DefaultValuePipe(1), ParseIntPipe) page: number,
-    @Query('limit', new DefaultValuePipe(10), ParseIntPipe) limit: number,
-  ) {
-    return this.usersService.findAll(page, limit);
-  }
-
-  @Get('admin/users/statistics')
-  @Roles(UserRole.ADMIN)
-  @ApiOperation({ summary: 'Statistiques des utilisateurs (Admin seulement)' })
-  @ApiResponse({ status: 200, description: 'Statistiques récupérées' })
-  getStatistics(): Promise<{
-    totalUsers: number;
-    activeUsers: number;
-    inactiveUsers: number;
-    adminUsers: number;
-    clientUsers: number;
-    recentlyCreated: number;
-    recentlyActive: number;
-  }> {
-    return this.usersService.getStatistics();
-  }
-
-  @Get('admin/user/:id')
-  @Roles(UserRole.ADMIN)
-  @ApiOperation({
-    summary: 'Récupérer un utilisateur par ID (Admin seulement)',
-  })
-  @ApiResponse({
-    status: 200,
-    description: 'Utilisateur trouvé',
-    type: UserResponseDto,
-  })
-  @ApiResponse({ status: 404, description: 'Utilisateur non trouvé' })
-  async findOne(@Param('id') id: string): Promise<UserResponseDto> {
-    const user = await this.usersService.findById(id);
-    if (!user) {
-      throw new NotFoundException(`Utilisateur avec l'ID ${id} non trouvé`);
-    }
-    return this.usersService.toResponseDto(user);
-  }
-
-  /**
-   * PATCH /admin/profile
-   * Mise à jour du profil de l'admin connecté.
-   */
-  @Patch('admin/profile')
-  @Roles(UserRole.ADMIN)
-  @ApiOperation({
-    summary:
-      'Mettre à jour son propre profil admin (firstName, lastName, password uniquement — email protégé)',
-  })
-  @ApiResponse({
-    status: 200,
-    description: 'Profil admin mis à jour',
-    type: UserResponseDto,
-  })
-  @ApiResponse({
-    status: 400,
-    description: "Tentative de modification de l'email ou du téléphone",
-  })
-  @ApiResponse({ status: 403, description: 'Accès refusé' })
-  @ApiResponse({ status: 404, description: 'Utilisateur non trouvé' })
-  async updateAdminProfile(
-    @CurrentUser() user: { id: string; role: UserRole },
-    @Body() updateProfileDto: UpdateProfileDto,
+  @Public()
+  @Post('auth/register')
+  @ApiOperation({ summary: "Inscription d'un nouvel utilisateur (public)" })
+  @ApiResponse({ status: 201, description: 'Utilisateur créé avec succès' })
+  @ApiResponse({ status: 409, description: 'Email déjà utilisé' })
+  async register(
+    @Body() createUserDto: CreateUserDto,
   ): Promise<UserResponseDto> {
-    return this.usersService.updateAdminProfile(user.id, updateProfileDto);
+    return this.usersService.register(createUserDto);
   }
 
-  @Patch('admin/user/:id')
-  @Roles(UserRole.ADMIN)
-  @ApiOperation({ summary: 'Mettre à jour un utilisateur (Admin seulement)' })
-  @ApiResponse({
-    status: 200,
-    description: 'Utilisateur mis à jour',
-    type: UserResponseDto,
-  })
-  @ApiResponse({ status: 400, description: 'Données invalides' })
-  @ApiResponse({ status: 403, description: 'Non autorisé' })
-  @ApiResponse({ status: 404, description: 'Utilisateur non trouvé' })
-  async updateUser(
-    @Param('id') id: string,
-    @Body() updateUserDto: UpdateUserDto,
-    @CurrentUser() caller: { id: string; role: UserRole },
-  ): Promise<UserResponseDto> {
-    // Un admin qui modifie un autre utilisateur passe UpdateUserDto complet
-    // mais on lui interdit de modifier son propre profil via cette route
-    if (id === caller.id) {
-      throw new ForbiddenException(
-        'Utilisez PATCH /admin/profile pour modifier votre propre profil.',
-      );
-    }
-    // L'admin modifie un USER — on passe les données sans rôle supplémentaire
-    // pour autoriser tous les champs (email inclus) sur le compte cible
-    return this.usersService.update(id, updateUserDto);
+  @Public()
+  @Post('auth/check-email')
+  @ApiOperation({ summary: 'Vérifier si un email est disponible (public)' })
+  @ApiResponse({ status: 200 })
+  async checkEmail(
+    @Body('email') email: string,
+  ): Promise<{ available: boolean }> {
+    const available = await this.usersService.isEmailAvailable(email);
+    return { available };
   }
 
-  @Patch('admin/user/:id/status')
-  @Roles(UserRole.ADMIN)
-  @ApiOperation({ summary: 'Activer/désactiver un utilisateur' })
-  @ApiResponse({
-    status: 200,
-    description: 'Statut utilisateur mis à jour',
-    type: UserResponseDto,
-  })
-  @ApiResponse({ status: 400, description: 'Données invalides' })
-  @ApiResponse({ status: 403, description: 'Non autorisé' })
-  @ApiResponse({ status: 404, description: 'Utilisateur non trouvé' })
-  async updateStatus(
-    @Param('id') id: string,
-    @Body() updateStatusDto: UpdateUserStatusDto,
-  ): Promise<UserResponseDto> {
-    return this.usersService.updateStatus(id, updateStatusDto);
+  @Public()
+  @Post('auth/check-phone')
+  @ApiOperation({ summary: 'Vérifier si un téléphone est disponible (public)' })
+  @ApiResponse({ status: 200 })
+  async checkPhone(
+    @Body('phone') phone: string,
+  ): Promise<{ available: boolean }> {
+    const available = await this.usersService.isPhoneAvailable(phone);
+    return { available };
   }
 
-  @Delete('admin/user/:id')
-  @HttpCode(HttpStatus.NO_CONTENT)
-  @Roles(UserRole.ADMIN)
-  @ApiOperation({ summary: 'Supprimer un utilisateur (Admin seulement)' })
-  @ApiResponse({ status: 204, description: 'Utilisateur supprimé' })
-  @ApiResponse({ status: 403, description: 'Non autorisé' })
-  @ApiResponse({ status: 404, description: 'Utilisateur non trouvé' })
-  async remove(
-    @Param('id') id: string,
-    @CurrentUser() user: { id: string; role: UserRole },
-  ): Promise<void> {
-    if (id === user.id) {
-      throw new ForbiddenException(
-        'Vous ne pouvez pas supprimer votre propre compte',
-      );
-    }
-    await this.usersService.remove(id, user.role);
-  }
-
-  // ==================== USER ====================
+  // ==========================================================================
+  // SECTION 2: ROUTES USER (utilisateur connecté)
+  // ==========================================================================
 
   @Get('user/profile')
   @ApiOperation({ summary: 'Récupérer son propre profil' })
-  @ApiResponse({
-    status: 200,
-    description: 'Profil récupéré',
-    type: UserResponseDto,
-  })
-  @ApiResponse({ status: 404, description: 'Utilisateur non trouvé' })
+  @ApiResponse({ status: 200, type: UserResponseDto })
   async getProfile(
-    @CurrentUser() user: { id: string; role: UserRole },
+    @CurrentUser() user: CurrentUserType,
   ): Promise<UserResponseDto> {
     const foundUser = await this.usersService.findById(user.id);
     if (!foundUser) {
@@ -223,32 +128,324 @@ export class UsersController {
     return this.usersService.toResponseDto(foundUser);
   }
 
-  /**
-   * PATCH /user/profile
-   * Mise à jour du profil de l'utilisateur connecté (rôle USER).
-   * ✅ Autorisé  : firstName, lastName, email, telephone, password
-   *
-   * Un ADMIN qui tenterait d'appeler cette route recevra une 403 —
-   * la vérification est faite dans UsersService.update() via callerRole.
-   */
   @Patch('user/profile')
-  @ApiOperation({
-    summary:
-      'Mettre à jour son propre profil (USER : tous les champs — ADMIN : interdit, utiliser /admin/profile)',
-  })
-  @ApiResponse({
-    status: 200,
-    description: 'Profil mis à jour',
-    type: UserResponseDto,
-  })
-  @ApiResponse({ status: 400, description: 'Données invalides' })
-  @ApiResponse({ status: 403, description: 'Interdit aux admins' })
-  @ApiResponse({ status: 404, description: 'Utilisateur non trouvé' })
+  @ApiOperation({ summary: 'Mettre à jour son propre profil' })
+  @ApiResponse({ status: 200, type: UserResponseDto })
   async updateProfile(
-    @CurrentUser() user: { id: string; role: UserRole },
+    @CurrentUser() user: CurrentUserType,
     @Body() updateUserDto: UpdateUserDto,
   ): Promise<UserResponseDto> {
-    // On passe le rôle réel du caller — le service refusera si c'est ADMIN
-    return this.usersService.update(user.id, updateUserDto);
+    return this.usersService.update(user.id, updateUserDto, user.role);
+  }
+
+  @Patch('user/password')
+  @ApiOperation({ summary: 'Changer son mot de passe' })
+  @ApiResponse({ status: 200 })
+  @HttpCode(HttpStatus.OK)
+  async changePassword(
+    @CurrentUser() user: CurrentUserType,
+    @Body('oldPassword') oldPassword: string,
+    @Body('newPassword') newPassword: string,
+  ): Promise<{ message: string }> {
+    await this.usersService.changePassword(user.id, oldPassword, newPassword);
+    return { message: 'Mot de passe changé avec succès' };
+  }
+
+  @Delete('user/account')
+  @ApiOperation({ summary: 'Supprimer son propre compte' })
+  @ApiResponse({ status: 204 })
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async deleteOwnAccount(@CurrentUser() user: CurrentUserType): Promise<void> {
+    await this.usersService.selfDelete(user.id);
+  }
+
+  @Get('user/sessions')
+  @ApiOperation({ summary: 'Liste des sessions actives' })
+  @ApiResponse({ status: 200 })
+  async getMySessions(@CurrentUser() user: CurrentUserType) {
+    return this.usersService.getUserSessions(user.id);
+  }
+
+  @Delete('user/sessions/:sessionId')
+  @ApiOperation({ summary: 'Révoquer une session spécifique' })
+  @ApiResponse({ status: 204 })
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async revokeSession(
+    @CurrentUser() user: CurrentUserType,
+    @Param('sessionId') sessionId: string,
+  ): Promise<void> {
+    await this.usersService.revokeSession(user.id, sessionId);
+  }
+
+  @Delete('user/sessions/all')
+  @ApiOperation({ summary: 'Révoquer toutes les sessions sauf la courante' })
+  @ApiResponse({ status: 204 })
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async revokeAllOtherSessions(
+    @CurrentUser() user: CurrentUserType,
+  ): Promise<void> {
+    await this.usersService.revokeAllOtherSessions(user.id);
+  }
+
+  @Get('user/activity')
+  @ApiOperation({ summary: "Historique d'activité de l'utilisateur" })
+  @ApiQuery({ name: 'page', required: false, type: Number })
+  @ApiQuery({ name: 'limit', required: false, type: Number })
+  @ApiResponse({ status: 200 })
+  async getMyActivity(
+    @CurrentUser() user: CurrentUserType,
+    @Query('page', new DefaultValuePipe(1), ParseIntPipe) page: number,
+    @Query('limit', new DefaultValuePipe(20), ParseIntPipe) limit: number,
+  ) {
+    return this.usersService.getUserActivity(user.id, page, limit);
+  }
+
+  // ==========================================================================
+  // SECTION 3: ROUTES ADMIN (nécessite ADMIN uniquement)
+  // ==========================================================================
+
+  @Post('admin/users')
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({ summary: 'Créer un utilisateur (ADMIN)' })
+  @ApiResponse({ status: 201, type: UserResponseDto })
+  async createUser(
+    @Body() createUserDto: CreateUserDto,
+  ): Promise<UserResponseDto> {
+    return this.usersService.createUser(createUserDto);
+  }
+
+  @Get('admin/users')
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({ summary: 'Liste tous les utilisateurs (ADMIN)' })
+  @ApiResponse({ status: 200, type: UsersListResponseDto })
+  async findAllUsers(
+    @Query() query: UserQueryDto,
+  ): Promise<UsersListResponseDto> {
+    return this.usersService.findAll(query);
+  }
+
+  @Get('admin/users/statistics')
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({ summary: 'Statistiques des utilisateurs (ADMIN)' })
+  @ApiResponse({ status: 200, type: UserStatsResponseDto })
+  async getStatistics(): Promise<UserStatsResponseDto> {
+    return this.usersService.getStatistics();
+  }
+
+  @Get('admin/users/search')
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({ summary: "Recherche d'utilisateurs (ADMIN)" })
+  @ApiQuery({ name: 'q', required: true, type: String })
+  @ApiQuery({ name: 'limit', required: false, type: Number })
+  @ApiResponse({ status: 200, type: [UserSearchResultDto] })
+  async searchUsers(
+    @Query('q') query: string,
+    @Query('limit', new DefaultValuePipe(10), ParseIntPipe) limit: number,
+  ): Promise<UserSearchResultDto[]> {
+    if (!query || query.length < 2) {
+      return [];
+    }
+    return this.usersService.search(query, limit);
+  }
+
+  @Get('admin/users/export/csv')
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({ summary: 'Exporter les utilisateurs en CSV (ADMIN)' })
+  @ApiResponse({ status: 200 })
+  async exportUsersToCsv(@Res() res: express.Response): Promise<void> {
+    const csv = await this.usersService.exportToCsv();
+    res.setHeader('Content-Type', 'text/csv');
+    res.setHeader('Content-Disposition', 'attachment; filename=users.csv');
+    res.send(csv);
+  }
+
+  @Get('admin/users/:id')
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({ summary: 'Récupérer un utilisateur par ID (ADMIN)' })
+  @ApiResponse({ status: 200, type: UserResponseDto })
+  async findUserById(
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<UserResponseDto> {
+    const user = await this.usersService.findById(id);
+    if (!user) {
+      throw new NotFoundException(`Utilisateur avec l'ID ${id} non trouvé`);
+    }
+    return this.usersService.toResponseDto(user);
+  }
+
+  @Get('admin/users/email/:email')
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({ summary: 'Récupérer un utilisateur par email (ADMIN)' })
+  @ApiResponse({ status: 200, type: UserResponseDto })
+  async findUserByEmail(
+    @Param('email') email: string,
+  ): Promise<UserResponseDto> {
+    const user = await this.usersService.findByEmail(email);
+    if (!user) {
+      throw new NotFoundException(
+        `Utilisateur avec l'email ${email} non trouvé`,
+      );
+    }
+    return this.usersService.toResponseDto(user);
+  }
+
+  @Patch('admin/users/:id')
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({ summary: 'Mettre à jour un utilisateur (ADMIN)' })
+  @ApiResponse({ status: 200, type: UserResponseDto })
+  async updateUser(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() updateUserDto: AdminUpdateUserDto,
+    @CurrentUser() admin: CurrentUserType,
+  ): Promise<UserResponseDto> {
+    if (id === admin.id) {
+      throw new ForbiddenException(
+        'Utilisez PATCH /admin/profile pour modifier votre propre profil',
+      );
+    }
+    return this.usersService.updateByAdmin(id, updateUserDto, admin.id);
+  }
+
+  @Patch('admin/profile')
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({ summary: 'Mettre à jour son propre profil admin' })
+  @ApiResponse({ status: 200, type: UserResponseDto })
+  async updateAdminProfile(
+    @CurrentUser() admin: CurrentUserType,
+    @Body() updateProfileDto: UpdateProfileDto,
+  ): Promise<UserResponseDto> {
+    return this.usersService.updateAdminProfile(admin.id, updateProfileDto);
+  }
+
+  @Patch('admin/users/:id/status')
+  @Roles(UserRole.ADMIN)
+  @UseGuards(SelfDeactivationGuard)
+  @ApiOperation({ summary: 'Activer/désactiver un utilisateur (ADMIN)' })
+  @ApiResponse({ status: 200, type: UserResponseDto })
+  async updateUserStatus(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() updateStatusDto: UpdateUserStatusDto,
+    @CurrentUser() admin: CurrentUserType,
+  ): Promise<UserResponseDto> {
+    return this.usersService.updateStatus(id, updateStatusDto, admin.id);
+  }
+
+  @Patch('admin/users/:id/role')
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({ summary: "Changer le rôle d'un utilisateur (ADMIN)" })
+  @ApiResponse({ status: 200, type: UserResponseDto })
+  async updateUserRole(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() updateRoleDto: UpdateRoleDto,
+    @CurrentUser() admin: CurrentUserType,
+  ): Promise<UserResponseDto> {
+    return this.usersService.updateRole(id, updateRoleDto, admin.id);
+  }
+
+  @Post('admin/users/:id/suspend')
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({ summary: 'Suspendre temporairement un utilisateur (ADMIN)' })
+  @ApiResponse({ status: 200 })
+  async suspendUser(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body('until') until: string,
+    @Body('reason') reason: string,
+    @CurrentUser() admin: CurrentUserType,
+  ): Promise<UserResponseDto> {
+    if (!until) {
+      throw new ForbiddenException('La date de fin de suspension est requise');
+    }
+    return this.usersService.suspendUser(id, new Date(until), reason, admin.id);
+  }
+
+  @Post('admin/users/:id/unsuspend')
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({ summary: "Lever la suspension d'un utilisateur (ADMIN)" })
+  @ApiResponse({ status: 200 })
+  async unsuspendUser(
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<UserResponseDto> {
+    return this.usersService.unsuspendUser(id);
+  }
+
+  @Delete('admin/users/:id')
+  @Roles(UserRole.ADMIN)
+  @UseGuards(SelfDeactivationGuard)
+  @ApiOperation({ summary: 'Supprimer un utilisateur (ADMIN)' })
+  @ApiResponse({ status: 204 })
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async removeUser(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() admin: CurrentUserType,
+  ): Promise<void> {
+    await this.usersService.remove(id, admin.id);
+  }
+
+  @Post('admin/users/bulk/activate')
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({ summary: "Activation massive d'utilisateurs (ADMIN)" })
+  @ApiResponse({ status: 200 })
+  async bulkActivate(
+    @Body() dto: BulkUserOperationDto,
+    @CurrentUser() admin: CurrentUserType,
+  ): Promise<{ count: number; message: string }> {
+    const count = await this.usersService.bulkActivate(dto.userIds, admin.id);
+    return { count, message: `${count} utilisateur(s) activé(s)` };
+  }
+
+  @Post('admin/users/bulk/deactivate')
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({ summary: "Désactivation massive d'utilisateurs (ADMIN)" })
+  @ApiResponse({ status: 200 })
+  async bulkDeactivate(
+    @Body() dto: BulkUserOperationDto,
+    @CurrentUser() admin: CurrentUserType,
+  ): Promise<{ count: number; message: string }> {
+    const count = await this.usersService.bulkDeactivate(dto.userIds, admin.id);
+    return { count, message: `${count} utilisateur(s) désactivé(s)` };
+  }
+
+  @Get('admin/users/:id/sessions')
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({ summary: "Liste des sessions d'un utilisateur (ADMIN)" })
+  @ApiResponse({ status: 200 })
+  async getUserSessions(@Param('id', ParseUUIDPipe) id: string) {
+    return this.usersService.getUserSessions(id);
+  }
+
+  @Delete('admin/users/:id/sessions/all')
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({
+    summary: "Révoquer toutes les sessions d'un utilisateur (ADMIN)",
+  })
+  @ApiResponse({ status: 204 })
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async revokeAllUserSessions(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() admin: CurrentUserType,
+  ): Promise<void> {
+    await this.usersService.revokeAllUserSessions(id, admin.id);
+  }
+
+  @Get('admin/users/:id/activity')
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({ summary: "Historique d'activité d'un utilisateur (ADMIN)" })
+  @ApiResponse({ status: 200 })
+  async getUserActivity(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query('page', new DefaultValuePipe(1), ParseIntPipe) page: number,
+    @Query('limit', new DefaultValuePipe(20), ParseIntPipe) limit: number,
+  ) {
+    return this.usersService.getUserActivity(id, page, limit);
+  }
+
+  @Get('admin/users/:id/export')
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({
+    summary: "Exporter les données d'un utilisateur (RGPD - ADMIN)",
+  })
+  @ApiResponse({ status: 200 })
+  async exportUserData(@Param('id', ParseUUIDPipe) id: string) {
+    return this.usersService.exportUserData(id);
   }
 }
