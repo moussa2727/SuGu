@@ -16,4 +16,7 @@ export interface CurrentUser {
   updatedAt: Date;
   deletedAt?: Date | null;
   tokenType?: 'access' | 'refresh' | null;
+  managerProfileId?: string;
 }
+
+export type CurrentUserPayload = CurrentUser;

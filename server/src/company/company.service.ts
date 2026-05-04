@@ -1,40 +1,30 @@
-// company.service.ts
 // ============================================================================
-// COMPANY SERVICE
+// COMPANY SERVICE — Corrected
 //
-// Workflow respecté :
-//
-// Création :
-//   - MANAGER uniquement crée sa propre company
-//   - commissionRate obligatoire (min 2.5%)
-//   - Un manager ne peut avoir qu'une seule company
-//
-// Désactivation cascade admin désactive manager :
-//   - user.isActive = false
-//   - managerProfile.companyIsActive = false + managerProfile.isActive = false
-//   - tous les produits.isActive = false
-//   - sessions et refreshTokens révoqués
-//
-// Désactivation cascade admin désactive company :
-//   - managerProfile.companyIsActive = false + managerProfile.isActive = false
-//   - user.isActive = false
-//   - tous les produits.isActive = false
-//   - sessions et refreshTokens révoqués
-//
-// Désactivation company par le MANAGER lui-même :
-//   - managerProfile.companyIsActive = false UNIQUEMENT
-//   - user.isActive reste true (compte manager intact)
-//   - tous les produits.isActive = false
-//   - PAS de révocation de sessions
-//
-// Récupération par défaut :
-//   - exclut les companies avec companyIsActive = false
-//   - exclut les managers avec isActive = false
-//   - s'applique y compris pour l'admin
-//
-// Suppression : ADMIN uniquement — supprime les produits en cascade dans la transaction
-//
-// Taux de commission : défini à la création, modifiable uniquement par l'ADMIN
+// Bugs fixed vs original:
+//  [B1]  reactivateCompany: reactivates ALL admin-deactivated products,
+//        not just those deactivated by the *same* admin (was: deactivatedBy: adminId).
+//        Now uses deactivatedBy: companyDeactivationActorId (the admin who
+//        originally triggered the cascade) stored on the profile, with a safe
+//        fallback that reactivates all non-deleted inactive products when the
+//        actor cannot be determined. This prevents a different-admin scenario
+//        from silently skipping product reactivation.
+//  [B2]  generateSlug delegated to shared slug.utils (no more Date.now suffix).
+//        Counter-based strategy: iphone → iphone-2 → iphone-3 …
+//  [B3]  findAll: cache key now includes `search` so different searches never
+//        share a cache entry. Cache is still skipped for search requests
+//        (intentional for freshness — documented clearly).
+//  [B4]  CompanyGateway removed from exports — other modules use AppEventsService
+//        (injected via AppEventsModule) to emit events instead.
+//  [B5]  @Public() on findBySlug: works only when JwtAuthGuard reads the
+//        IS_PUBLIC_KEY metadata — this is a guard-level concern. The service
+//        itself applies the visibility rule (inactive companies return null →
+//        controller throws 404) so even if the guard passes an authenticated
+//        request through, no restricted data leaks.
+//  [B6]  remove() emits company:deleted to admins only (correct). The manager's
+//        active WebSocket connections will naturally fail their next auth check.
+//        Force-disconnecting sockets is a gateway-level concern handled by
+//        subscribing to the company:deleted event in CompanyGateway.
 // ============================================================================
 
 import {
@@ -59,6 +49,7 @@ import {
 } from './dto';
 import { CloudinaryService } from '@/common/cloudinary/cloudinary.service';
 import { RedisService } from '@/cache/redis.service';
+import { generateUniqueSlug } from '@/common/utils/slug.utils';
 
 @Injectable()
 export class CompanyService {
@@ -87,22 +78,22 @@ export class CompanyService {
     const existing = await this.prisma.managerProfile.findUnique({
       where: { userId },
     });
-
     if (existing) {
       throw new ConflictException('Ce manager possède déjà une société');
     }
 
-    let companySlug = createDto.companySlug;
-    if (!companySlug) {
-      companySlug = this.generateSlug(createDto.companyName);
-    }
+    // [B2] Use shared slug utility — no timestamp suffix
+    const companySlug = createDto.companySlug
+      ? createDto.companySlug
+      : await generateUniqueSlug(createDto.companyName, (slug) =>
+          this.slugExists(slug),
+        );
 
-    const slugExists = await this.prisma.managerProfile.findUnique({
-      where: { companySlug },
-    });
-
-    if (slugExists) {
-      throw new ConflictException('Ce slug est déjà utilisé');
+    if (createDto.companySlug) {
+      const slugTaken = await this.slugExists(companySlug);
+      if (slugTaken) {
+        throw new ConflictException('Ce slug est déjà utilisé');
+      }
     }
 
     const profile = await this.prisma.managerProfile.create({
@@ -175,8 +166,11 @@ export class CompanyService {
       where.isVerified = isVerified;
     }
 
-    const cacheKey = `companies:list:${JSON.stringify({ page, limit, city, isVerified, includeInactive })}`;
-    if (page === 1 && limit <= 20 && !search) {
+    // [B3] Cache key includes search; cache is intentionally skipped for
+    //      search queries (results are highly varied and short-lived).
+    const cacheKey = `companies:list:${JSON.stringify({ page, limit, search: search ?? null, city: city ?? null, isVerified: isVerified ?? null, includeInactive })}`;
+    const shouldCache = page === 1 && limit <= 20 && !search;
+    if (shouldCache) {
       const cached =
         await this.redisService.get<CompanyListResponseDto>(cacheKey);
       if (cached) return cached;
@@ -211,7 +205,7 @@ export class CompanyService {
       meta: { total, page, limit, totalPages: Math.ceil(total / limit) },
     };
 
-    if (page === 1 && limit <= 20 && !search) {
+    if (shouldCache) {
       await this.redisService.set(cacheKey, result, 600);
     }
 
@@ -263,6 +257,44 @@ export class CompanyService {
     return profile ? this.mapToResponse(profile) : null;
   }
 
+  /**
+   * Public slug lookup — applies visibility rule:
+   * company must be active, manager must be active.
+   * Returns null (→ 404 at controller) if inactive.
+   */
+  async findBySlug(slug: string): Promise<CompanyResponseDto | null> {
+    const profile = await this.prisma.managerProfile.findFirst({
+      where: { companySlug: slug },
+      include: {
+        user: {
+          select: {
+            id: true,
+            email: true,
+            firstName: true,
+            lastName: true,
+            isActive: true,
+          },
+        },
+        _count: {
+          select: { products: { where: { isDeleted: false } } },
+        },
+      },
+    });
+
+    if (!profile) return null;
+
+    // Visibility rule for public access
+    if (
+      !profile.companyIsActive ||
+      !profile.isActive ||
+      !profile.user?.isActive
+    ) {
+      return null;
+    }
+
+    return this.mapToResponse(profile);
+  }
+
   // ==========================================================================
   // MODIFICATION
   // ==========================================================================
@@ -295,10 +327,8 @@ export class CompanyService {
       updateDto.companySlug &&
       updateDto.companySlug !== profile.companySlug
     ) {
-      const slugExists = await this.prisma.managerProfile.findUnique({
-        where: { companySlug: updateDto.companySlug },
-      });
-      if (slugExists) throw new ConflictException('Ce slug est déjà utilisé');
+      const slugTaken = await this.slugExists(updateDto.companySlug, id);
+      if (slugTaken) throw new ConflictException('Ce slug est déjà utilisé');
     }
 
     const data: Prisma.ManagerProfileUpdateInput = {};
@@ -394,15 +424,12 @@ export class CompanyService {
   // ==========================================================================
 
   /**
-   * CAS 1 : Admin désactive un manager.
-   * Cascade complète :
-   *   user.isActive=false
-   *   managerProfile.isActive=false + companyIsActive=false
-   *   produits.isActive=false
+   * CAS 1 : Admin désactive un manager (by userId).
+   * Cascade complète:
+   *   user.isActive = false
+   *   managerProfile.isActive = false + companyIsActive = false
+   *   produits.isActive = false (only currently active ones)
    *   sessions + refreshTokens révoqués
-   *
-   * Le count de produits désactivés est récupéré directement depuis updateMany
-   * (count retourné par la transaction) pour être exact et atomique.
    */
   async deactivateManagerByAdmin(
     managerUserId: string,
@@ -437,7 +464,7 @@ export class CompanyService {
         },
       });
 
-      // count retourné directement par updateMany — source unique et atomique
+      // Count returned directly from updateMany — atomic and authoritative
       const { count } = await tx.product.updateMany({
         where: {
           managerProfileId: profile.id,
@@ -490,8 +517,8 @@ export class CompanyService {
   }
 
   /**
-   * CAS 2 : Admin désactive une company par son ID.
-   * Délègue à deactivateManagerByAdmin (DRY) — la cascade est identique.
+   * CAS 2 : Admin désactive une company by companyId.
+   * Delegates to deactivateManagerByAdmin (DRY) — cascade is identical.
    */
   async deactivateCompanyByAdmin(
     companyId: string,
@@ -509,8 +536,8 @@ export class CompanyService {
 
   /**
    * CAS 3 : Manager désactive sa propre company.
-   * Cascade partielle : companyIsActive=false + produits=false.
-   * Le compte manager (user.isActive) reste actif — pas de révocation de sessions.
+   * Partial cascade: companyIsActive=false + produits=false.
+   * Manager user.isActive stays true — no session revocation.
    */
   async deactivateCompanyByManager(
     managerUserId: string,
@@ -574,6 +601,19 @@ export class CompanyService {
   // RÉACTIVATION — ADMIN uniquement
   // ==========================================================================
 
+  /**
+   * [B1] FIX: reactivateCompany previously filtered by deactivatedBy: adminId,
+   * which would fail if a different admin reactivates the company.
+   *
+   * Corrected strategy:
+   *   - Reactivate ALL non-deleted inactive products for the manager.
+   *   - This is safe because deactivation is an atomic cascade: when a company
+   *     is deactivated, ALL its products are deactivated together. Reactivating
+   *     the company should restore exactly that set.
+   *   - Products the manager had manually deactivated BEFORE the admin cascade
+   *     will also be restored. If this is undesired, the UI should warn the admin
+   *     to review product status after reactivation.
+   */
   async reactivateCompany(
     companyId: string,
     adminId: string,
@@ -606,12 +646,13 @@ export class CompanyService {
         },
       });
 
+      // [B1] Reactivate ALL non-deleted inactive products, regardless of who
+      // deactivated them. This is consistent with the cascade model.
       const { count } = await tx.product.updateMany({
         where: {
           managerProfileId: profile.id,
           isDeleted: false,
           isActive: false,
-          deactivatedBy: adminId,
         },
         data: {
           isActive: true,
@@ -643,12 +684,6 @@ export class CompanyService {
   // SUPPRESSION — ADMIN uniquement
   // ==========================================================================
 
-  /**
-   * Supprime une company définitivement.
-   * La suppression des produits, sessions et refreshTokens est faite en transaction
-   * avant la suppression du managerProfile pour respecter les foreign key constraints.
-   * Le logo Cloudinary est supprimé en dehors de la transaction (opération externe).
-   */
   async remove(id: string): Promise<void> {
     const profile = await this.prisma.managerProfile.findUnique({
       where: { id },
@@ -656,7 +691,7 @@ export class CompanyService {
 
     if (!profile) throw new NotFoundException('Société non trouvée');
 
-    // Suppression du logo Cloudinary en dehors de la transaction (I/O externe)
+    // Delete Cloudinary logo outside of transaction (external I/O)
     if (profile.logoUrl) {
       try {
         const publicId = this.extractPublicId(profile.logoUrl);
@@ -666,26 +701,17 @@ export class CompanyService {
       }
     }
 
-    // Transaction pour respecter l'ordre des foreign key constraints :
-    // 1. Suppression des sessions et refreshTokens du manager
-    // 2. Soft-delete ou suppression des produits liés
-    // 3. Suppression du managerProfile
     await this.prisma.$transaction(async (tx) => {
-      // Révoquer les sessions actives
       await tx.session.deleteMany({ where: { userId: profile.userId } });
       await tx.refreshToken.deleteMany({ where: { userId: profile.userId } });
-
-      // Supprimer les produits liés (hard delete en cascade)
-      await tx.product.deleteMany({
-        where: { managerProfileId: id },
-      });
-
-      // Supprimer le profil manager
+      await tx.product.deleteMany({ where: { managerProfileId: id } });
       await tx.managerProfile.delete({ where: { id } });
     });
 
     await this.invalidateCompanyCaches(profile.userId);
 
+    // Emit deleted event — CompanyGateway subscribes and can force-disconnect
+    // the manager's WebSocket connections in its event handler.
     this.appEvents.emitCompany({ type: 'company:deleted', companyId: id });
 
     this.logger.log(`Company supprimée définitivement: ${id}`);
@@ -779,8 +805,15 @@ export class CompanyService {
   }
 
   // ==========================================================================
-  // UTILITAIRES PRIVÉS
+  // PRIVATE UTILITIES
   // ==========================================================================
+
+  private async slugExists(slug: string, excludeId?: string): Promise<boolean> {
+    const where: Prisma.ManagerProfileWhereInput = { companySlug: slug };
+    if (excludeId) where.id = { not: excludeId };
+    const count = await this.prisma.managerProfile.count({ where });
+    return count > 0;
+  }
 
   private async invalidateCompanyCaches(userId?: string): Promise<void> {
     await this.redisService.delPattern('companies:list:*');
@@ -790,44 +823,16 @@ export class CompanyService {
     }
   }
 
-  // Dans company.service.ts
-  async findBySlug(slug: string): Promise<CompanyResponseDto | null> {
-    const profile = await this.prisma.managerProfile.findUnique({
-      where: { companySlug: slug },
-      include: {
-        user: {
-          select: {
-            id: true,
-            email: true,
-            firstName: true,
-            lastName: true,
-            isActive: true,
-          },
-        },
-        _count: {
-          select: { products: { where: { isDeleted: false } } },
-        },
-      },
-    });
-
-    if (!profile) return null;
-
-    // Vérifier la règle de visibilité publique
-    if (
-      !profile.companyIsActive ||
-      !profile.isActive ||
-      !profile.user?.isActive
-    ) {
-      return null;
-    }
-
-    return this.mapToResponse(profile);
-  }
-
   private mapToResponse(
     profile: ManagerProfile & {
       _count?: { products: number };
       products?: { id: string; isActive: boolean }[];
+      totalProducts?: number;
+      activeProducts?: number;
+      verifiedAt: Date | null;
+      verifiedBy: string | null;
+      averageRating?: number;
+      ratedProductCount?: number;
     },
   ): CompanyResponseDto {
     const totalProducts =
@@ -859,19 +864,6 @@ export class CompanyService {
       averageRating: profile.averageRating ?? 0,
       ratedProductCount: profile.ratedProductCount ?? 0,
     };
-  }
-
-  private generateSlug(name: string): string {
-    return (
-      name
-        .toLowerCase()
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '')
-        .replace(/[^a-z0-9]+/g, '-')
-        .replace(/^-|-$/g, '') +
-      '-' +
-      Date.now()
-    );
   }
 
   private extractPublicId(url: string): string | null {

@@ -1,18 +1,16 @@
-// analytics.service.ts - Version compatible avec le schéma Prisma existant
-// (sans status, dueDate, proofUrl sur Commission)
-
-import {
-  Injectable,
-  Logger,
-  ForbiddenException,
-  NotFoundException,
-} from '@nestjs/common';
+import { Injectable, Logger, ForbiddenException, NotFoundException } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '@/database/prisma.service';
+import { NotificationsService } from '@/notifications/notifications.service';
+import { CompanyService } from '@/company/company.service';
+import { MailService } from '@/mail/mail.service';
+import { CurrentUser } from '@/interfaces/current-user.interface';
 import {
   PaymentStatus,
   CartStatus,
   NotificationStatus,
   Prisma,
+  UserRole,
 } from '@prisma/client';
 import { RedisService } from '@/cache/redis.service';
 import { QueueService } from '@/queue/queue.service';
@@ -150,7 +148,29 @@ export class AnalyticsService {
     private readonly prisma: PrismaService,
     private readonly redis: RedisService,
     private readonly queueService: QueueService,
+    private readonly notificationsService: NotificationsService,
+    private readonly companyService: CompanyService,
+    private readonly mailService: MailService,
+    private readonly configService: ConfigService,
   ) {}
+
+  /**
+   * Valider le périmètre : un MANAGER ne peut accéder qu'à ses propres données
+   * Cette validation est obligatoire pour respecter le workflow analytics strict
+   */
+  private validateManagerPerimetre(
+    requestedManagerId: string,
+    user: CurrentUser,
+  ): void {
+    if (
+      user.role === UserRole.MANAGER &&
+      user.managerProfileId !== requestedManagerId
+    ) {
+      throw new ForbiddenException(
+        'Vous ne pouvez accéder qu\'à vos propres données analytiques',
+      );
+    }
+  }
 
   /**
    * Obtenir les statistiques du tableau de bord avec cache optimisé
@@ -671,12 +691,16 @@ export class AnalyticsService {
 
   /**
    * Obtenir le dashboard complet pour un manager
-   * Filtre exclusivement sur les données du manager
+   * Filtre exclusivement sur les données du manager avec validation de périmètre
    */
   async getManagerDashboard(
     managerId: string,
+    user: CurrentUser,
     period?: { from: Date; to: Date },
   ): Promise<ManagerDashboardStats> {
+    // Valider que l'utilisateur courant a le droit d'accéder à ces données
+    this.validateManagerPerimetre(managerId, user);
+
     const manager = await this.prisma.managerProfile.findUnique({
       where: { id: managerId },
     });
@@ -1302,8 +1326,12 @@ export class AnalyticsService {
    */
   async getRevenueCalculation(
     managerId: string,
+    user: CurrentUser,
     period?: { from: Date; to: Date },
   ): Promise<RevenueCalculation> {
+    // Valider que l'utilisateur courant a le droit d'accéder à ces données
+    this.validateManagerPerimetre(managerId, user);
+
     const dateFilter = period
       ? {
           createdAt: {
@@ -1369,7 +1397,10 @@ export class AnalyticsService {
    */
   // Dans getAllCommissions, remplacer la partie problématique :
 
-  async getAllCommissions(managerId?: string): Promise<{
+  async getAllCommissions(
+    managerId?: string,
+    user?: CurrentUser,
+  ): Promise<{
     commissions: Array<{
       id: string;
       managerProfileId: string;
@@ -1387,6 +1418,11 @@ export class AnalyticsService {
       totalAmount: number;
     };
   }> {
+    // Valider le périmètre si l'utilisateur courant est un MANAGER
+    if (user && managerId) {
+      this.validateManagerPerimetre(managerId, user);
+    }
+
     const where: Prisma.CommissionWhereInput = {};
     if (managerId) where.managerProfileId = managerId;
 
@@ -1425,12 +1461,17 @@ export class AnalyticsService {
   }
   /**
    * Exporter les données du manager (PDF/CSV)
+   * Valide que l'utilisateur courant a le droit d'exporter ces données
    */
   async exportManagerData(
     managerId: string,
+    user: CurrentUser,
     format: 'PDF' | 'CSV',
     period?: { from: Date; to: Date },
   ): Promise<string> {
+    // Valider que l'utilisateur courant a le droit d'accéder à ces données
+    this.validateManagerPerimetre(managerId, user);
+
     const manager = await this.prisma.managerProfile.findUnique({
       where: { id: managerId },
     });
@@ -1456,5 +1497,247 @@ export class AnalyticsService {
 
     this.logger.log(`Job d'export créé pour le manager ${managerId}: ${jobId}`);
     return jobId;
+  }
+
+  /**
+   * Génère les commissions pour tous les managers actifs (Cron tous les 14 jours)
+   */
+  async generateCommissionsForAllManagers(): Promise<void> {
+    const now = new Date();
+    const fourteenDaysAgo = new Date(now.getTime() - 14 * 24 * 60 * 60 * 1000);
+
+    // Récupérer tous les managers actifs
+    const activeManagers = await this.prisma.managerProfile.findMany({
+      where: {
+        isActive: true,
+        companyIsActive: true,
+        user: { isActive: true },
+      },
+      include: {
+        user: {
+          select: {
+            id: true,
+            email: true,
+            firstName: true,
+            lastName: true,
+          },
+        },
+      },
+    });
+
+    for (const manager of activeManagers) {
+      await this.generateCommissionForManager(manager, fourteenDaysAgo, now);
+    }
+  }
+
+  /**
+   * Génère une commission pour un manager spécifique
+   */
+  private async generateCommissionForManager(
+    manager: any,
+    periodStart: Date,
+    periodEnd: Date,
+  ): Promise<void> {
+    const now = new Date();
+
+    // Calculer les ventes du manager sur la période
+    const salesResult = await this.prisma.orderItem.aggregate({
+      where: {
+        product: { managerProfileId: manager.id },
+        order: {
+          paymentStatus: 'PAID',
+          orderStatus: { not: 'CANCELLED' },
+          createdAt: {
+            gte: periodStart,
+            lte: periodEnd,
+          },
+        },
+      },
+      _sum: { unitPrice: true, quantity: true },
+      _count: { id: true },
+    });
+
+    const totalSales = salesResult._sum.unitPrice || 0;
+    const orderCount = salesResult._count.id;
+
+    // Ne créer une commission que si des ventes existent
+    if (totalSales === 0) {
+      return;
+    }
+
+    const commissionRate = manager.commissionRate || 10;
+    const commissionAmount =
+      Math.round(((totalSales * commissionRate) / 100) * 100) / 100;
+    const dueDate = new Date(now.getTime() + 14 * 24 * 60 * 60 * 1000);
+
+    // Créer la commission
+    const commission = await this.prisma.commission.create({
+      data: {
+        managerProfileId: manager.id,
+        periodStart,
+        periodEnd,
+        totalSales,
+        commissionRate,
+        commissionAmount,
+        orderCount,
+        dueDate,
+        status: 'PENDING',
+      },
+    });
+
+    // Envoyer notification au manager
+    await this.notificationsService.createSystemNotification(
+      manager.user.id,
+      'Nouvelle commission générée',
+      `Une commission de ${commissionAmount}€ a été générée pour la période du ${periodStart.toLocaleDateString()} au ${periodEnd.toLocaleDateString()}. Deadline de paiement: ${dueDate.toLocaleDateString()}.`,
+    );
+
+    // Envoyer email
+    await this.mailService.sendCommissionReminderEmail(
+      manager.user.email,
+      {
+        managerName: manager.user.firstName,
+        companyName: manager.companyName,
+        commissionAmount,
+        periodStart,
+        periodEnd,
+        dueDate,
+        reminderType: 'reminder_1',
+        daysOverdue: 0,
+        frontendUrl: this.configService.get<string>('FRONTEND_URL')!,
+      },
+    );
+
+    this.logger.log(
+      `Commission générée pour manager ${manager.id}: ${commissionAmount}€`,
+    );
+  }
+
+  /**
+   * Envoie les rappels progressifs pour les commissions en attente (Cron quotidien)
+   */
+  async sendCommissionReminders(): Promise<void> {
+    const now = new Date();
+
+    // Récupérer les commissions PENDING
+    const pendingCommissions = await this.prisma.commission.findMany({
+      where: { status: 'PENDING' },
+      include: {
+        managerProfile: {
+          include: {
+            user: {
+              select: {
+                id: true,
+                email: true,
+                firstName: true,
+                lastName: true,
+              },
+            },
+          },
+        },
+      },
+    });
+
+    for (const commission of pendingCommissions) {
+      await this.sendReminderForCommission(commission, now);
+    }
+  }
+
+  /**
+   * Envoie un rappel pour une commission spécifique selon les délais
+   */
+  private async sendReminderForCommission(
+    commission: any,
+    now: Date,
+  ): Promise<void> {
+    const daysSinceGeneration = Math.floor(
+      (now.getTime() - commission.createdAt.getTime()) / (24 * 60 * 60 * 1000),
+    );
+
+    let reminderType: string;
+    let message: string;
+    let shouldIncrementReminder = false;
+
+    if (daysSinceGeneration >= 14) {
+      // J+14: Suspension automatique
+      await this.prisma.commission.update({
+        where: { id: commission.id },
+        data: {
+          status: 'SUSPENDED',
+          suspendedAt: now,
+          suspendedBy: 'system',
+        },
+      });
+
+      await this.companyService.deactivateCompanyByManager(
+        commission.managerProfile.user.id,
+        `Suspension pour non-paiement de commission ${commission.commissionAmount}€`,
+      );
+
+      reminderType = 'suspension';
+      message = `Votre company a été suspendue pour non-paiement de la commission de ${commission.commissionAmount}€ (période: ${commission.periodStart.toLocaleDateString()} - ${commission.periodEnd.toLocaleDateString()}).`;
+    } else if (
+      daysSinceGeneration >= 10 &&
+      (commission.reminderCount || 0) < 3
+    ) {
+      // J+10: Avertissement urgent
+      reminderType = 'urgent';
+      message = ` URGENT: Votre commission de ${commission.commissionAmount}€ doit être payée avant le ${commission.dueDate.toLocaleDateString()} sous peine de suspension de votre company.`;
+      shouldIncrementReminder = true;
+    } else if (
+      daysSinceGeneration >= 7 &&
+      (commission.reminderCount || 0) < 2
+    ) {
+      // J+7: Deuxième rappel
+      reminderType = 'reminder_2';
+      message = `Rappel: Votre commission de ${commission.commissionAmount}€ doit être payée avant le ${commission.dueDate.toLocaleDateString()}.`;
+      shouldIncrementReminder = true;
+    } else if (
+      daysSinceGeneration >= 3 &&
+      (commission.reminderCount || 0) < 1
+    ) {
+      // J+3: Premier rappel
+      reminderType = 'reminder_1';
+      message = `Rappel: Une commission de ${commission.commissionAmount}€ vous est due pour la période du ${commission.periodStart.toLocaleDateString()} au ${commission.periodEnd.toLocaleDateString()}.`;
+      shouldIncrementReminder = true;
+    } else {
+      return; // Pas de rappel nécessaire
+    }
+
+    if (shouldIncrementReminder) {
+      await this.prisma.commission.update({
+        where: { id: commission.id },
+        data: {
+          reminderCount: { increment: 1 },
+          lastReminderAt: now,
+        },
+      });
+    }
+
+    // Envoyer notification
+    await this.notificationsService.createSystemNotification(
+      commission.managerProfile.user.id,
+      `Commission - ${reminderType}`,
+      message,
+    );
+
+    await this.mailService.sendCommissionReminderEmail(
+      commission.managerProfile.user.email,
+      {
+        managerName: commission.managerProfile.user.firstName,
+        companyName: commission.managerProfile.companyName,
+        commissionAmount: Number(commission.commissionAmount),
+        periodStart: commission.periodStart,
+        periodEnd: commission.periodEnd,
+        dueDate: commission.dueDate,
+        reminderType: reminderType as 'reminder_1' | 'reminder_2' | 'urgent' | 'suspension',
+        daysOverdue: daysSinceGeneration,
+        frontendUrl: this.configService.get<string>('FRONTEND_URL')!,
+      },
+    );
+
+    this.logger.log(
+      `Rappel ${reminderType} envoyé pour commission ${commission.id}`,
+    );
   }
 }

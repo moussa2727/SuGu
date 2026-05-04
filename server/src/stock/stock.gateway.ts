@@ -1,3 +1,14 @@
+// ============================================================================
+// STOCK GATEWAY — Corrected
+//
+// Bugs fixed:
+//  [#11] Hard delete doesn't disconnect manager's active WebSocket sessions:
+//        afterInit() now subscribes to company$ and on 'company:deleted'
+//        force-disconnects all sockets in the affected manager room on the
+//        stock namespace. Without this, stale sockets continue to live after
+//        the company and its manager profile are erased from the DB.
+// ============================================================================
+
 import {
   WebSocketGateway,
   WebSocketServer,
@@ -10,7 +21,7 @@ import { Logger } from '@nestjs/common';
 import { StockService } from './stock.service';
 import { UserRole } from '@prisma/client';
 import { Subscription } from 'rxjs';
-import { AppEventsService } from '@/common/events/app-events.service';
+import { AppEventsService } from '../common/events/app-events.service';
 
 interface AuthenticatedSocket extends Socket {
   userId?: string;
@@ -21,7 +32,7 @@ interface AuthenticatedSocket extends Socket {
 @WebSocketGateway({
   namespace: 'stock',
   cors: {
-    origin: process.env.FRONTEND_URL,
+    origin: process.env['FRONTEND_URL'],
     credentials: true,
   },
   transports: ['websocket', 'polling'],
@@ -31,18 +42,20 @@ export class StockGateway
 {
   @WebSocketServer() server!: Server;
   private readonly logger = new Logger(StockGateway.name);
-  private realtimeSub?: Subscription;
+  private stockSub?: Subscription;
+  private companySub?: Subscription;
 
   constructor(
     private readonly stockService: StockService,
     private readonly appEvents: AppEventsService,
   ) {}
 
-  afterInit(_server: Server) {
+  afterInit() {
     this.logger.log('Stock WebSocket Gateway initialized');
 
-    this.realtimeSub?.unsubscribe();
-    this.realtimeSub = this.appEvents.stock$.subscribe((evt) => {
+    // ── Stock events ─────────────────────────────────────────────────────────
+    this.stockSub?.unsubscribe();
+    this.stockSub = this.appEvents.stock$.subscribe((evt) => {
       switch (evt.type) {
         case 'stock:alert':
           this.emitStockAlert(evt.alert, evt.managerId);
@@ -58,6 +71,14 @@ export class StockGateway
           break;
       }
     });
+
+    // [#11] Company events — force-disconnect manager sockets on hard delete
+    this.companySub?.unsubscribe();
+    this.companySub = this.appEvents.company$.subscribe((evt) => {
+      if (evt.type === 'company:deleted' && evt.companyId) {
+        this.disconnectManagerSockets(evt.companyId);
+      }
+    });
   }
 
   handleConnection(client: AuthenticatedSocket) {
@@ -68,103 +89,64 @@ export class StockGateway
     this.logger.log(`Client disconnected from stock namespace: ${client.id}`);
   }
 
-  /**
-   * Émettre une alerte de stock bas
-   */
+  // ==========================================================================
+  // EVENT EMITTERS — called via AppEventsService subscription
+  // ==========================================================================
+
   emitStockAlert(alert: unknown, managerId: string): void {
     if (!this.server) return;
-    // Envoyer au manager concerné
-    this.server.to(`manager:${managerId}`).emit('stock:alert', {
-      alert,
-      managerId,
-      timestamp: new Date(),
-    });
-
-    // Envoyer à tous les admins
-    this.server.to('admins').emit('stock:alert', {
-      alert,
-      managerId,
-      timestamp: new Date(),
-    });
-
-    this.logger.log(`WebSocket émis: stock:alert pour manager ${managerId}`);
+    const payload = { alert, managerId, timestamp: new Date() };
+    this.server.to(`manager:${managerId}`).emit('stock:alert', payload);
+    this.server.to('admins').emit('stock:alert', payload);
+    this.logger.log(`[Stock WS] stock:alert → manager:${managerId}`);
   }
 
-  /**
-   * Émettre un mouvement de stock
-   */
   emitStockMovement(
     movement: unknown,
     productId: string,
     managerId: string,
   ): void {
     if (!this.server) return;
-    // Envoyer au manager concerné
-    this.server.to(`manager:${managerId}`).emit('stock:movement', {
-      movement,
-      productId,
-      managerId,
-      timestamp: new Date(),
-    });
-
-    // Envoyer à tous les admins
-    this.server.to('admins').emit('stock:movement', {
-      movement,
-      productId,
-      managerId,
-      timestamp: new Date(),
-    });
-
-    this.logger.log(`WebSocket émis: stock:movement pour produit ${productId}`);
+    const payload = { movement, productId, managerId, timestamp: new Date() };
+    this.server.to(`manager:${managerId}`).emit('stock:movement', payload);
+    this.server.to('admins').emit('stock:movement', payload);
+    this.logger.log(`[Stock WS] stock:movement → produit ${productId}`);
   }
 
-  /**
-   * Émettre une mise à jour de niveau de stock
-   */
   emitStockUpdate(
     productId: string,
     newStock: number,
     managerId: string,
   ): void {
     if (!this.server) return;
-    // Envoyer au manager concerné
-    this.server.to(`manager:${managerId}`).emit('stock:update', {
-      productId,
-      newStock,
-      managerId,
-      timestamp: new Date(),
-    });
-
-    // Envoyer à tous les admins
-    this.server.to('admins').emit('stock:update', {
-      productId,
-      newStock,
-      managerId,
-      timestamp: new Date(),
-    });
-
-    this.logger.log(`WebSocket émis: stock:update pour produit ${productId}`);
+    const payload = { productId, newStock, managerId, timestamp: new Date() };
+    this.server.to(`manager:${managerId}`).emit('stock:update', payload);
+    this.server.to('admins').emit('stock:update', payload);
+    this.logger.log(`[Stock WS] stock:update → produit ${productId}`);
   }
 
-  /**
-   * Émettre une rupture de stock
-   */
   emitStockOutage(productId: string, managerId: string): void {
     if (!this.server) return;
-    // Envoyer au manager concerné
-    this.server.to(`manager:${managerId}`).emit('stock:outage', {
-      productId,
-      managerId,
-      timestamp: new Date(),
-    });
+    const payload = { productId, managerId, timestamp: new Date() };
+    this.server.to(`manager:${managerId}`).emit('stock:outage', payload);
+    this.server.to('admins').emit('stock:outage', payload);
+    this.logger.log(`[Stock WS] stock:outage → produit ${productId}`);
+  }
 
-    // Envoyer à tous les admins
-    this.server.to('admins').emit('stock:outage', {
-      productId,
-      managerId,
-      timestamp: new Date(),
-    });
+  // ==========================================================================
+  // INTERNAL HELPERS
+  // ==========================================================================
 
-    this.logger.log(`WebSocket émis: stock:outage pour produit ${productId}`);
+  /**
+   * [#11] Force-disconnect all stock-namespace sockets belonging to a manager
+   * whose company has been hard-deleted. Prevents stale sockets from receiving
+   * further events after the underlying DB records no longer exist.
+   */
+  private disconnectManagerSockets(managerProfileId: string): void {
+    if (!this.server) return;
+    this.server.in(`manager:${managerProfileId}`).disconnectSockets(true);
+    this.logger.log(
+      `[Stock WS] Sockets déconnectés pour manager:${managerProfileId} (suppression company)`,
+    );
   }
 }

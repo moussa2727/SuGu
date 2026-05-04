@@ -6,7 +6,9 @@ export interface TestEmailTemplateData {
   fromEmail: string;
 }
 
-export const testEmailTemplate = (data: TestEmailTemplateData): string => `<!DOCTYPE html>
+export const testEmailTemplate = (
+  data: TestEmailTemplateData,
+): string => `<!DOCTYPE html>
 <html lang="fr">
 <head>
   <meta charset="UTF-8">

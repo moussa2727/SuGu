@@ -64,7 +64,7 @@ export class NotificationsService {
       data: {
         userId: createNotificationDto.userId,
         title: createNotificationDto.title,
-        message: createNotificationDto.content,
+        message: createNotificationDto.message,
         type: createNotificationDto.type,
         channel: NotificationChannel.EMAIL,
         status: NotificationStatus.PENDING,

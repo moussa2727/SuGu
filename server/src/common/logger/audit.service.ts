@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
-import { PrismaService } from '../../database/prisma.service';
+import { PrismaService } from '@/database/prisma.service';
 import { AuditAction, Prisma } from '@prisma/client';
+import { LoggerSanitizer } from '../utils/logger-sanitizer.util';
 
 @Injectable()
 export class AuditService {
@@ -11,43 +12,7 @@ export class AuditService {
       return data;
     }
 
-    const masked = { ...(data as Record<string, unknown>) };
-    const sensitiveFields = [
-      'email',
-      'password',
-      'firstName',
-      'lastName',
-      'prenom',
-      'nom',
-      'phone',
-    ];
-
-    sensitiveFields.forEach((field) => {
-      if (masked[field]) {
-        const value = masked[field];
-        if (typeof value === 'string') {
-          if (field === 'email') {
-            // Masquer email: user***@domain.com
-            const [local, domain] = value.split('@');
-            masked[field] = `${local.substring(0, 3)}***@${domain}`;
-          } else if (field === 'password') {
-            // Masquer mot de passe complètement
-            masked[field] = '***MASKED***';
-          } else if (field === 'phone') {
-            // Masquer téléphone: +33 *** ** ** **
-            masked[field] = value.replace(
-              /(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})/,
-              '$1 *** ** ** **',
-            );
-          } else {
-            // Masquer noms/prénoms: pre*** nom***
-            masked[field] = value.substring(0, 3) + '***';
-          }
-        }
-      }
-    });
-
-    return masked;
+    return LoggerSanitizer.sanitizeObject(data as Record<string, unknown>);
   }
 
   async logUserAction(

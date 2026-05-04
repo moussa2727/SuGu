@@ -153,7 +153,10 @@ export class AnalyticsGateway
   async getDashboardStats(@ConnectedSocket() client: AuthenticatedSocket) {
     const user = this.getUserFromSocket(client);
     if (user?.role === UserRole.MANAGER && user.managerProfileId) {
-      return this.analyticsService.getManagerDashboard(user.managerProfileId);
+      return this.analyticsService.getManagerDashboard(
+        user.managerProfileId,
+        user as any,
+      );
     }
     return this.analyticsService.getDashboardStats();
   }
@@ -199,7 +202,11 @@ export class AnalyticsGateway
         ? { from: new Date(payload.from), to: new Date(payload.to) }
         : undefined;
 
-    return this.analyticsService.getManagerDashboard(payload.managerId, period);
+    return this.analyticsService.getManagerDashboard(
+      payload.managerId,
+      user as any,
+      period,
+    );
   }
 
   // analytics.gateway.ts (extrait corrigé)
@@ -212,9 +219,9 @@ export class AnalyticsGateway
     try {
       const user = this.getUserFromSocket(client);
 
-      // Si c'est un manager, force son propre ID
+      // Si c'est un manager, force son propre ID (managerProfileId, pas user.id)
       const managerId =
-        user?.role === UserRole.MANAGER ? user.id : data.managerId;
+        user?.role === UserRole.MANAGER ? user.managerProfileId : data.managerId;
 
       if (!managerId) {
         throw new Error('Manager ID requis');
@@ -222,7 +229,7 @@ export class AnalyticsGateway
 
       // Correction : utiliser getAllCommissions au lieu de getManagerCommissions
       const commissions =
-        await this.analyticsService.getAllCommissions(managerId);
+        await this.analyticsService.getAllCommissions(managerId, user as any);
 
       return { success: true, data: commissions };
     } catch (error) {
@@ -239,10 +246,10 @@ export class AnalyticsGateway
     const user = this.getUserFromSocket(client);
 
     if (user?.role === UserRole.MANAGER) {
-      return this.analyticsService.getAllCommissions(user.managerProfileId);
+      return this.analyticsService.getAllCommissions(user.managerProfileId, user as any);
     }
 
-    return this.analyticsService.getAllCommissions(payload?.managerId);
+    return this.analyticsService.getAllCommissions(payload?.managerId, user as any);
   }
 
   @SubscribeMessage('ping')

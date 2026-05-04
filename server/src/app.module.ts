@@ -20,7 +20,7 @@ import { RolesGuard } from './common/guards/roles.guard';
 // Interceptors & Filters
 import { TransformInterceptor } from './common/interceptors/transform.interceptor';
 import { LoggingInterceptor } from './common/interceptors/logging.interceptor';
-import { PrismaExceptionFilter } from './common/filters/prisma-exception.filter';
+import { HttpExceptionFilter } from './common/filters/http-exception.filter';
 
 // Configuration
 import configuration from './config/configuration';
@@ -133,7 +133,7 @@ import { CommonModule } from './common/common.module';
     // ==================== FILTRES GLOBAUX ====================
     {
       provide: APP_FILTER,
-      useClass: PrismaExceptionFilter,
+      useClass: HttpExceptionFilter,
     },
 
     // ==================== SERVICES ====================

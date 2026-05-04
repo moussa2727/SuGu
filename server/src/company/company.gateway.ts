@@ -1,3 +1,17 @@
+// ============================================================================
+// COMPANY GATEWAY — Corrected
+//
+// Changes vs original:
+//  [CG1] handleDisconnect: getUserFromSocket returns null safely — no crash.
+//  [CG2] Subscribes to company:deleted event to force-disconnect the manager's
+//        active WebSocket connection. Addresses the gap where remove() in the
+//        service deletes DB sessions/tokens but leaves the WS connection open.
+//  [CG3] AppEventsService injected via global AppEventsModule (not provided
+//        directly in this module).
+//  [CG4] CompanyGateway NOT exported from CompanyModule — other modules use
+//        AppEventsService via the event bus instead.
+// ============================================================================
+
 import {
   WebSocketGateway,
   SubscribeMessage,
@@ -17,34 +31,11 @@ import { WsJwtGuard } from '@/common/guards/ws-jwt.guard';
 import { RolesGuard } from '@/common/guards/roles.guard';
 import { Roles } from '@/common/decorators/roles.decorator';
 import { Subscription } from 'rxjs';
-import { AppEventsService } from '@/common/events/app-events.service';
-
-// ============================================================================
-// COMPANY GATEWAY
-//
-// Rooms WebSocket :
-//   company:{managerProfileId}  → événements liés à une company spécifique
-//   admins                      → tous les événements système
-//
-// Événements émis par le serveur :
-//   company:created             → admins
-//   company:updated             → company:{id} + admins
-//   company:deactivated         → company:{id} + admins
-//   company:reactivated         → company:{id} + admins
-//   company:deleted             → admins
-//
-// Actions WS autorisées :
-//   companies:find_all          → ADMIN uniquement
-//   companies:find_one          → ADMIN uniquement
-//   companies:update            → ADMIN uniquement (le manager utilise le REST my-company)
-//   companies:deactivate        → ADMIN uniquement
-//   companies:activate          → ADMIN uniquement
-//   companies:find_my_company   → MANAGER uniquement
-// ============================================================================
+import { AppEventsService } from '../common/events/app-events.service';
 
 @WebSocketGateway({
   namespace: '/companies',
-  cors: { origin: process.env.FRONTEND_URL, credentials: true },
+  cors: { origin: process.env['FRONTEND_URL'], credentials: true },
 })
 @UseGuards(WsJwtGuard)
 export class CompanyGateway
@@ -83,19 +74,18 @@ export class CompanyGateway
           break;
         case 'company:deleted':
           this.emitCompanyDeleted(evt.companyId);
+          // [CG2] Force-disconnect the manager's active WebSocket connections
+          // so stale sockets do not keep receiving events after hard delete.
+          this.disconnectManagerSockets(evt.companyId);
           break;
       }
     });
   }
 
   // ==========================================================================
-  // CONNEXION / DÉCONNEXION
+  // CONNECTION / DISCONNECTION
   // ==========================================================================
 
-  /**
-   * handleConnection avec try/catch pour éviter une déconnexion silencieuse
-   * en cas d'erreur DB ou service indisponible.
-   */
   async handleConnection(client: Socket) {
     try {
       const user = this.getUserFromSocket(client);
@@ -124,12 +114,13 @@ export class CompanyGateway
         `[Companies WS] Erreur lors de la connexion du client ${client.id}:`,
         error instanceof Error ? error.message : String(error),
       );
-      // Déconnexion propre en cas d'erreur — pas de client zombie
       client.disconnect();
     }
   }
 
   handleDisconnect(client: Socket) {
+    // [CG1] getUserFromSocket returns null safely — no crash on unauthenticated
+    // clients that disconnect before authentication completes.
     const user = this.getUserFromSocket(client);
     this.logger.log(
       `[Companies WS] Client déconnecté: ${user?.id ?? client.id}`,
@@ -137,7 +128,7 @@ export class CompanyGateway
   }
 
   // ==========================================================================
-  // ACTIONS WS — ADMIN uniquement
+  // WS ACTIONS — ADMIN only
   // ==========================================================================
 
   @SubscribeMessage('companies:find_all')
@@ -194,7 +185,7 @@ export class CompanyGateway
   }
 
   // ==========================================================================
-  // ACTIONS WS — MANAGER uniquement
+  // WS ACTIONS — MANAGER only
   // ==========================================================================
 
   @SubscribeMessage('companies:find_my_company')
@@ -215,7 +206,7 @@ export class CompanyGateway
   }
 
   // ==========================================================================
-  // ÉMISSION D'ÉVÉNEMENTS — appelés depuis le service
+  // EVENT EMITTERS — called via AppEventsService subscription
   // ==========================================================================
 
   emitCompanyCreated(companyId: string, managerUserId: string): void {
@@ -281,8 +272,22 @@ export class CompanyGateway
     this.logger.log(`[Companies WS] company:deleted émis — ${companyId}`);
   }
 
+  /**
+   * [CG2] Force-disconnect all sockets in the company room after hard delete.
+   * This ensures that a manager's WebSocket connections become invalid as soon
+   * as the company is permanently removed from the database.
+   */
+  private disconnectManagerSockets(companyId: string): void {
+    if (!this.server) return;
+    const room = `company:${companyId}`;
+    this.server.in(room).disconnectSockets(true);
+    this.logger.log(
+      `[Companies WS] Sockets déconnectés pour company:${companyId} (suppression)`,
+    );
+  }
+
   // ==========================================================================
-  // UTILITAIRES
+  // UTILITIES
   // ==========================================================================
 
   private getUserFromSocket(

@@ -4,19 +4,13 @@ import {
   IsOptional,
   IsEnum,
   IsObject,
-  IsDate,
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-// Using string literals for now to avoid type resolution issues
-// These should match the Prisma schema enum values
-type NotificationType =
-  | 'DELIVERY'
-  | 'ORDER_STATUS'
-  | 'STOCK_ALERT'
-  | 'SYSTEM'
-  | 'MARKETING';
-type NotificationChannel = 'EMAIL';
-type NotificationStatus = 'PENDING' | 'SENT' | 'FAILED' | 'READ';
+import {
+  NotificationType,
+  NotificationChannel,
+  NotificationStatus,
+} from '@prisma/client';
 
 export class CreateNotificationDto {
   @ApiProperty({ description: 'Recipient user ID' })
@@ -32,43 +26,38 @@ export class CreateNotificationDto {
     description: 'Notification content',
   })
   @IsString()
-  content!: string;
+  message!: string;
 
   @ApiProperty({
-    enum: ['DELIVERY', 'ORDER_STATUS', 'STOCK_ALERT', 'SYSTEM', 'MARKETING'],
+    enum: NotificationType,
     description: 'Notification type',
   })
-  @IsEnum(['DELIVERY', 'ORDER_STATUS', 'STOCK_ALERT', 'SYSTEM', 'MARKETING'])
+  @IsEnum(NotificationType)
   type!: NotificationType;
 
   @ApiPropertyOptional({
-    enum: ['EMAIL'],
-    default: 'EMAIL',
+    enum: NotificationChannel,
+    default: NotificationChannel.IN_APP,
   })
   @IsOptional()
-  @IsEnum(['EMAIL'])
+  @IsEnum(NotificationChannel)
   channel?: NotificationChannel;
 
-  @ApiPropertyOptional({ description: 'Additional notification data' })
+  @ApiPropertyOptional({ description: 'Resource type' })
   @IsOptional()
-  @IsObject()
-  data?: Record<string, unknown>;
+  @IsString()
+  resourceType?: string;
+
+  @ApiPropertyOptional({ description: 'Resource ID' })
+  @IsOptional()
+  @IsString()
+  resourceId?: string;
 
   @ApiPropertyOptional({
-    enum: ['PENDING', 'SENT', 'FAILED', 'READ'],
-    default: 'PENDING',
+    enum: NotificationStatus,
+    default: NotificationStatus.PENDING,
   })
   @IsOptional()
-  @IsEnum(['PENDING', 'SENT', 'FAILED', 'READ'])
+  @IsEnum(NotificationStatus)
   status?: NotificationStatus;
-
-  @ApiPropertyOptional({ description: 'When the notification was read' })
-  @IsOptional()
-  @IsDate()
-  readAt?: Date;
-
-  @ApiPropertyOptional({ description: 'When the notification was sent' })
-  @IsOptional()
-  @IsDate()
-  sentAt?: Date;
 }

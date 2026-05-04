@@ -6,3 +6,4 @@ export * from './orders';
 export * from './reviews';
 export * from './admin';
 export * from './user';
+export * from './analytics';

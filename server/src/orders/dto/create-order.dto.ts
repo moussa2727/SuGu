@@ -77,6 +77,11 @@ export class CreateOrderDto {
   @Min(0)
   discount?: number;
 
+  @ApiPropertyOptional({ example: 'Commentaire de commande' })
+  @IsOptional()
+  @IsString()
+  notes?: string;
+
   @ApiPropertyOptional({
     example: 'PENDING',
     description: 'Statut de commande',

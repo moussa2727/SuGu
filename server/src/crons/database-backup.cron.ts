@@ -16,7 +16,9 @@ export class DatabaseBackupCron {
   constructor(private configService: ConfigService) {
     // Utiliser /data/backups pour Railway (volume persistant)
     // Ou fallback sur ./backups pour le développement local
-    this.backupPath = process.env.NODE_ENV ? '/data/backups' : './backups';
+    this.backupPath = process.env.NODE_ENV
+      ? '/data/backups'
+      : 'C:\\Users\\DELL\\Desktop\\PROJETS\\SuGu\\backups';
 
     this.createBackupDirectory();
   }

@@ -10,7 +10,9 @@ import {
 import { JwtAuthGuard } from '@/common/guards/jwt-auth.guard';
 import { RolesGuard } from '@/common/guards/roles.guard';
 import { Roles } from '@/common/decorators/roles.decorator';
+import { CurrentUser } from '@/common/decorators/current-user.decorator';
 import { UserRole } from '@prisma/client';
+import type { CurrentUser as CurrentUserType } from '@/interfaces/current-user.interface';
 import {
   AnalyticsService,
   DashboardStats,
@@ -85,6 +87,7 @@ export class AnalyticsController {
   })
   async getManagerDashboard(
     @Param('managerId') managerId: string,
+    @CurrentUser() user: CurrentUserType,
     @Query('from') from?: string,
     @Query('to') to?: string,
   ): Promise<ManagerDashboardStats> {
@@ -96,7 +99,7 @@ export class AnalyticsController {
           }
         : undefined;
 
-    return this.analyticsService.getManagerDashboard(managerId, period);
+    return this.analyticsService.getManagerDashboard(managerId, user, period);
   }
 
   @Get('manager/revenue/:managerId')
@@ -112,6 +115,7 @@ export class AnalyticsController {
   })
   async getRevenueCalculation(
     @Param('managerId') managerId: string,
+    @CurrentUser() user: CurrentUserType,
     @Query('from') from?: string,
     @Query('to') to?: string,
   ): Promise<RevenueCalculation> {
@@ -123,7 +127,7 @@ export class AnalyticsController {
           }
         : undefined;
 
-    return this.analyticsService.getRevenueCalculation(managerId, period);
+    return this.analyticsService.getRevenueCalculation(managerId, user, period);
   }
 
   @Post('manager/export/:managerId')
@@ -133,6 +137,7 @@ export class AnalyticsController {
   @ApiResponse({ status: 200, description: "ID du job d'export" })
   async exportManagerData(
     @Param('managerId') managerId: string,
+    @CurrentUser() user: CurrentUserType,
     @Query('format') format: 'PDF' | 'CSV',
     @Query('from') from?: string,
     @Query('to') to?: string,
@@ -147,6 +152,7 @@ export class AnalyticsController {
 
     const jobId = await this.analyticsService.exportManagerData(
       managerId,
+      user,
       format,
       period,
     );

@@ -85,10 +85,14 @@ export class CreateProductDto {
   @IsString()
   photoPublicId?: string;
 
-  @ApiProperty({ example: 50, description: 'Quantité en stock' })
+  @ApiPropertyOptional({
+    example: 50,
+    description: 'Quantité en stock (initialisé à 0 par défaut)',
+  })
+  @IsOptional()
   @IsNumber({}, { message: 'La quantité doit être un nombre' })
   @Min(0, { message: 'La quantité ne peut pas être négative' })
-  stockQuantity!: number;
+  stockQuantity?: number;
 
   @ApiPropertyOptional({ example: 5, description: "Seuil d'alerte stock bas" })
   @IsOptional()
@@ -101,28 +105,6 @@ export class CreateProductDto {
   @ValidateNested()
   @Type(() => DiscountDto)
   discount?: DiscountDto;
-
-  @ApiPropertyOptional({ example: 899.99, description: 'Prix promotionnel' })
-  @IsOptional()
-  @IsNumber()
-  @Min(0)
-  discountPrice?: number;
-
-  @ApiPropertyOptional({
-    example: '2024-12-31',
-    description: 'Date début promotion',
-  })
-  @IsOptional()
-  @IsString()
-  discountStart?: string;
-
-  @ApiPropertyOptional({
-    example: '2025-01-31',
-    description: 'Date fin promotion',
-  })
-  @IsOptional()
-  @IsString()
-  discountEnd?: string;
 
   @ApiProperty({
     example: 'cat-uuid',

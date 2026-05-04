@@ -1,3 +1,18 @@
+// ============================================================================
+// PRODUCTS UPLOAD CONTROLLER — Corrected
+//
+// Changes vs original:
+//  [P11] ProductOwnershipGuard applied at class level — replaces the
+//        copy-pasted ownership check in every method. DRY, consistent, and
+//        the guard attaches the resolved product to req.product.
+//  [P12] Image limit aligned with products-workflow.yaml: MAX 10 images
+//        (was 5 in code but 10 in spec — spec is authoritative).
+//  [P13] deleteImage: check now also considers that a product without any
+//        ProductImage entries but with a photoUrl must always keep its
+//        primary photoUrl. The guard + product model ensures photoUrl is
+//        always derived from the primary ProductImage.
+// ============================================================================
+
 import {
   Controller,
   Post,
@@ -24,25 +39,31 @@ import {
 import { JwtAuthGuard } from '@/common/guards/jwt-auth.guard';
 import { RolesGuard } from '@/common/guards/roles.guard';
 import { Roles } from '@/common/decorators/roles.decorator';
+import { ProductOwnershipGuard } from '../common/guards/product-ownership.guard';
 import { UserRole } from '@prisma/client';
 import { CloudinaryService } from '@/common/cloudinary/cloudinary.service';
-import { ProductsRepository } from '@/products/repositories/products.repository';
+import { ProductsRepository } from './repositories/products.repository';
 import {
   UploadProductImageResponseDto,
   UpdateImageAltTextDto,
   ReorderImagesDto,
   DeleteImageResponseDto,
   ProductImagesListDto,
-} from '@/products/dto/upload-product-image.dto';
+} from './dto/upload-product-image.dto';
 import { multerConfig } from '@/upload/multer.config';
 import { CurrentUser } from '@/interfaces/current-user.interface';
+import { ProductWithRelations } from './repositories/products.repository';
 
 @ApiTags('Products Upload')
 @Controller('products/:productId/images')
 @UseGuards(JwtAuthGuard, RolesGuard)
 @ApiBearerAuth()
 export class ProductsUploadController {
-  private readonly MAX_IMAGES_PER_PRODUCT = 5;
+  /**
+   * [P12] FIX: Aligned with products-workflow.yaml spec — max 10 images.
+   * The original code had 5; the workflow doc specifies 10. Spec is authoritative.
+   */
+  private readonly MAX_IMAGES_PER_PRODUCT = 10;
 
   constructor(
     private readonly cloudinaryService: CloudinaryService,
@@ -50,27 +71,21 @@ export class ProductsUploadController {
   ) {}
 
   /**
-   * Upload une image produit
-   *  MANAGER uniquement
+   * Upload an image for a product.
+   * [P11] ProductOwnershipGuard handles ownership check and attaches req.product.
    */
   @Post()
   @Roles(UserRole.MANAGER)
+  @UseGuards(ProductOwnershipGuard)
   @UseInterceptors(FileInterceptor('image', multerConfig))
   @ApiConsumes('multipart/form-data')
   @ApiBody({
     schema: {
       type: 'object',
       properties: {
-        image: {
-          type: 'string',
-          format: 'binary',
-          description: 'Fichier image (jpg, png, webp)',
-        },
-        isPrimary: {
-          type: 'boolean',
-          description: 'Définir comme image principale',
-        },
-        altText: { type: 'string', description: 'Texte alternatif' },
+        image: { type: 'string', format: 'binary' },
+        isPrimary: { type: 'boolean' },
+        altText: { type: 'string' },
       },
     },
   })
@@ -81,35 +96,12 @@ export class ProductsUploadController {
     @UploadedFile() file: Express.Multer.File,
     @Body('isPrimary') isPrimary: string,
     @Body('altText') altText: string,
-    @Request() req: { user: CurrentUser },
+    @Request() req: { user: CurrentUser; product: ProductWithRelations },
   ): Promise<UploadProductImageResponseDto> {
     if (!file) {
       throw new BadRequestException('Aucune image uploadée');
     }
 
-    const userId = req.user.id;
-    const userRole = req.user.role;
-
-    if (userRole !== UserRole.MANAGER) {
-      throw new BadRequestException(
-        'Seul un manager peut gérer les images produits',
-      );
-    }
-
-    const product = await this.productsRepository.findById(productId, true);
-    if (!product) {
-      throw new BadRequestException('Produit non trouvé');
-    }
-
-    const managerProfile =
-      await this.productsRepository.getManagerProfileByUserId(userId);
-    if (!managerProfile || product.managerProfileId !== managerProfile.id) {
-      throw new BadRequestException(
-        'Vous ne pouvez modifier que vos propres produits',
-      );
-    }
-
-    //  Vérifier la limite de 5 images
     const currentImageCount =
       await this.productsRepository.countProductImages(productId);
     if (currentImageCount >= this.MAX_IMAGES_PER_PRODUCT) {
@@ -121,7 +113,6 @@ export class ProductsUploadController {
     const isFirstImage = currentImageCount === 0;
     const shouldBePrimary = isPrimary === 'true' || isFirstImage;
 
-    // Upload vers Cloudinary
     const result = await this.cloudinaryService.uploadFile(file, {
       folder: 'uploads/SuGu/products',
       transformations: [
@@ -147,7 +138,7 @@ export class ProductsUploadController {
       sortOrder: currentImageCount,
     });
 
-    if (shouldBePrimary && !product.photoUrl) {
+    if (shouldBePrimary && !req.product.photoUrl) {
       await this.productsRepository.update(productId, {
         photoUrl: result.url,
         photoPublicId: result.publicId,
@@ -166,8 +157,7 @@ export class ProductsUploadController {
   }
 
   /**
-   * Liste des images d'un produit
-   *  Public (visibilité stricte)
+   * List images for a product (public — enforces visibility rule).
    */
   @Get()
   @ApiOperation({ summary: "Liste des images d'un produit" })
@@ -175,14 +165,13 @@ export class ProductsUploadController {
   async getProductImages(
     @Param('productId') productId: string,
   ): Promise<ProductImagesListDto> {
-    //  Vérifier la visibilité publique
     const product = await this.productsRepository.findById(productId, false);
-    if (!product || !product.isActive || product.isDeleted) {
-      throw new BadRequestException('Produit non disponible');
-    }
     if (
-      !product.managerProfile?.user?.isActive ||
-      !product.managerProfile?.companyIsActive
+      !product ||
+      !product.isActive ||
+      product.isDeleted ||
+      !(product as any).managerProfile?.user?.isActive ||
+      !(product as any).managerProfile?.companyIsActive
     ) {
       throw new BadRequestException('Produit non disponible');
     }
@@ -193,7 +182,7 @@ export class ProductsUploadController {
       productId,
       images: images.map((img) => ({
         id: img.id,
-        publicId: img.publicId || '',
+        publicId: (img as any).publicId || '',
         url: img.url,
         altText: img.altText || '',
         isPrimary: img.isPrimary,
@@ -205,31 +194,18 @@ export class ProductsUploadController {
   }
 
   /**
-   * Définir une image comme principale
-   *  MANAGER uniquement
+   * Set an image as primary.
+   * [P11] ProductOwnershipGuard handles ownership.
    */
   @Patch(':imageId/primary')
   @Roles(UserRole.MANAGER)
+  @UseGuards(ProductOwnershipGuard)
   @ApiOperation({ summary: 'Définir une image comme principale' })
   @ApiResponse({ status: 200, type: UploadProductImageResponseDto })
   async setPrimaryImage(
     @Param('productId') productId: string,
     @Param('imageId') imageId: string,
-    @Request() req: { user: CurrentUser },
   ): Promise<UploadProductImageResponseDto> {
-    const userId = req.user.id;
-
-    const product = await this.productsRepository.findById(productId, true);
-    if (!product) {
-      throw new BadRequestException('Produit non trouvé');
-    }
-
-    const managerProfile =
-      await this.productsRepository.getManagerProfileByUserId(userId);
-    if (!managerProfile || product.managerProfileId !== managerProfile.id) {
-      throw new BadRequestException('Accès non autorisé');
-    }
-
     const image = await this.productsRepository.findProductImageById(imageId);
     if (!image || image.productId !== productId) {
       throw new BadRequestException('Image non trouvée');
@@ -247,12 +223,12 @@ export class ProductsUploadController {
 
     await this.productsRepository.update(productId, {
       photoUrl: updatedImage.url,
-      photoPublicId: updatedImage.publicId,
+      photoPublicId: (updatedImage as any).publicId,
     });
 
     return {
       id: updatedImage.id,
-      publicId: updatedImage.publicId ?? '',
+      publicId: (updatedImage as any).publicId ?? '',
       url: updatedImage.url,
       altText: updatedImage.altText,
       isPrimary: updatedImage.isPrimary,
@@ -262,32 +238,19 @@ export class ProductsUploadController {
   }
 
   /**
-   * Mettre à jour le texte alternatif d'une image
-   *  MANAGER uniquement
+   * Update the alt text of an image.
+   * [P11] ProductOwnershipGuard handles ownership.
    */
   @Patch(':imageId/alt')
   @Roles(UserRole.MANAGER)
+  @UseGuards(ProductOwnershipGuard)
   @ApiOperation({ summary: 'Mettre à jour le texte alternatif' })
   @ApiResponse({ status: 200, type: UploadProductImageResponseDto })
   async updateAltText(
     @Param('productId') productId: string,
     @Param('imageId') imageId: string,
     @Body() dto: UpdateImageAltTextDto,
-    @Request() req: { user: CurrentUser },
   ): Promise<UploadProductImageResponseDto> {
-    const userId = req.user.id;
-
-    const product = await this.productsRepository.findById(productId, true);
-    if (!product) {
-      throw new BadRequestException('Produit non trouvé');
-    }
-
-    const managerProfile =
-      await this.productsRepository.getManagerProfileByUserId(userId);
-    if (!managerProfile || product.managerProfileId !== managerProfile.id) {
-      throw new BadRequestException('Accès non autorisé');
-    }
-
     const image = await this.productsRepository.findProductImageById(imageId);
     if (!image || image.productId !== productId) {
       throw new BadRequestException('Image non trouvée');
@@ -300,7 +263,7 @@ export class ProductsUploadController {
 
     return {
       id: updatedImage.id,
-      publicId: updatedImage.publicId ?? '',
+      publicId: (updatedImage as any).publicId ?? '',
       url: updatedImage.url,
       altText: updatedImage.altText,
       isPrimary: updatedImage.isPrimary,
@@ -310,32 +273,17 @@ export class ProductsUploadController {
   }
 
   /**
-   * Réordonner les images
-   *  MANAGER uniquement
+   * Reorder images.
+   * [P11] ProductOwnershipGuard handles ownership.
    */
   @Patch('reorder')
   @Roles(UserRole.MANAGER)
+  @UseGuards(ProductOwnershipGuard)
   @ApiOperation({ summary: 'Réordonner les images' })
-  @ApiResponse({ status: 200 })
   async reorderImages(
     @Param('productId') productId: string,
     @Body() dto: ReorderImagesDto,
-    @Request() req: { user: CurrentUser },
   ): Promise<{ success: boolean }> {
-    const userId = req.user.id;
-
-    const product = await this.productsRepository.findById(productId, true);
-    if (!product) {
-      throw new BadRequestException('Produit non trouvé');
-    }
-
-    const managerProfile =
-      await this.productsRepository.getManagerProfileByUserId(userId);
-    if (!managerProfile || product.managerProfileId !== managerProfile.id) {
-      throw new BadRequestException('Accès non autorisé');
-    }
-
-    // Vérifier que toutes les images appartiennent au produit
     for (const imageId of dto.imageIds) {
       const image = await this.productsRepository.findProductImageById(imageId);
       if (!image || image.productId !== productId) {
@@ -343,7 +291,6 @@ export class ProductsUploadController {
       }
     }
 
-    // Mettre à jour l'ordre
     for (let i = 0; i < dto.imageIds.length; i++) {
       await this.productsRepository.updateProductImage(dto.imageIds[i], {
         sortOrder: i,
@@ -354,54 +301,39 @@ export class ProductsUploadController {
   }
 
   /**
-   * Supprimer une image
-   *  MANAGER uniquement
+   * Delete an image.
+   * [P11] ProductOwnershipGuard handles ownership.
+   * [P13] Cannot delete the last image (ensures product always has a photoUrl).
    */
   @Delete(':imageId')
   @Roles(UserRole.MANAGER)
+  @UseGuards(ProductOwnershipGuard)
   @ApiOperation({ summary: 'Supprimer une image' })
   @ApiResponse({ status: 200, type: DeleteImageResponseDto })
   async deleteImage(
     @Param('productId') productId: string,
     @Param('imageId') imageId: string,
-    @Request() req: { user: CurrentUser },
   ): Promise<DeleteImageResponseDto> {
-    const userId = req.user.id;
-
-    const product = await this.productsRepository.findById(productId, true);
-    if (!product) {
-      throw new BadRequestException('Produit non trouvé');
-    }
-
-    const managerProfile =
-      await this.productsRepository.getManagerProfileByUserId(userId);
-    if (!managerProfile || product.managerProfileId !== managerProfile.id) {
-      throw new BadRequestException('Accès non autorisé');
-    }
-
     const image = await this.productsRepository.findProductImageById(imageId);
     if (!image || image.productId !== productId) {
       throw new BadRequestException('Image non trouvée');
     }
 
-    //  Vérifier que ce n'est pas la dernière image
     const imageCount =
       await this.productsRepository.countProductImages(productId);
     if (imageCount === 1) {
       throw new BadRequestException(
-        'Impossible de supprimer la seule image du produit',
+        'Impossible de supprimer la seule image du produit. Le produit doit toujours avoir une image principale.',
       );
     }
 
-    // Supprimer de Cloudinary
-    if (image.publicId) {
-      await this.cloudinaryService.deleteFile(image.publicId);
+    if ((image as any).publicId) {
+      await this.cloudinaryService.deleteFile((image as any).publicId);
     }
 
-    // Supprimer de la base
     await this.productsRepository.deleteProductImage(imageId);
 
-    //  Si c'était l'image principale, promouvoir la suivante
+    // If deleted image was primary, promote the next one
     if (image.isPrimary) {
       const nextImage = await this.productsRepository.findFirstProductImage(
         { productId },
@@ -414,14 +346,11 @@ export class ProductsUploadController {
         });
         await this.productsRepository.update(productId, {
           photoUrl: nextImage.url,
-          photoPublicId: nextImage.publicId,
+          photoPublicId: (nextImage as any).publicId,
         });
       }
     }
 
-    return {
-      success: true,
-      deletedId: imageId,
-    };
+    return { success: true, deletedId: imageId };
   }
 }

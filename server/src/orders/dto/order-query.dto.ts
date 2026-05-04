@@ -1,42 +1,78 @@
-import { IsOptional, IsUUID, IsEnum, IsInt, Min, Max } from 'class-validator';
-import { ApiPropertyOptional } from '@nestjs/swagger';
+import { ApiProperty } from '@nestjs/swagger';
 import { OrderStatus, PaymentStatus } from '@prisma/client';
 import { Type } from 'class-transformer';
+import {
+  IsDateString,
+  IsEnum,
+  IsInt,
+  IsOptional,
+  IsString,
+  Max,
+  Min,
+} from 'class-validator';
 
 export class OrderQueryDto {
-  @ApiPropertyOptional({ example: 1, description: 'Page number' })
   @IsOptional()
+  @Type(() => Number)
   @IsInt()
   @Min(1)
-  @Type(() => Number)
   page?: number = 1;
 
-  @ApiPropertyOptional({ example: 10, description: 'Items per page' })
   @IsOptional()
+  @Type(() => Number)
   @IsInt()
   @Min(1)
   @Max(100)
-  @Type(() => Number)
-  limit?: number = 10;
+  limit?: number = 20;
 
-  @ApiPropertyOptional({ example: 'uuid', description: 'Filter by client ID' })
-  @IsOptional()
-  @IsUUID()
-  clientId?: string;
-
-  @ApiPropertyOptional({
-    example: 'PENDING',
-    description: 'Filter by order status',
-  })
   @IsOptional()
   @IsEnum(OrderStatus)
-  orderStatus?: OrderStatus;
+  status?: OrderStatus;
 
-  @ApiPropertyOptional({
-    example: 'PENDING',
-    description: 'Filter by payment status',
-  })
   @IsOptional()
   @IsEnum(PaymentStatus)
   paymentStatus?: PaymentStatus;
+
+  @IsOptional()
+  @IsString()
+  clientId?: string;
+
+  @IsOptional()
+  @IsDateString()
+  dateFrom?: string;
+
+  @IsOptional()
+  @IsDateString()
+  dateTo?: string;
+
+  @IsOptional()
+  @IsEnum(['createdAt', 'totalAmount', 'updatedAt'])
+  sortBy?: 'createdAt' | 'totalAmount' | 'updatedAt' = 'createdAt';
+
+  @IsOptional()
+  @IsEnum(['asc', 'desc'])
+  sortOrder?: 'asc' | 'desc' = 'desc';
+}
+
+export class CommissionQueryDto {
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(90)
+  days?: number = 14;
+}
+
+export class CommissionSummaryDto {
+  @ApiProperty({ example: 14 })
+  days!: number;
+
+  @ApiProperty({ example: 1200.5 })
+  totalRevenue!: number;
+
+  @ApiProperty({ example: 12 })
+  itemCount!: number;
+
+  @ApiProperty({ example: '2024-01-01T00:00:00Z' })
+  since!: Date;
 }

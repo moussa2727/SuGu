@@ -28,6 +28,10 @@ import {
 } from './templates/orders';
 import { adminAlertSimpleTemplate } from './templates/admin';
 import { failedJobsSimpleTemplate } from './templates/admin';
+import {
+  commissionReminderTemplate,
+  CommissionReminderTemplateData,
+} from './templates/analytics';
 
 @Injectable()
 export class MailService {
@@ -246,6 +250,43 @@ export class MailService {
     });
   }
 
+  async sendStockAlertDigest(
+    to: string[],
+    alerts: Array<{
+      id: string;
+      productId: string;
+      productName: string;
+      reference?: string | null;
+      threshold: number;
+      currentStock: number;
+      createdAt: Date;
+    }>,
+    type: 'daily' | 'weekly',
+  ): Promise<void> {
+    if (alerts.length === 0) return;
+
+    const subject =
+      type === 'daily'
+        ? 'Résumé quotidien des alertes stock'
+        : 'Résumé hebdomadaire des alertes stock';
+    const products = alerts.map((alert) => ({
+      name: alert.productName,
+      reference: alert.reference,
+      stockQuantity: alert.currentStock,
+    }));
+
+    const html = stockAlertSummaryTemplate({
+      products,
+    });
+
+    await this.sendEmail({
+      to: to.join(','),
+      subject,
+      html,
+      priority: 'normal',
+    });
+  }
+
   // ==================== ADMIN ALERT EMAILS ====================
 
   async sendAdminAlert(
@@ -299,6 +340,35 @@ export class MailService {
       subject: `[CRITIQUE] ${data.totalFailed} jobs échoués - ${data.date}`,
       html,
       priority: 'high',
+    });
+  }
+
+  async sendCommissionReminderEmail(
+    to: string,
+    data: CommissionReminderTemplateData,
+  ): Promise<void> {
+    const html = commissionReminderTemplate(data);
+
+    const subject = (() => {
+      switch (data.reminderType) {
+        case 'reminder_1':
+          return `Rappel de commission - ${data.companyName}`;
+        case 'reminder_2':
+          return `Deuxième rappel de commission - ${data.companyName}`;
+        case 'urgent':
+          return `URGENT - Commission en retard - ${data.companyName}`;
+        case 'suspension':
+          return `SUSPENSION - Company désactivée - ${data.companyName}`;
+        default:
+          return `Commission - ${data.companyName}`;
+      }
+    })();
+
+    await this.sendEmail({
+      to,
+      subject,
+      html,
+      priority: data.reminderType === 'urgent' || data.reminderType === 'suspension' ? 'high' : 'normal',
     });
   }
 }

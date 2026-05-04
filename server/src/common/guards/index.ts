@@ -4,3 +4,6 @@ export * from './refresh-token.guard';
 export * from './roles.guard';
 export * from './throttle.guard';
 export * from './ws-jwt.guard';
+export * from './product-ownership.guard';
+export * from './self-deactivation.guard';
+export * from './cart-ownership.guard';

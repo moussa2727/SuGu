@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { Cron, CronExpression } from '@nestjs/schedule';
-import { CartService } from '../cart/cart.service';
+import { Cron } from '@nestjs/schedule';
+import { CartService } from '@/cart/cart.service';
 
 @Injectable()
 export class CartCron {

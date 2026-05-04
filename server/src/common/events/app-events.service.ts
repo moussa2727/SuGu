@@ -1,6 +1,16 @@
+/**
+ * AppEventsService — singleton in-process event bus.
+ *
+ * Products, company, stock, orders, reviews and categories mutations publish typed events
+ * here; the WebSocket gateways subscribe and forward them to the appropriate Socket.IO rooms.
+ *
+ * This service must be provided by AppEventsModule (@Global) and must never
+ * be provided again inside a feature module.
+ */
 import { Injectable } from '@nestjs/common';
 import { Observable, Subject } from 'rxjs';
 
+// ─── Products events ────────────────────────────────────────────────────────────
 export type ProductsRealtimeEvent =
   | { type: 'product:created'; product: unknown; managerUserId: string }
   | { type: 'product:updated'; product: unknown; managerUserId: string }
@@ -24,8 +34,79 @@ export type ProductsRealtimeEvent =
       threshold: number;
       managerUserId: string;
     }
-  | { type: 'products:bulk_deactivated'; managerUserId: string; productCount: number };
+  | {
+      type: 'products:bulk_deactivated';
+      managerUserId: string;
+      productCount: number;
+    };
 
+// ─── Company events ────────────────────────────────────────────────────────────
+export type CompanyRealtimeEvent =
+  | { type: 'company:updated'; companyId: string; managerUserId: string }
+  | {
+      type: 'company:deactivated';
+      companyId: string;
+      managerUserId: string;
+      deactivatedBy: string;
+      reason?: string;
+    }
+  | {
+      type: 'company:reactivated';
+      companyId: string;
+      managerUserId: string;
+      adminId: string;
+    }
+  | { type: 'company:deleted'; companyId: string };
+
+// ─── Stock events ────────────────────────────────────────────────────────────
+export type StockRealtimeEvent =
+  | { type: 'stock:alert'; alert: unknown; managerId: string }
+  | {
+      type: 'stock:movement';
+      movement: unknown;
+      productId: string;
+      managerId: string;
+    }
+  | {
+      type: 'stock:update';
+      productId: string;
+      newStock: number;
+      managerId: string;
+    }
+  | { type: 'stock:outage'; productId: string; managerId: string };
+
+// ─── Orders events ────────────────────────────────────────────────────────────
+export type OrdersRealtimeEvent =
+  | {
+      type: 'order:created';
+      order: unknown;
+      clientId: string;
+      managerProfileId: string;
+    }
+  | {
+      type: 'order:status_changed';
+      orderId: string;
+      oldStatus: string;
+      newStatus: string;
+      clientId: string;
+      managerProfileId: string;
+    }
+  | {
+      type: 'order:payment_updated';
+      orderId: string;
+      paymentStatus: string;
+      clientId: string;
+      managerProfileId: string;
+    }
+  | {
+      type: 'order:cancelled';
+      orderId: string;
+      clientId: string;
+      managerProfileId: string;
+      reason?: string;
+    };
+
+// ─── Reviews events ───────────────────────────────────────────────────────────
 export type ReviewsRealtimeEvent =
   | {
       type: 'review:created' | 'review:updated';
@@ -50,73 +131,56 @@ export type ReviewsRealtimeEvent =
       ratingData: { averageRating: number; ratedProductCount: number };
     };
 
-export type CompanyRealtimeEvent =
-  | { type: 'company:updated'; companyId: string; managerUserId: string }
-  | {
-      type: 'company:deactivated';
-      companyId: string;
-      managerUserId: string;
-      deactivatedBy: string;
-      reason?: string;
-    }
-  | {
-      type: 'company:reactivated';
-      companyId: string;
-      managerUserId: string;
-      adminId: string;
-    }
-  | { type: 'company:deleted'; companyId: string };
-
+// ─── Categories events ───────────────────────────────────────────────────────────
 export type CategoriesRealtimeEvent =
   | { type: 'category:created'; category: unknown; userId: string }
   | { type: 'category:updated'; category: unknown; userId: string }
   | { type: 'category:deleted'; categoryId: string; userId: string }
   | { type: 'tree:reordered'; tree: unknown[]; userId: string };
 
-export type StockRealtimeEvent =
-  | { type: 'stock:alert'; alert: unknown; managerId: string }
-  | {
-      type: 'stock:movement';
-      movement: unknown;
-      productId: string;
-      managerId: string;
-    }
-  | { type: 'stock:update'; productId: string; newStock: number; managerId: string }
-  | { type: 'stock:outage'; productId: string; managerId: string };
-
+// ─── Service ──────────────────────────────────────────────────────────────────
 @Injectable()
 export class AppEventsService {
-  private readonly productsSubject = new Subject<ProductsRealtimeEvent>();
-  private readonly reviewsSubject = new Subject<ReviewsRealtimeEvent>();
-  private readonly companySubject = new Subject<CompanyRealtimeEvent>();
-  private readonly categoriesSubject = new Subject<CategoriesRealtimeEvent>();
-  private readonly stockSubject = new Subject<StockRealtimeEvent>();
+  private readonly _products$ = new Subject<ProductsRealtimeEvent>();
+  private readonly _company$ = new Subject<CompanyRealtimeEvent>();
+  private readonly _stock$ = new Subject<StockRealtimeEvent>();
+  private readonly _orders$ = new Subject<OrdersRealtimeEvent>();
+  private readonly _reviews$ = new Subject<ReviewsRealtimeEvent>();
+  private readonly _categories$ = new Subject<CategoriesRealtimeEvent>();
 
   readonly products$: Observable<ProductsRealtimeEvent> =
-    this.productsSubject.asObservable();
-  readonly reviews$: Observable<ReviewsRealtimeEvent> =
-    this.reviewsSubject.asObservable();
+    this._products$.asObservable();
   readonly company$: Observable<CompanyRealtimeEvent> =
-    this.companySubject.asObservable();
+    this._company$.asObservable();
+  readonly stock$: Observable<StockRealtimeEvent> = this._stock$.asObservable();
+  readonly orders$: Observable<OrdersRealtimeEvent> =
+    this._orders$.asObservable();
+  readonly reviews$: Observable<ReviewsRealtimeEvent> =
+    this._reviews$.asObservable();
   readonly categories$: Observable<CategoriesRealtimeEvent> =
-    this.categoriesSubject.asObservable();
-  readonly stock$: Observable<StockRealtimeEvent> =
-    this.stockSubject.asObservable();
+    this._categories$.asObservable();
 
-  emitProducts(event: ProductsRealtimeEvent) {
-    this.productsSubject.next(event);
+  emitProducts(event: ProductsRealtimeEvent): void {
+    this._products$.next(event);
   }
-  emitReviews(event: ReviewsRealtimeEvent) {
-    this.reviewsSubject.next(event);
+
+  emitCompany(event: CompanyRealtimeEvent): void {
+    this._company$.next(event);
   }
-  emitCompany(event: CompanyRealtimeEvent) {
-    this.companySubject.next(event);
+
+  emitStock(event: StockRealtimeEvent): void {
+    this._stock$.next(event);
   }
-  emitCategories(event: CategoriesRealtimeEvent) {
-    this.categoriesSubject.next(event);
+
+  emitOrders(event: OrdersRealtimeEvent): void {
+    this._orders$.next(event);
   }
-  emitStock(event: StockRealtimeEvent) {
-    this.stockSubject.next(event);
+
+  emitReviews(event: ReviewsRealtimeEvent): void {
+    this._reviews$.next(event);
+  }
+
+  emitCategories(event: CategoriesRealtimeEvent): void {
+    this._categories$.next(event);
   }
 }
-

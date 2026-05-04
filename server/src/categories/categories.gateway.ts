@@ -63,24 +63,22 @@ export class CategoriesGateway
 
     // Brancher les événements métier (service) -> websocket (gateway)
     this.realtimeSub?.unsubscribe();
-    this.realtimeSub = this.appEvents.categories$.subscribe(
-      async (evt) => {
-        switch (evt.type) {
-          case 'category:created':
-            this.emitCategoryCreated(evt.category as Category, evt.userId);
-            break;
-          case 'category:updated':
-            this.emitCategoryUpdated(evt.category as Category, evt.userId);
-            break;
-          case 'category:deleted':
-            this.emitCategoryDeleted(evt.categoryId as string, evt.userId);
-            break;
-          case 'tree:reordered':
-            this.emitTreeReordered(evt.tree as unknown[], evt.userId);
-            break;
-        }
-      },
-    );
+    this.realtimeSub = this.appEvents.categories$.subscribe(async (evt) => {
+      switch (evt.type) {
+        case 'category:created':
+          this.emitCategoryCreated(evt.category as Category, evt.userId);
+          break;
+        case 'category:updated':
+          this.emitCategoryUpdated(evt.category as Category, evt.userId);
+          break;
+        case 'category:deleted':
+          this.emitCategoryDeleted(evt.categoryId, evt.userId);
+          break;
+        case 'tree:reordered':
+          this.emitTreeReordered(evt.tree, evt.userId);
+          break;
+      }
+    });
   }
 
   async handleConnection(client: AuthenticatedSocket) {

@@ -22,7 +22,6 @@ export class QueueRetryCron {
   private failedJobs: FailedJobRecord[] = [];
 
   constructor(
-    private readonly queueService: QueueService,
     private readonly mailService: MailService,
     @InjectQueue('email') private readonly emailQueue: Queue,
     @InjectQueue('notifications') private readonly notificationsQueue: Queue,
@@ -114,7 +113,7 @@ export class QueueRetryCron {
       this.logger.log('Nettoyage des jobs terminé');
     } catch (error) {
       this.logger.error(
-        `❌ Erreur nettoyage jobs: ${(error as Error).message}`,
+        `Erreur nettoyage jobs: ${(error as Error).message}`,
         (error as Error).stack,
       );
     }
@@ -134,7 +133,7 @@ export class QueueRetryCron {
     this.failedJobs.push(failedJob);
 
     this.logger.warn(
-      `📛 Job ${job.id} de ${queueName} déplacé vers DLQ après ${job.attemptsMade} tentatives`,
+      `Job ${job.id} de ${queueName} déplacé vers DLQ après ${job.attemptsMade} tentatives`,
     );
   }
 
@@ -143,7 +142,7 @@ export class QueueRetryCron {
    */
   @Cron('0 6 * * *')
   async sendDailyFailureAlert(): Promise<void> {
-    this.logger.log('🚨 Vérification des alertes jobs échoués (6h00)');
+    this.logger.log('Vérification des alertes jobs échoués (6h00)');
 
     const yesterday = new Date();
     yesterday.setDate(yesterday.getDate() - 1);

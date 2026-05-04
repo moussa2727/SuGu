@@ -6,20 +6,6 @@ import {
 } from '@nestjs/common';
 import { UserRole } from '@prisma/client';
 
-interface RequestWithUser {
-  user: {
-    role: UserRole;
-    id: string;
-  };
-  params: {
-    id?: string;
-    userId?: string;
-  };
-  route?: {
-    path?: string;
-  };
-}
-
 @Injectable()
 export class SelfDeactivationGuard implements CanActivate {
   canActivate(context: ExecutionContext): boolean {

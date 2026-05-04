@@ -9,8 +9,8 @@ export class OrdersCron {
   constructor(private readonly ordersService: OrdersService) {}
 
   @Cron(CronExpression.EVERY_30_MINUTES)
-  async runAutoCancelPendingOrders(): Promise<void> {
-    await this.ordersService.autoCancelPendingOrders();
-    this.logger.log('Cron orders: autoCancelPendingOrders executed');
+  async runAutoCancelExpiredOrders(): Promise<void> {
+    await this.ordersService.autoCancelExpiredOrders();
+    this.logger.log('Cron orders: autoCancelExpiredOrders executed');
   }
 }

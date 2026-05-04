@@ -1,3 +1,34 @@
+// ============================================================================
+// COMPANY CONTROLLER
+//
+// Route access:
+//
+// MANAGER only:
+//   POST   /companies                         → create company
+//   GET    /companies/my-company              → own company
+//   GET    /companies/my-company/stats        → own stats
+//   PATCH  /companies/my-company             → update own company
+//   PATCH  /companies/my-company/deactivate  → deactivate company (not account)
+//   POST   /companies/my-company/logo        → upload own logo
+//
+// ADMIN only:
+//   GET    /companies                         → list all companies
+//   GET    /companies/:id                     → company detail
+//   GET    /companies/:id/stats               → company stats
+//   PATCH  /companies/:id                     → update any company
+//   PATCH  /companies/:id/status              → isVerified only
+//   PATCH  /companies/:id/activate            → reactivate company + manager + products
+//   PATCH  /companies/:id/deactivate          → full cascade deactivation
+//   DELETE /companies/:id                     → hard delete
+//   POST   /companies/:id/logo               → upload any company logo
+//
+// PUBLIC:
+//   GET    /companies/slug/:slug              → public company page
+//
+// Note: SelfDeactivationGuard does NOT apply on deactivateMyCompany because the
+// manager is deactivating their COMPANY, not their own user account.
+// ============================================================================
+
 import {
   Controller,
   Get,
@@ -29,41 +60,13 @@ import {
   CompanyListResponseDto,
   CompanyStatsDto,
 } from './dto';
-import { JwtAuthGuard } from '@/common/guards/jwt-auth.guard';
-import { RolesGuard } from '@/common/guards/roles.guard';
-import { Roles } from '@/common/decorators/roles.decorator';
-import { CurrentUser } from '@/common/decorators/current-user.decorator';
+import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
+import { RolesGuard } from '../common/guards/roles.guard';
+import { Roles } from '../common/decorators/roles.decorator';
+import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { UserRole } from '@prisma/client';
-import type { CurrentUser as CurrentUserType } from '@/interfaces/current-user.interface';
-import { Public } from '@/common/decorators/public.decorator';
-
-// ============================================================================
-// COMPANY CONTROLLER
-//
-// Routes et accès :
-//
-// MANAGER uniquement :
-//   POST /companies                         → créer sa company
-//   GET  /companies/my-company              → sa propre company
-//   GET  /companies/my-company/stats        → ses statistiques
-//   PATCH /companies/my-company             → modifier sa company
-//   PATCH /companies/my-company/deactivate  → désactiver sa company (cascade produits, PAS son compte)
-//   POST /companies/my-company/logo         → uploader son logo
-//
-// ADMIN uniquement :
-//   GET  /companies                         → liste toutes les companies
-//   GET  /companies/:id                     → détail d'une company
-//   GET  /companies/:id/stats               → stats d'une company
-//   PATCH /companies/:id                    → modifier n'importe quelle company
-//   PATCH /companies/:id/status             → isVerified uniquement
-//   PATCH /companies/:id/activate           → réactiver company + manager + produits
-//   PATCH /companies/:id/deactivate         → désactiver company + manager + produits (cascade complète)
-//   DELETE /companies/:id                   → supprimer définitivement
-//   POST /companies/:id/logo                → uploader logo pour n'importe quelle company
-//
-// Note : SelfDeactivationGuard NE s'applique PAS sur deactivateMyCompany
-// car le manager désactive SA company, pas son propre compte utilisateur.
-// ============================================================================
+import type { CurrentUser as CurrentUserType } from '../interfaces/current-user.interface';
+import { Public } from '../common/decorators/public.decorator';
 
 @ApiTags('Companies')
 @Controller('companies')
@@ -73,10 +76,16 @@ export class CompanyController {
   constructor(private readonly companyService: CompanyService) {}
 
   // ==========================================================================
-  // ROUTES MANAGER — doivent être avant :id pour éviter conflits de routing
+  // PUBLIC ROUTES — must come before :id param routes to avoid conflicts
   // ==========================================================================
 
-  // company.controller.ts - AJOUTER
+  /**
+   * Public company lookup by slug.
+   * Visibility rule enforced in service: inactive companies return null → 404.
+   *
+   * NOTE: @Public() works only when JwtAuthGuard reads the IS_PUBLIC_KEY
+   * metadata and skips JWT verification for marked routes.
+   */
   @Public()
   @Get('slug/:slug')
   @ApiOperation({ summary: 'Récupérer une société par slug (public)' })
@@ -85,6 +94,10 @@ export class CompanyController {
     if (!profile) throw new NotFoundException('Société non trouvée');
     return profile;
   }
+
+  // ==========================================================================
+  // MANAGER ROUTES — must be before :id to avoid routing conflicts
+  // ==========================================================================
 
   @Post()
   @Roles(UserRole.MANAGER)
@@ -143,7 +156,7 @@ export class CompanyController {
   @Patch('my-company/deactivate')
   @Roles(UserRole.MANAGER)
   @UseGuards(RolesGuard)
-  // Pas de SelfDeactivationGuard ici — le manager désactive sa COMPANY, pas son compte utilisateur
+  // No SelfDeactivationGuard — manager deactivates their COMPANY, not their user account
   @ApiOperation({
     summary: 'Désactiver ma société et mes produits — MANAGER (compte intact)',
   })
@@ -177,7 +190,7 @@ export class CompanyController {
   }
 
   // ==========================================================================
-  // ROUTES ADMIN
+  // ADMIN ROUTES
   // ==========================================================================
 
   @Get()

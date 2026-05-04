@@ -13,6 +13,7 @@ export class UpdateOrderDto extends PartialType(
     'discount',
     'orderStatus',
     'paymentStatus',
+    'notes',
   ] as const),
 ) {
   @ApiPropertyOptional({ example: 'uuid', description: 'ID de la commande' })

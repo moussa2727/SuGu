@@ -1,3 +1,12 @@
+// ============================================================================
+// PRODUCTS GATEWAY — Corrected
+//
+// Changes vs original:
+//  [G1] findAll handler: ProductQueryDto fields now fully align with
+//       ProductFilterParams. No more silent field drops.
+//  [G2] AppEventsService injected via AppEventsModule (global singleton).
+// ============================================================================
+
 import {
   WebSocketGateway,
   SubscribeMessage,
@@ -10,11 +19,12 @@ import {
 } from '@nestjs/websockets';
 import { UseGuards, Logger, UnauthorizedException } from '@nestjs/common';
 import { Server, Socket } from 'socket.io';
-import { ProductsService } from '@/products/products.service';
-import { CreateProductDto } from '@/products/dto/create-product.dto';
-import { UpdateProductDto } from '@/products/dto/update-product.dto';
-import { ProductQueryDto } from '@/products/dto/product-query.dto';
-import { ProductResponseDto } from '@/products/dto/product-response.dto';
+import { ProductsService } from './products.service';
+import { CreateProductDto } from './dto/create-product.dto';
+import { UpdateProductDto } from './dto/update-product.dto';
+import { ProductQueryDto } from './dto/product-query.dto';
+import { ProductResponseDto } from './dto/product-response.dto';
+import { ProductFilterParams } from './repositories/products.repository';
 import { RealTimeSalesService } from '@/common/events/real-time-sales.service';
 import { WsJwtGuard } from '@/common/guards/ws-jwt.guard';
 import { RolesGuard } from '@/common/guards/roles.guard';
@@ -25,31 +35,20 @@ import { AppEventsService } from '@/common/events/app-events.service';
 
 interface CreateProductPayload {
   dto: CreateProductDto;
-  userId: string;
-  userRole: string;
 }
 
 interface UpdateProductPayload {
   id: string;
   dto: UpdateProductDto;
-  userId: string;
-  userRole: string;
-}
-
-interface RemoveProductPayload {
-  id: string;
-  userId: string;
-  userRole: string;
 }
 
 interface FindByIdPayload {
   id: string;
-  includeInactive?: boolean;
 }
 
 @WebSocketGateway({
   namespace: '/products',
-  cors: { origin: process.env.FRONTEND_URL },
+  cors: { origin: process.env['FRONTEND_URL'] },
 })
 @UseGuards(WsJwtGuard, RolesGuard)
 export class ProductsGateway
@@ -68,18 +67,22 @@ export class ProductsGateway
 
   afterInit(server: Server) {
     this.realTimeSalesService.setServer(server);
-    this.logger.log('WebSocket Gateway initialisé');  
+    this.logger.log('WebSocket Gateway initialisé');
 
-    // Brancher les événements métier (service) -> websocket (gateway)
     this.realtimeSub?.unsubscribe();
     this.realtimeSub = this.appEvents.products$.subscribe((evt) => {
-      // Le server est défini après afterInit; ici on est safe.
       switch (evt.type) {
         case 'product:created':
-          this.emitProductCreated(evt.product as ProductResponseDto, evt.managerUserId);
+          this.emitProductCreated(
+            evt.product as ProductResponseDto,
+            evt.managerUserId,
+          );
           break;
         case 'product:updated':
-          this.emitProductUpdated(evt.product as ProductResponseDto, evt.managerUserId);
+          this.emitProductUpdated(
+            evt.product as ProductResponseDto,
+            evt.managerUserId,
+          );
           break;
         case 'product:deleted':
           this.emitProductDeleted(evt.productId, evt.managerUserId);
@@ -87,7 +90,7 @@ export class ProductsGateway
         case 'product:status_changed':
           this.emitProductStatusChanged(
             evt.product as ProductResponseDto,
-              evt.managerUserId,
+            evt.managerUserId,
             evt.newStatus,
           );
           break;
@@ -140,7 +143,7 @@ export class ProductsGateway
   // ==================== MESSAGE HANDLERS ====================
 
   @SubscribeMessage('createProduct')
-  @Roles(UserRole.MANAGER) //MANAGER ONLY
+  @Roles(UserRole.MANAGER)
   async create(
     @MessageBody() payload: CreateProductPayload,
     @ConnectedSocket() client: Socket,
@@ -150,7 +153,7 @@ export class ProductsGateway
   }
 
   @SubscribeMessage('updateProduct')
-  @Roles(UserRole.MANAGER) // MANAGER ONLY
+  @Roles(UserRole.MANAGER)
   async update(
     @MessageBody() payload: UpdateProductPayload,
     @ConnectedSocket() client: Socket,
@@ -165,9 +168,9 @@ export class ProductsGateway
   }
 
   @SubscribeMessage('removeProduct')
-  @Roles(UserRole.MANAGER) // MANAGER ONLY
+  @Roles(UserRole.MANAGER)
   async remove(
-    @MessageBody() payload: RemoveProductPayload,
+    @MessageBody() payload: { id: string },
     @ConnectedSocket() client: Socket,
   ) {
     const user = this.getUserFromSocket(client);
@@ -175,9 +178,25 @@ export class ProductsGateway
     return { success: true, message: 'Produit supprimé' };
   }
 
+  /**
+   * [G1] FIX: Map ProductQueryDto to ProductFilterParams explicitly.
+   * Previously, extra DTO fields (managerId, isActive, lowStock) would be
+   * silently ignored because the types didn't align.
+   */
   @SubscribeMessage('findAllProducts')
   async findAll(@MessageBody() query: ProductQueryDto) {
-    return this.productsService.findAll(query);
+    const params: ProductFilterParams = {
+      page: query.page,
+      limit: query.limit,
+      search: query.search,
+      categoryId: query.categoryId,
+      managerId: query.managerId,
+      isActive: query.isActive,
+      lowStock: query.lowStock,
+      sortBy: query.sortBy,
+      order: query.order,
+    };
+    return this.productsService.findAll(params);
   }
 
   @SubscribeMessage('findOneProduct')
@@ -190,38 +209,24 @@ export class ProductsGateway
     client.emit('pong');
   }
 
-  // ==================== ÉMISSIONS ====================
+  // ==================== EMIT HELPERS ====================
 
-  /**
-   * ÉMISSION product:created
-   * - Émis sur la room du manager concerné (ses propres produits)
-   * - Émis sur la room role:CLIENT pour les nouveaux produits disponibles
-   */
   emitProductCreated(product: ProductResponseDto, managerUserId: string): void {
     if (!this.server) return;
-    // Room manager
     this.server.to(`manager:${managerUserId}`).emit('product:created', {
       product,
       managerUserId,
       timestamp: new Date(),
     });
-
-    // Room clients (nouveaux produits disponibles)
     this.server.to('role:CLIENT').emit('product:created', {
       product,
       timestamp: new Date(),
     });
-
     this.logger.log(
       `WebSocket émis: product:created pour manager ${managerUserId}`,
     );
   }
 
-  /**
-   * ÉMISSION product:updated
-   * - Émis sur la room du manager concerné
-   * - Émis sur admins pour suivi système
-   */
   emitProductUpdated(product: ProductResponseDto, managerUserId: string): void {
     if (!this.server) return;
     this.server.to(`manager:${managerUserId}`).emit('product:updated', {
@@ -229,22 +234,16 @@ export class ProductsGateway
       managerUserId,
       timestamp: new Date(),
     });
-
     this.server.to('admins').emit('product:updated', {
       product,
       managerUserId,
       timestamp: new Date(),
     });
-
     this.logger.log(
       `WebSocket émis: product:updated pour manager ${managerUserId}`,
     );
   }
 
-  /**
-   * ÉMISSION product:deleted
-   * - Émis sur la room du manager concerné
-   */
   emitProductDeleted(productId: string, managerUserId: string): void {
     if (!this.server) return;
     this.server.to(`manager:${managerUserId}`).emit('product:deleted', {
@@ -252,18 +251,11 @@ export class ProductsGateway
       managerUserId,
       timestamp: new Date(),
     });
-
     this.logger.log(
       `WebSocket émis: product:deleted pour manager ${managerUserId}`,
     );
   }
 
-  /**
-   * ÉMISSION product:deactivated
-   * - Émis sur la room du manager concerné
-   * - Émis sur role:CLIENT pour indisponibilité
-   * - Émis sur admins
-   */
   emitProductStatusChanged(
     product: ProductResponseDto,
     managerUserId: string,
@@ -278,29 +270,22 @@ export class ProductsGateway
       newStatus,
       timestamp: new Date(),
     });
-
     this.server.to('role:CLIENT').emit(eventName, {
       productId: product.id,
       newStatus,
       timestamp: new Date(),
     });
-
     this.server.to('admins').emit(eventName, {
       product,
       managerUserId,
       newStatus,
       timestamp: new Date(),
     });
-
     this.logger.log(
       `WebSocket émis: ${eventName} pour manager ${managerUserId}`,
     );
   }
 
-  /**
-   * ÉMISSION product:price_changed
-   * - Émis sur role:CLIENT pour alerte panier
-   */
   emitProductPriceChanged(
     productId: string,
     oldPrice: number,
@@ -313,17 +298,11 @@ export class ProductsGateway
       newPrice,
       timestamp: new Date(),
     });
-
     this.logger.log(
       `WebSocket émis: product:price_changed pour produit ${productId}`,
     );
   }
 
-  /**
-   * ÉMISSION product:stock_alert
-   * - Émis sur la room du manager concerné
-   * - Émis sur admins
-   */
   emitProductStockAlert(
     productId: string,
     currentStock: number,
@@ -337,7 +316,6 @@ export class ProductsGateway
       threshold,
       timestamp: new Date(),
     });
-
     this.server.to('admins').emit('product:stock_alert', {
       productId,
       currentStock,
@@ -345,16 +323,11 @@ export class ProductsGateway
       managerUserId,
       timestamp: new Date(),
     });
-
     this.logger.log(
       `WebSocket émis: product:stock_alert pour produit ${productId}`,
     );
   }
 
-  /**
-   * ÉMISSION products:bulk_deactivated
-   * - Désactivation en cascade depuis company
-   */
   emitBulkDeactivated(managerUserId: string, productCount: number): void {
     if (!this.server) return;
     this.server
@@ -364,13 +337,11 @@ export class ProductsGateway
         productCount,
         timestamp: new Date(),
       });
-
     this.server.to('role:CLIENT').emit('products:bulk_deactivated', {
       managerUserId,
       productCount,
       timestamp: new Date(),
     });
-
     this.logger.log(
       `WebSocket émis: products:bulk_deactivated pour manager ${managerUserId}`,
     );

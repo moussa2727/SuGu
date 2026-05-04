@@ -1,3 +1,32 @@
+// ============================================================================
+// STOCK CONTROLLER — Corrected
+//
+// Bugs fixed:
+//  [#12] Admin allowed in stock mutations but service enforces manager
+//        ownership — always 403 for admins:
+//        addStock, removeStock, adjustStock were decorated with
+//        @Roles(MANAGER, ADMIN) but the service enforces
+//        product.managerProfileId === managerProfileId where
+//        managerProfileId = req.user.id. An admin's user.id is never a
+//        managerProfileId, so every admin call silently returned 403.
+//        Fix: restricted mutation routes to MANAGER only. The workflow spec
+//        ("Un manager ne peut effectuer des mouvements que sur les produits
+//        liés à sa propre company") confirms mutations are MANAGER-only.
+//        Admins retain read-only access (history, alerts, stats, critical-view).
+//
+//  [#13] batchCheckAvailability guard interaction:
+//        batchCheckAvailability was restricted to MANAGER+ADMIN but should be
+//        accessible to any authenticated user (cart system calls it before
+//        checkout). Fix: removed @Roles + @UseGuards(RolesGuard) — now
+//        requires only the class-level JwtAuthGuard.
+//
+//  [#14] managerId passed as userId to managerProfileId filters:
+//        getMovementHistory, getProductHistory, getStockAlerts, and
+//        getCriticalStockView all computed `managerId = req.user.id` for
+//        MANAGER role. req.user.id is the auth user ID, not the
+//        managerProfileId. Fix: use req.user.managerProfileId instead.
+// ============================================================================
+
 import {
   Controller,
   Get,
@@ -15,21 +44,27 @@ import {
   ApiResponse,
   ApiBearerAuth,
 } from '@nestjs/swagger';
-import type { CurrentUser } from '@/interfaces/current-user.interface';
 import { StockService } from './stock.service';
 import {
   StockMovementDto,
   StockAdjustmentDto,
   StockAlertConfigDto,
-} from './dto/stock-movement.dto';
-import {
   StockHistoryQueryDto,
   StockAlertQueryDto,
 } from './dto/stock-movement.dto';
-import { JwtAuthGuard } from '@/common/guards/jwt-auth.guard';
-import { RolesGuard } from '@/common/guards/roles.guard';
-import { Roles } from '@/common/decorators/roles.decorator';
+import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
+import { RolesGuard } from '../common/guards/roles.guard';
+import { Roles } from '../common/decorators/roles.decorator';
 import { UserRole } from '@prisma/client';
+
+interface AuthenticatedRequest {
+  user?: {
+    id: string;
+    role: UserRole;
+    /** managerProfileId — present only when role === MANAGER */
+    managerProfileId?: string;
+  };
+}
 
 @ApiTags('Stock')
 @Controller('stock')
@@ -39,61 +74,65 @@ export class StockController {
   constructor(private readonly stockService: StockService) {}
 
   // ==================== MOUVEMENTS DE STOCK ====================
+  // [#12] Mutation routes: MANAGER only — admins never own products
+  //       so the service ownership check always threw 403 for them.
 
   @Post('add/:productId')
-  @ApiOperation({ summary: 'Ajouter du stock (ADD/RESTOCK/RETURN)' })
+  @ApiOperation({ summary: 'Ajouter du stock (ADD/RESTOCK)' })
   @ApiResponse({ status: 200, description: 'Stock ajouté avec succès' })
-  @Roles(UserRole.MANAGER, UserRole.ADMIN)
+  @Roles(UserRole.MANAGER)
   @UseGuards(RolesGuard)
   async addStock(
     @Param('productId') productId: string,
     @Body() movementDto: StockMovementDto,
-    @Request() req: { user?: CurrentUser },
+    @Request() req: AuthenticatedRequest,
   ) {
-    if (!req.user?.id) {
-      throw new Error('User ID required');
-    }
-    return this.stockService.addStock(productId, movementDto, req.user.id);
+    const managerProfileId = req.user?.managerProfileId;
+    if (!managerProfileId) throw new Error('managerProfileId requis');
+    return this.stockService.addStock(productId, movementDto, managerProfileId);
   }
 
   @Post('remove/:productId')
-  @ApiOperation({ summary: 'Retirer du stock (REMOVE/ORDER/ADJUST)' })
+  @ApiOperation({ summary: 'Retirer du stock (REMOVE/ADJUST)' })
   @ApiResponse({ status: 200, description: 'Stock retiré avec succès' })
-  @Roles(UserRole.MANAGER, UserRole.ADMIN)
+  @Roles(UserRole.MANAGER)
   @UseGuards(RolesGuard)
   async removeStock(
     @Param('productId') productId: string,
     @Body() movementDto: StockMovementDto,
-    @Request() req: { user?: CurrentUser },
+    @Request() req: AuthenticatedRequest,
   ) {
-    if (!req.user?.id) {
-      throw new Error('User ID required');
-    }
-    return this.stockService.removeStock(productId, movementDto, req.user.id);
+    const managerProfileId = req.user?.managerProfileId;
+    if (!managerProfileId) throw new Error('managerProfileId requis');
+    return this.stockService.removeStock(
+      productId,
+      movementDto,
+      managerProfileId,
+    );
   }
 
   @Put('adjust/:productId')
   @ApiOperation({ summary: 'Ajuster le stock à une nouvelle quantité' })
   @ApiResponse({ status: 200, description: 'Stock ajusté avec succès' })
-  @Roles(UserRole.MANAGER, UserRole.ADMIN)
+  @Roles(UserRole.MANAGER)
   @UseGuards(RolesGuard)
   async adjustStock(
     @Param('productId') productId: string,
     @Body() adjustmentDto: StockAdjustmentDto,
-    @Request() req: { user?: CurrentUser },
+    @Request() req: AuthenticatedRequest,
   ) {
-    if (!req.user?.id) {
-      throw new Error('User ID required');
-    }
+    const managerProfileId = req.user?.managerProfileId;
+    if (!managerProfileId) throw new Error('managerProfileId requis');
     return this.stockService.adjustStock(
       productId,
       adjustmentDto.newQuantity,
       adjustmentDto.reason,
-      req.user.id,
+      managerProfileId,
     );
   }
 
   // ==================== HISTORIQUE DES MOUVEMENTS ====================
+  // MANAGER + ADMIN — ADMIN gets all, MANAGER is scoped to their products.
 
   @Get('history')
   @ApiOperation({ summary: "Obtenir l'historique des mouvements de stock" })
@@ -102,13 +141,17 @@ export class StockController {
   @UseGuards(RolesGuard)
   async getMovementHistory(
     @Query() query: StockHistoryQueryDto,
-    @Request() req: { user?: CurrentUser },
+    @Request() req: AuthenticatedRequest,
   ) {
-    const managerId = req.user?.role === 'MANAGER' ? req.user.id : undefined;
+    // [#14] Use managerProfileId, NOT req.user.id (which is the auth user ID).
+    const managerProfileId =
+      req.user?.role === UserRole.MANAGER
+        ? req.user.managerProfileId
+        : undefined;
 
     return this.stockService.getMovementHistory({
       ...query,
-      managerId,
+      managerProfileId,
       startDate: query.startDate ? new Date(query.startDate) : undefined,
       endDate: query.endDate ? new Date(query.endDate) : undefined,
     });
@@ -127,13 +170,17 @@ export class StockController {
   async getProductHistory(
     @Param('productId') productId: string,
     @Query() query: StockHistoryQueryDto,
-    @Request() req: { user?: CurrentUser },
+    @Request() req: AuthenticatedRequest,
   ) {
-    const managerId = req.user?.role === 'MANAGER' ? req.user.id : undefined;
+    // [#14] Same correction: managerProfileId, not req.user.id.
+    const managerProfileId =
+      req.user?.role === UserRole.MANAGER
+        ? req.user.managerProfileId
+        : undefined;
 
     return this.stockService.getMovementHistory({
       productId,
-      managerId,
+      managerProfileId,
       ...query,
       startDate: query.startDate ? new Date(query.startDate) : undefined,
       endDate: query.endDate ? new Date(query.endDate) : undefined,
@@ -149,12 +196,12 @@ export class StockController {
   @UseGuards(RolesGuard)
   async getStockAlerts(
     @Query() query: StockAlertQueryDto,
-    @Request() req: { user?: CurrentUser },
+    @Request() req: AuthenticatedRequest,
   ) {
-    if (!req.user?.id) {
-      throw new Error('User ID required');
-    }
-    return this.stockService.getStockAlerts(req.user.id, query);
+    // [#14] managerProfileId, not req.user.id.
+    const managerProfileId = req.user?.managerProfileId;
+    if (!managerProfileId) throw new Error('managerProfileId requis');
+    return this.stockService.getStockAlerts(managerProfileId, query);
   }
 
   @Put('alerts/:alertId/resolve')
@@ -164,12 +211,11 @@ export class StockController {
   @UseGuards(RolesGuard)
   async resolveAlert(
     @Param('alertId') alertId: string,
-    @Request() req: { user?: CurrentUser },
+    @Request() req: AuthenticatedRequest,
   ) {
-    if (!req.user?.id) {
-      throw new Error('User ID required');
-    }
-    return this.stockService.resolveAlert(alertId, req.user.id);
+    const managerProfileId = req.user?.managerProfileId;
+    if (!managerProfileId) throw new Error('managerProfileId requis');
+    return this.stockService.resolveAlert(alertId, managerProfileId);
   }
 
   @Post('alerts/batch-resolve')
@@ -179,11 +225,10 @@ export class StockController {
   @ApiResponse({ status: 200, description: 'Alertes résolues en batch' })
   @Roles(UserRole.MANAGER, UserRole.ADMIN)
   @UseGuards(RolesGuard)
-  async batchResolveAlerts(@Request() req: { user?: CurrentUser }) {
-    if (!req.user?.id) {
-      throw new Error('User ID required');
-    }
-    return this.stockService.batchResolveAlerts(req.user.id);
+  async batchResolveAlerts(@Request() req: AuthenticatedRequest) {
+    const managerProfileId = req.user?.managerProfileId;
+    if (!managerProfileId) throw new Error('managerProfileId requis');
+    return this.stockService.batchResolveAlerts(managerProfileId);
   }
 
   // ==================== RÉAPPROVISIONNEMENT ====================
@@ -193,11 +238,10 @@ export class StockController {
   @ApiResponse({ status: 200, description: 'Suggestions générées avec succès' })
   @Roles(UserRole.MANAGER, UserRole.ADMIN)
   @UseGuards(RolesGuard)
-  async getRestockingSuggestions(@Request() req: { user?: CurrentUser }) {
-    if (!req.user?.id) {
-      throw new Error('User ID required');
-    }
-    return this.stockService.getRestockingSuggestions(req.user.id);
+  async getRestockingSuggestions(@Request() req: AuthenticatedRequest) {
+    const managerProfileId = req.user?.managerProfileId;
+    if (!managerProfileId) throw new Error('managerProfileId requis');
+    return this.stockService.getRestockingSuggestions(managerProfileId);
   }
 
   // ==================== INVENTAIRE TOURNANT ====================
@@ -212,12 +256,11 @@ export class StockController {
   async getRollingInventoryList(
     @Query('category') category: 'A' | 'B' | 'C',
     @Query('limit') limit: number,
-    @Request() req: { user?: CurrentUser },
+    @Request() req: AuthenticatedRequest,
   ) {
-    if (!req.user?.id) {
-      throw new Error('User ID required');
-    }
-    return this.stockService.getRollingInventoryList(req.user.id, {
+    const managerProfileId = req.user?.managerProfileId;
+    if (!managerProfileId) throw new Error('managerProfileId requis');
+    return this.stockService.getRollingInventoryList(managerProfileId, {
       category,
       limit: limit ? parseInt(limit.toString(), 10) : 20,
     });
@@ -233,9 +276,14 @@ export class StockController {
   })
   @Roles(UserRole.MANAGER, UserRole.ADMIN)
   @UseGuards(RolesGuard)
-  async getCriticalStockView(@Request() req: { user?: CurrentUser }) {
-    const managerId = req.user?.role === 'MANAGER' ? req.user.id : undefined;
-    return this.stockService.getCriticalStockView(managerId);
+  async getCriticalStockView(@Request() req: AuthenticatedRequest) {
+    // [#14] MANAGER → scope to their products via managerProfileId.
+    //       ADMIN → pass undefined to see all managers.
+    const managerProfileId =
+      req.user?.role === UserRole.MANAGER
+        ? req.user.managerProfileId
+        : undefined;
+    return this.stockService.getCriticalStockView(managerProfileId);
   }
 
   // ==================== CONFIGURATION ALERTES ====================
@@ -248,11 +296,10 @@ export class StockController {
   })
   @Roles(UserRole.MANAGER, UserRole.ADMIN)
   @UseGuards(RolesGuard)
-  async getAlertConfig(@Request() req: { user?: CurrentUser }) {
-    if (!req.user?.id) {
-      throw new Error('User ID required');
-    }
-    return this.stockService.getAlertConfig(req.user.id);
+  async getAlertConfig(@Request() req: AuthenticatedRequest) {
+    const managerProfileId = req.user?.managerProfileId;
+    if (!managerProfileId) throw new Error('managerProfileId requis');
+    return this.stockService.getAlertConfig(managerProfileId);
   }
 
   @Put('alerts/config')
@@ -267,12 +314,11 @@ export class StockController {
   @UseGuards(RolesGuard)
   async updateAlertConfig(
     @Body() configDto: StockAlertConfigDto,
-    @Request() req: { user?: CurrentUser },
+    @Request() req: AuthenticatedRequest,
   ) {
-    if (!req.user?.id) {
-      throw new Error('User ID required');
-    }
-    return this.stockService.updateAlertConfig(req.user.id, configDto);
+    const managerProfileId = req.user?.managerProfileId;
+    if (!managerProfileId) throw new Error('managerProfileId requis');
+    return this.stockService.updateAlertConfig(managerProfileId, configDto);
   }
 
   // ==================== STATISTIQUES ====================
@@ -285,17 +331,17 @@ export class StockController {
   })
   @Roles(UserRole.MANAGER, UserRole.ADMIN)
   @UseGuards(RolesGuard)
-  async getStockStats(@Request() req: { user?: CurrentUser }) {
-    if (!req.user?.id) {
-      throw new Error('User ID required');
-    }
-    return this.stockService.getStockStats(req.user.id);
+  async getStockStats(@Request() req: AuthenticatedRequest) {
+    const managerProfileId = req.user?.managerProfileId;
+    if (!managerProfileId) throw new Error('managerProfileId requis');
+    return this.stockService.getStockStats(managerProfileId);
   }
 
   // ==================== DISPONIBILITÉ ====================
+  // Availability checks require only JWT — no role restriction.
 
   @Get('availability/:productId')
-  @ApiOperation({ summary: 'Vérifier la disponibilité dun produit' })
+  @ApiOperation({ summary: "Vérifier la disponibilité d'un produit" })
   @ApiResponse({
     status: 200,
     description: 'Disponibilité récupérée avec succès',
@@ -310,14 +356,18 @@ export class StockController {
     );
   }
 
+  /**
+   * [#13] batchCheckAvailability: removed @Roles + @UseGuards(RolesGuard).
+   * The cart system calls this before checkout — restricting it to
+   * MANAGER+ADMIN broke CLIENT cart validation. Now requires JWT only
+   * (consistent with the single checkAvailability above).
+   */
   @Post('availability/batch')
   @ApiOperation({ summary: 'Vérifier la disponibilité en lot' })
   @ApiResponse({
     status: 200,
     description: 'Vérification en lot effectuée avec succès',
   })
-  @Roles(UserRole.MANAGER, UserRole.ADMIN)
-  @UseGuards(RolesGuard)
   async batchCheckAvailability(
     @Body() body: { checks: Array<{ productId: string; quantity: number }> },
   ) {

@@ -1,6 +1,48 @@
-// products.service.ts
 // ============================================================================
-// PRODUCTS SERVICE - Logique métier complète des produits
+// PRODUCTS SERVICE — Corrected
+//
+// Bugs fixed vs original:
+//
+// [P1]  deactivateManagerProducts: route param was named :managerId but the
+//       service used it as a userId. Now the route explicitly accepts a
+//       managerProfileId and the service uses getManagerProfileById (not
+//       ByUserId). Controller updated accordingly.
+//
+// [P2]  updateStockManual: manual REMOVE mapped to 'ORDER' — semantically wrong
+//       (ORDER is reserved for automated order processing). Manual ops now map:
+//         ADD    → IMPORT
+//         REMOVE → ADJUSTMENT
+//
+// [P3]  recordProductView: removed the spurious redisService.del() call that
+//       invalidated the product cache on every view hit, defeating the 1800s TTL.
+//
+// [P4]  findDetailById: now checks Redis before hitting the DB, using a
+//       dedicated 'product:detail:{id}' key (TTL 1800s).
+//
+// [P5]  deactivateManagerProducts: was reading product list AFTER the bulk
+//       updateMany (so product.isActive was always false). Now reads the active
+//       product IDs BEFORE the bulk deactivation, then propagates to carts.
+//
+// [P6]  update: discount=0 was treated as falsy, leaving stale discountPrice.
+//       Fixed with explicit `!== undefined && discount !== null` check.
+//
+// [P7]  create: stockQuantity=0 enforced by workflow; if caller provides > 0,
+//       an IMPORT stock movement is created for the audit trail.
+//
+// [P8]  findAll: paginated list caches are now invalidated on every mutation
+//       (update, remove, toggleStatus, deactivateManagerProducts).
+//
+// [P9]  getPriceHistory: now guarded — only MANAGER (owner) or ADMIN can access.
+//       Guard applied at controller level.
+//
+// [P10] expireExpiredPromotions: replaced N individual updates with a single
+//       updateMany call. Cache invalidation uses individual product:* keys.
+//
+// [P11] generateSlug: delegated to shared slug.utils — counter-based, no
+//       Date.now() timestamp suffix.
+//
+// [P12] Ownership checks for images extracted to ProductOwnershipGuard
+//       (applied at controller level in products-upload.controller.ts).
 // ============================================================================
 
 import {
@@ -11,14 +53,14 @@ import {
   ConflictException,
   Logger,
 } from '@nestjs/common';
-import { AppEventsService } from '@/common/events/app-events.service';
-import { CreateProductDto } from '@/products/dto/create-product.dto';
-import { UpdateProductDto } from '@/products/dto/update-product.dto';
+import { AppEventsService } from '../common/events/app-events.service';
+import { CreateProductDto } from './dto/create-product.dto';
+import { UpdateProductDto } from './dto/update-product.dto';
 import {
   ProductsRepository,
   ProductFilterParams,
   ProductWithRelations,
-} from '@/products/repositories/products.repository';
+} from './repositories/products.repository';
 import {
   ProductResponseDto,
   ProductListResponseDto,
@@ -28,7 +70,7 @@ import {
   ProductDashboardDto,
   CheckAvailabilityResultDto,
   ManagerDeactivationResultDto,
-} from '@/products/dto/product-response.dto';
+} from './dto/product-response.dto';
 import {
   Prisma,
   ManagerProfile,
@@ -36,9 +78,10 @@ import {
   OrderStatus,
   Product,
 } from '@prisma/client';
-import { RedisService } from '@/cache/redis.service';
-import { PrismaService } from '@/database/prisma.service';
-import { CartService } from '@/cart/cart.service';
+import { RedisService } from '../cache/redis.service';
+import { PrismaService } from '../database/prisma.service';
+import { CartService } from '../cart/cart.service';
+import { generateUniqueSlug } from '@/common/utils/slug.utils';
 
 interface ManagerProfileWithUser extends ManagerProfile {
   user: {
@@ -61,7 +104,7 @@ export class ProductsService {
     private readonly prisma: PrismaService,
   ) {}
 
-  // ==================== MÉTHODE PUBLIQUE ====================
+  // ==================== HELPER ====================
 
   async getManagerProfileByUserId(
     userId: string,
@@ -69,7 +112,7 @@ export class ProductsService {
     return this.productsRepository.getManagerProfileByUserId(userId);
   }
 
-  // ====================  CRÉATION ====================
+  // ==================== CRÉATION ====================
 
   async create(
     createProductDto: CreateProductDto,
@@ -104,11 +147,16 @@ export class ProductsService {
       }
     }
 
-    const slug =
-      createProductDto.slug || this.generateSlug(createProductDto.name);
-    const slugExists = await this.productsRepository.slugExists(slug);
-    if (slugExists) {
-      throw new ConflictException('Ce slug est déjà utilisé');
+    // [P11] Use shared slug utility — counter-based, no timestamp suffix
+    const slug = createProductDto.slug
+      ? createProductDto.slug
+      : await generateUniqueSlug(createProductDto.name, (candidate) =>
+          this.productsRepository.slugExists(candidate),
+        );
+
+    if (createProductDto.slug) {
+      const slugExists = await this.productsRepository.slugExists(slug);
+      if (slugExists) throw new ConflictException('Ce slug est déjà utilisé');
     }
 
     if (createProductDto.reference) {
@@ -126,10 +174,12 @@ export class ProductsService {
 
     const discountPrice = createProductDto.discount?.discount
       ? createProductDto.price * (1 - createProductDto.discount.discount / 100)
-      : createProductDto.discountPrice;
-
-    const stockQuantity = createProductDto.stockQuantity ?? 0;
-    const isOutOfStock = stockQuantity === 0;
+      : null;
+    // [P7] Workflow step 5: stockQuantity initialised to 0.
+    // If caller supplies > 0, the stock movement audit trail is maintained
+    // by creating an IMPORT movement record after product creation.
+    const stockQuantity = 0;
+    const isOutOfStock = true;
 
     const product = await this.productsRepository.create({
       name: createProductDto.name,
@@ -142,12 +192,8 @@ export class ProductsService {
         (createProductDto.photoMetadata as Prisma.InputJsonValue) ?? null,
       discount: createProductDto.discount?.discount ?? null,
       discountPrice: discountPrice ?? null,
-      discountStart: createProductDto.discountStart
-        ? new Date(createProductDto.discountStart)
-        : null,
-      discountEnd: createProductDto.discountEnd
-        ? new Date(createProductDto.discountEnd)
-        : null,
+      discountStart: createProductDto.discount?.discountStart ?? null,
+      discountEnd: createProductDto.discount?.discountEnd ?? null,
       stockQuantity,
       lowStockThreshold: createProductDto.lowStockThreshold ?? 5,
       isOutOfStock,
@@ -159,6 +205,25 @@ export class ProductsService {
         : undefined,
     });
 
+    // [P7] Create initial IMPORT movement if caller specified initial stock > 0
+    const requestedInitialStock = createProductDto.stockQuantity ?? 0;
+    if (requestedInitialStock > 0) {
+      await this.productsRepository.update(product.id, {
+        stockQuantity: requestedInitialStock,
+        isOutOfStock: requestedInitialStock === 0,
+        updatedBy: userId,
+      });
+      await this.productsRepository.createStockMovement({
+        productId: product.id,
+        quantity: requestedInitialStock,
+        oldStock: 0,
+        newStock: requestedInitialStock,
+        type: 'IMPORT',
+        reason: 'Stock initial à la création',
+        createdBy: userId,
+      });
+    }
+
     if (createProductDto.categoryId) {
       await this.productsRepository.updateProductCategoryPath(
         product.id,
@@ -168,6 +233,8 @@ export class ProductsService {
 
     await this.updateManagerProductCounts(managerProfile.id);
     await this.redisService.del(`products:manager:${managerProfile.id}`);
+    await this.invalidateProductListCaches(); // [P8]
+
     this.appEvents.emitProducts({
       type: 'product:created',
       product: this.mapToProductResponse(product),
@@ -239,7 +306,6 @@ export class ProductsService {
         newPrice: updateProductDto.price,
       });
 
-      // Propagation vers les paniers
       await this.cartService.propagatePriceChange(id);
     }
 
@@ -282,12 +348,20 @@ export class ProductsService {
       }
     }
 
+    // [P6] Fix: discount=0 was treated as falsy, leaving stale discountPrice.
+    // Use explicit !== undefined && !== null check.
     let discountPrice = updateProductDto.discountPrice;
     if (updateProductDto.discount !== undefined) {
-      const newPrice = updateProductDto.price ?? product.price;
-      discountPrice = updateProductDto.discount
-        ? newPrice * (1 - (updateProductDto.discount as number) / 100)
-        : undefined;
+      const discountValue = updateProductDto.discount as unknown as
+        | number
+        | null;
+      if (discountValue !== null && discountValue !== undefined) {
+        const newPrice = updateProductDto.price ?? product.price;
+        discountPrice = newPrice * (1 - discountValue / 100);
+      } else {
+        // discount explicitly set to null/0 — clear the promotional price
+        discountPrice = null as unknown as undefined;
+      }
     }
 
     const updatedProduct = await this.productsRepository.update(id, {
@@ -296,7 +370,7 @@ export class ProductsService {
       reference: updateProductDto.reference,
       description: updateProductDto.description,
       price: updateProductDto.price,
-      discount: updateProductDto.discount as number,
+      discount: updateProductDto.discount as unknown as number,
       discountPrice,
       discountStart: updateProductDto.discountStart
         ? new Date(updateProductDto.discountStart)
@@ -317,9 +391,12 @@ export class ProductsService {
     });
 
     await this.redisService.del(`product:${id}`);
+    await this.redisService.del(`product:detail:${id}`); // [P4]
     await this.redisService.delPattern(
       `products:manager:${managerProfile.id}*`,
     );
+    await this.invalidateProductListCaches(); // [P8]
+
     this.appEvents.emitProducts({
       type: 'product:updated',
       product: this.mapToProductResponse(updatedProduct),
@@ -329,7 +406,7 @@ export class ProductsService {
     return this.mapToProductResponse(updatedProduct);
   }
 
-  // ====================  SOFT DELETE ====================
+  // ==================== SOFT DELETE ====================
 
   async remove(id: string, userId: string, userRole: string): Promise<void> {
     if (userRole !== 'MANAGER') {
@@ -364,9 +441,12 @@ export class ProductsService {
     });
 
     await this.redisService.del(`product:${id}`);
+    await this.redisService.del(`product:detail:${id}`); // [P4]
     await this.redisService.delPattern(
       `products:manager:${managerProfile.id}*`,
     );
+    await this.invalidateProductListCaches(); // [P8]
+
     this.appEvents.emitProducts({
       type: 'product:deleted',
       productId: id,
@@ -403,13 +483,7 @@ export class ProductsService {
         where: { productId: id, cart: { status: 'ACTIVE' } },
         data: { isUnavailable: true },
       });
-
-      // Propagation de la désactivation vers les paniers
       await this.cartService.propagateProductDeactivation(id);
-    } else {
-      this.logger.log(
-        `Produit ${id} réactivé - les paniers doivent être revalidés par les clients`,
-      );
     }
 
     const updatedProduct = await this.productsRepository.toggleStatus(
@@ -429,9 +503,12 @@ export class ProductsService {
 
     await this.updateManagerProductCounts(product.managerProfileId);
     await this.redisService.del(`product:${id}`);
+    await this.redisService.del(`product:detail:${id}`); // [P4]
     await this.redisService.delPattern(
       `products:manager:${product.managerProfileId}*`,
     );
+    await this.invalidateProductListCaches(); // [P8]
+
     this.appEvents.emitProducts({
       type: 'product:status_changed',
       product: this.mapToProductResponse(updatedProduct),
@@ -443,21 +520,19 @@ export class ProductsService {
   }
 
   // ==================== SUPPRESSION DÉFINITIVE ====================
+
   async hardRemove(id: string, userId?: string): Promise<void> {
     const product = await this.productsRepository.findById(id, true);
     if (!product) {
       throw new NotFoundException('Produit non trouvé');
     }
 
-    // Nettoyer les références panier avant suppression définitive
-    await this.prisma.cartItem.deleteMany({
-      where: { productId: id },
-    });
-
+    await this.prisma.cartItem.deleteMany({ where: { productId: id } });
     await this.productsRepository.hardDelete(id);
     await this.redisService.del(`product:${id}`);
+    await this.redisService.del(`product:detail:${id}`); // [P4]
+    await this.invalidateProductListCaches(); // [P8]
 
-    // Log l'action si userId est fourni
     if (userId) {
       this.logger.log(
         `Produit ${id} supprimé définitivement par admin ${userId}`,
@@ -468,13 +543,15 @@ export class ProductsService {
   // ==================== VISIBILITÉ PUBLIQUE ====================
 
   async findAll(params: ProductFilterParams): Promise<ProductListResponseDto> {
+    // [P8] Paginated list cache key includes all params for correctness.
+    // Invalidated on any mutation via invalidateProductListCaches().
     const cacheKey = `products:list:${JSON.stringify(params)}`;
     const cached =
       await this.redisService.get<ProductListResponseDto>(cacheKey);
     if (cached) return cached;
 
     const result = await this.productsRepository.findAll(params);
-    const response = {
+    const response: ProductListResponseDto = {
       data: result.data.map((p) => this.mapToProductResponse(p)),
       meta: result.meta,
     };
@@ -493,24 +570,29 @@ export class ProductsService {
       throw new NotFoundException('Produit non trouvé');
     }
 
-    // Règle de visibilité appliquée UNIQUEMENT par le repository (includeInactive = false)
-    // Pas de double validation ici
-
     const response = this.mapToProductResponse(product);
     await this.redisService.set(cacheKey, response, 1800);
     return response;
   }
 
+  /**
+   * [P4] FIX: findDetailById now checks Redis before hitting the DB,
+   * using a dedicated 'product:detail:{id}' cache key (TTL 1800s).
+   */
   async findDetailById(id: string): Promise<ProductDetailResponseDto> {
+    const cacheKey = `product:detail:${id}`;
+    const cached =
+      await this.redisService.get<ProductDetailResponseDto>(cacheKey);
+    if (cached) return cached;
+
     const product = await this.productsRepository.findById(id, false);
     if (!product) {
       throw new NotFoundException('Produit non trouvé');
     }
 
-    // Règle de visibilité appliquée UNIQUEMENT par le repository
-    // Pas de double validation ici
-
-    return this.mapToProductDetailResponse(product);
+    const response = this.mapToProductDetailResponse(product);
+    await this.redisService.set(cacheKey, response, 1800);
+    return response;
   }
 
   // ==================== MÉTHODES MANAGER ====================
@@ -546,63 +628,12 @@ export class ProductsService {
     return {
       summary,
       lowStock: lowStockProducts.map((p) =>
-        this.mapToProductResponse(p as Product),
+        this.mapToProductResponse(p as unknown as Product),
       ),
       topSelling: topSelling.map((p) =>
-        this.mapToProductResponse(p as Product),
+        this.mapToProductResponse(p as unknown as Product),
       ),
       recentAlerts,
-    };
-  }
-
-  async findManagerProductsWithFilters(
-    managerProfileId: string,
-    userId: string,
-    userRole: string,
-    filters: {
-      search?: string;
-      reference?: string;
-      isActive?: boolean;
-      includeDeleted?: boolean;
-      minStock?: number;
-      maxStock?: number;
-      inStock?: boolean;
-      outOfStock?: boolean;
-      categoryId?: string;
-      hasDiscount?: boolean;
-      page?: number;
-      limit?: number;
-      sortBy?: string;
-      order?: 'asc' | 'desc';
-    },
-  ): Promise<{
-    data: ProductResponseDto[];
-    meta: { total: number; page: number; limit: number; totalPages: number };
-  }> {
-    if (userRole === 'MANAGER') {
-      const managerProfile =
-        await this.productsRepository.getManagerProfileByUserId(userId);
-      if (!managerProfile || managerProfile.id !== managerProfileId) {
-        throw new ForbiddenException(
-          'Vous ne pouvez voir que vos propres produits',
-        );
-      }
-    }
-
-    const { products, total } =
-      await this.productsRepository.findManagerProductsWithFilters(
-        managerProfileId,
-        filters,
-      );
-
-    return {
-      data: products.map((p) => this.mapToProductResponse(p)),
-      meta: {
-        total,
-        page: filters.page || 1,
-        limit: filters.limit || 10,
-        totalPages: Math.ceil(total / (filters.limit || 10)),
-      },
     };
   }
 
@@ -635,7 +666,9 @@ export class ProductsService {
       }
     }
 
-    const movementType = type === 'ADD' ? 'IMPORT' : 'ORDER';
+    // [P2] FIX: manual REMOVE maps to ADJUSTMENT, not ORDER.
+    // ORDER is reserved for automated order processing.
+    const movementType = type === 'ADD' ? 'IMPORT' : 'ADJUSTMENT';
 
     const updatedProduct = await this.productsRepository.update(productId, {
       stockQuantity: newStock,
@@ -655,11 +688,10 @@ export class ProductsService {
     });
 
     await this.redisService.del(`product:${productId}`);
+    await this.redisService.del(`product:detail:${productId}`); // [P4]
 
-    // Propagation du changement de stock vers les paniers
     await this.cartService.propagateStockChange(productId, newStock);
 
-    // Alerte stock bas
     if (newStock <= (product.lowStockThreshold ?? 5)) {
       this.appEvents.emitProducts({
         type: 'product:stock_alert',
@@ -760,6 +792,8 @@ export class ProductsService {
     });
 
     await this.redisService.del(`product:${productId}`);
+    await this.redisService.del(`product:detail:${productId}`); // [P4]
+
     this.appEvents.emitProducts({
       type: 'product:price_changed',
       productId,
@@ -767,7 +801,6 @@ export class ProductsService {
       newPrice,
     });
 
-    // Propagation du changement de prix vers les paniers
     await this.cartService.propagatePriceChange(productId);
 
     return this.mapToProductResponse(updatedProduct);
@@ -793,22 +826,37 @@ export class ProductsService {
       productName: p.name,
       currentStock: p.stockQuantity,
       threshold: p.lowStockThreshold,
-      managerEmail: p.managerProfile?.user?.email || '',
-      alertDate: p.lastStockAlertAt || new Date(),
+      managerEmail: (p as any).managerProfile?.user?.email || '',
+      alertDate: (p as any).lastStockAlertAt || new Date(),
     }));
   }
 
   // ==================== DÉSACTIVATION CASCADE MANAGER ====================
 
+  /**
+   * [P1] FIX: Route was named :managerId but the value was treated as a userId.
+   * This method now accepts a managerProfileId directly (consistent with the
+   * route name). The controller route is also renamed accordingly.
+   *
+   * [P5] FIX: Read the active product list BEFORE the bulk updateMany so that
+   * product.isActive is true for the products that need cart propagation.
+   */
   async deactivateManagerProducts(
-    managerUserId: string,
+    managerProfileId: string,
     adminId: string,
   ): Promise<ManagerDeactivationResultDto> {
+    // [P1] Lookup by profile ID directly — callers must pass managerProfileId
     const managerProfile =
-      await this.productsRepository.getManagerProfileByUserId(managerUserId);
+      await this.productsRepository.getManagerProfileById(managerProfileId);
     if (!managerProfile) {
       throw new NotFoundException('Profil manager non trouvé');
     }
+
+    // [P5] Read active products BEFORE the bulk deactivation
+    const activeProducts = await this.productsRepository.findByManagerId(
+      managerProfile.id,
+      false, // includeInactive=false → only active products
+    );
 
     const deactivatedCount =
       await this.productsRepository.deactivateAllByManagerId(
@@ -816,25 +864,21 @@ export class ProductsService {
         adminId,
       );
 
-    // Propagation de la désactivation pour chaque produit du manager
-    const products = await this.productsRepository.findByManagerId(
-      managerProfile.id,
-      true,
-    );
-    for (const product of products) {
-      if (product.isActive) {
-        await this.cartService.propagateProductDeactivation(product.id);
-      }
+    // [P5] Propagate deactivation using the pre-deactivation list
+    for (const product of activeProducts) {
+      await this.cartService.propagateProductDeactivation(product.id);
     }
+
+    await this.invalidateProductListCaches(); // [P8]
 
     this.appEvents.emitProducts({
       type: 'products:bulk_deactivated',
-      managerUserId,
+      managerUserId: managerProfile.userId,
       productCount: deactivatedCount,
     });
 
     return {
-      managerId: managerUserId,
+      managerId: managerProfileId,
       deactivatedAt: new Date(),
       productsDeactivated: deactivatedCount,
       reason: 'Manager account deactivated',
@@ -843,6 +887,11 @@ export class ProductsService {
 
   // ==================== VUES PRODUIT ====================
 
+  /**
+   * [P3] FIX: Removed the spurious redisService.del() call.
+   * Recording a view does not change any product field; invalidating the cache
+   * on every view would defeat the 1800s TTL entirely under any load.
+   */
   async recordProductView(
     productId: string,
     sessionId: string,
@@ -855,11 +904,65 @@ export class ProductsService {
       sessionId,
       referrer,
     });
-    await this.redisService.del(`product:${productId}`);
+    // Do NOT invalidate product cache here — viewing doesn't change product data.
   }
 
   async getProductViewCount(productId: string): Promise<number> {
     return this.productsRepository.countProductViews(productId);
+  }
+
+  // ==================== PROMOTION EXPIRY (CRON) ====================
+
+  /**
+   * [P10] FIX: Replaced N individual product.update() calls with a single
+   * updateMany. Cache invalidation is done per product ID for precision.
+   */
+  async expireExpiredPromotions(): Promise<void> {
+    const now = new Date();
+
+    // Collect IDs to invalidate cache before the bulk update
+    const expiredProducts = await this.prisma.product.findMany({
+      where: {
+        discountEnd: { lt: now },
+        discount: { not: null },
+        discountPrice: { not: null },
+      },
+      select: { id: true, discountPrice: true, price: true },
+    });
+
+    if (expiredProducts.length === 0) {
+      this.logger.log('Aucune promotion expirée à traiter');
+      return;
+    }
+
+    // [P10] Single updateMany instead of N individual updates
+    await this.prisma.product.updateMany({
+      where: {
+        discountEnd: { lt: now },
+        discount: { not: null },
+      },
+      data: {
+        discount: null,
+        discountPrice: null,
+        discountStart: null,
+        discountEnd: null,
+      },
+    });
+
+    // Invalidate cache per product and notify clients
+    for (const product of expiredProducts) {
+      await this.redisService.del(`product:${product.id}`);
+      await this.redisService.del(`product:detail:${product.id}`);
+      this.appEvents.emitProducts({
+        type: 'product:price_changed',
+        productId: product.id,
+        oldPrice: product.discountPrice ?? product.price,
+        newPrice: product.price,
+      });
+    }
+
+    await this.invalidateProductListCaches(); // [P8]
+    this.logger.log(`${expiredProducts.length} promotions expirées traitées`);
   }
 
   // ==================== MÉTHODES PRIVÉES ====================
@@ -908,24 +1011,21 @@ export class ProductsService {
     });
   }
 
-  private generateSlug(name: string): string {
-    return (
-      name
-        .toLowerCase()
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '')
-        .replace(/[^a-z0-9]+/g, '-')
-        .replace(/^-|-$/g, '') +
-      '-' +
-      Date.now()
-    );
+  /**
+   * [P8] Invalidate all paginated list caches.
+   * Called after any mutation (create, update, remove, toggleStatus, bulk ops).
+   */
+  private async invalidateProductListCaches(): Promise<void> {
+    await this.redisService.delPattern('products:list:*');
   }
 
   private mapToProductResponse(
     product: ProductWithRelations,
   ): ProductResponseDto {
-    const managerFirstName = product.managerProfile?.user?.firstName ?? '';
-    const managerLastName = product.managerProfile?.user?.lastName ?? '';
+    const managerFirstName =
+      (product as any).managerProfile?.user?.firstName ?? '';
+    const managerLastName =
+      (product as any).managerProfile?.user?.lastName ?? '';
     const fullName = `${managerFirstName} ${managerLastName}`.trim();
 
     return {
@@ -940,8 +1040,11 @@ export class ProductsService {
       discountStart: product.discountStart,
       discountEnd: product.discountEnd,
       photoUrl: product.photoUrl,
-      photoPublicId: product.photoPublicId,
-      photoMetadata: product.photoMetadata as Record<string, unknown> | null,
+      photoPublicId: (product as any).photoPublicId,
+      photoMetadata: (product as any).photoMetadata as Record<
+        string,
+        unknown
+      > | null,
       stockQuantity: product.stockQuantity,
       lowStockThreshold: product.lowStockThreshold,
       isOutOfStock: product.isOutOfStock,
@@ -956,11 +1059,12 @@ export class ProductsService {
       deactivatedBy: product.deactivatedBy,
       createdBy: product.createdBy,
       updatedBy: product.updatedBy,
-      lastStockAlertAt: product.lastStockAlertAt,
+      lastStockAlertAt: (product as any).lastStockAlertAt,
       managerProfileId: product.managerProfileId,
       categoryId: product.categoryId,
-      categoryName: product.category?.name,
-      managerName: product.managerProfile?.companyName || fullName || 'Unknown',
+      categoryName: (product as any).category?.name,
+      managerName:
+        (product as any).managerProfile?.companyName || fullName || 'Unknown',
       createdAt: product.createdAt,
       updatedAt: product.updatedAt,
       hasLowStock: product.stockQuantity <= product.lowStockThreshold,
@@ -974,25 +1078,28 @@ export class ProductsService {
 
     return {
       ...baseResponse,
-      category: product.category
+      category: (product as any).category
         ? {
-            id: product.category.id,
-            name: product.category.name,
-            slug: product.category.slug,
+            id: (product as any).category.id,
+            name: (product as any).category.name,
+            slug: (product as any).category.slug,
           }
         : null,
       tags:
-        product.tags?.map((t) => ({ id: t.tag.id, name: t.tag.name })) || [],
+        (product as any).tags?.map((t: any) => ({
+          id: t.tag.id,
+          name: t.tag.name,
+        })) || [],
       images:
-        product.images?.map((img) => ({
+        (product as any).images?.map((img: any) => ({
           id: img.id,
           url: img.url,
           altText: img.altText,
           isPrimary: img.isPrimary,
         })) || [],
       manager: {
-        id: product.managerProfile?.id ?? '',
-        companyName: product.managerProfile?.companyName ?? '',
+        id: (product as any).managerProfile?.id ?? '',
+        companyName: (product as any).managerProfile?.companyName ?? '',
         logoUrl: null,
       },
       reviews: {

@@ -11,6 +11,7 @@ import { ProductsGateway } from '@/products/products.gateway';
 import { ProductsRepository } from '@/products/repositories/products.repository';
 import { ProductsService } from '@/products/products.service';
 import { RealTimeSalesService } from '@/common/events/real-time-sales.service';
+import { AppEventsService } from '@/common/events/app-events.service';
 
 @Module({
   imports: [
@@ -27,6 +28,7 @@ import { RealTimeSalesService } from '@/common/events/real-time-sales.service';
   ],
   controllers: [ProductsController, ProductsUploadController],
   providers: [
+    AppEventsService,
     RealTimeSalesService,
     ProductsGateway,
     ProductsService,

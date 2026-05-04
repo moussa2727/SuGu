@@ -8,6 +8,9 @@ import { CartCron } from './cart.cron';
 import { StockCron } from './stock.cron';
 import { NotificationsCron } from './notifications.cron';
 import { OrdersCron } from './orders.cron';
+import { CommissionGenerationCron } from './commission-generation.cron';
+import { CommissionReminderCron } from './commission-reminder.cron';
+import { PromotionExpirationCron } from './promotion-expiration.cron';
 import { MailModule } from '../mail/mail.module';
 import { TokensModule } from '../tokens/tokens.module';
 import { PrismaModule } from '../database/prisma.module';
@@ -17,6 +20,8 @@ import { CacheModule } from '../cache/cache.module';
 import { CartModule } from '../cart/cart.module';
 import { StockModule } from '../stock/stock.module';
 import { OrdersModule } from '../orders/orders.module';
+import { AnalyticsModule } from '../analytics/analytics.module';
+import { ProductsModule } from '../products/products.module';
 
 @Module({
   imports: [
@@ -30,6 +35,8 @@ import { OrdersModule } from '../orders/orders.module';
     CartModule,
     StockModule,
     OrdersModule,
+    AnalyticsModule,
+    ProductsModule,
   ],
   providers: [
     SessionCleanupCron,
@@ -40,6 +47,9 @@ import { OrdersModule } from '../orders/orders.module';
     StockCron,
     NotificationsCron,
     OrdersCron,
+    CommissionGenerationCron,
+    CommissionReminderCron,
+    PromotionExpirationCron,
   ],
   exports: [
     SessionCleanupCron,
@@ -50,6 +60,9 @@ import { OrdersModule } from '../orders/orders.module';
     StockCron,
     NotificationsCron,
     OrdersCron,
+    CommissionGenerationCron,
+    CommissionReminderCron,
+    PromotionExpirationCron,
   ],
 })
 export class CronModule {}

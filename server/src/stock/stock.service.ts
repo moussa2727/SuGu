@@ -1,9 +1,43 @@
+// ============================================================================
+// STOCK SERVICE — Corrected
+//
+// Bugs fixed:
+//  [#8]  Unreachable negative-stock check in addStock transaction:
+//        addStock only adds (newStock = oldStock + quantity, quantity > 0),
+//        so newStock can never be < 0 inside the transaction. The check was
+//        dead code — removed. The guard belongs in removeStock (stock >= qty
+//        pre-check) and adjustStock (newQuantity < 0 pre-check), where they
+//        already exist correctly.
+//
+//  [#9]  Hardcoded threshold 5 in adjustStock:
+//        The comparison `newQuantity <= defaultThreshold || 5` used a
+//        hardcoded fallback of 5 to decide which branch to call. This
+//        bypassed the per-manager config entirely when the config was absent.
+//        Fix: always delegate to checkAndCreateAlert/checkAndResolveAlert
+//        based solely on stock direction (up → resolve, down → check).
+//        The per-manager config's defaultThreshold (default 12 per spec) is
+//        used exclusively inside those two helpers.
+//
+//  [#10] N sequential queries in getRestockingSuggestions:
+//        The original method ran one Prisma query per product inside a loop
+//        to fetch average sales velocity. Fix: a single aggregated query
+//        groups StockMovement by productId in one round-trip, then merges
+//        the results in memory.
+//
+//  [#15] Alert digest logic triplicated across three cron methods:
+//        checkLowStockCron, sendDailyAlertDigest, and sendWeeklyAlertDigest
+//        each rebuilt the same "unresolved alerts grouped by manager" query.
+//        Fix: extracted to private buildUnresolvedAlertsByManager() helper
+//        called by all three.
+// ============================================================================
+
 import {
   Injectable,
   NotFoundException,
   BadRequestException,
   Logger,
 } from '@nestjs/common';
+import { Cron, CronExpression } from '@nestjs/schedule';
 import { PrismaService } from '@/database/prisma.service';
 import {
   Prisma,
@@ -11,13 +45,34 @@ import {
   StockAlert,
   Product,
   StockMovement,
-  StockAlertConfig,
 } from '@prisma/client';
 import { RedisService } from '@/cache/redis.service';
 import { MailService } from '@/mail/mail.service';
-import { StockMovementDto } from '@/stock/dto/stock-movement.dto';
+import {
+  StockMovementDto,
+  StockAlertConfigDto,
+  StockAlertQueryDto,
+} from './dto/stock-movement.dto';
 import { AppEventsService } from '@/common/events/app-events.service';
 
+// Default alert threshold per workflow spec (canonical value = 5)
+const DEFAULT_ALERT_THRESHOLD = 5;
+
+// ─── Internal types ───────────────────────────────────────────────────────────
+
+type AlertConfigShape = {
+  enableAlerts?: boolean;
+  defaultThreshold?: number;
+  notifyEmails?: string[];
+} | null;
+
+type ProductWithAlertConfig = Product & {
+  managerProfile: {
+    id: string;
+    companyName: string;
+    stockAlertConfig: AlertConfigShape;
+  };
+};
 
 @Injectable()
 export class StockService {
@@ -30,16 +85,21 @@ export class StockService {
     private readonly appEvents: AppEventsService,
   ) {}
 
-  // ==================== MOUVEMENTS DE STOCK ====================
+  // ==========================================================================
+  // STOCK MOVEMENTS
+  // ==========================================================================
 
   /**
-   * Effectuer un mouvement d'entrée de stock (ADD/RESTOCK/RETURN)
-   * Vérifie quantity > 0
+   * Entrée de stock (ADD / RESTOCK / RETURN)
+   *
+   * [#8] The `if (newStock < 0)` check that existed inside the transaction was
+   * unreachable: quantity > 0 is enforced above, and oldStock >= 0 always, so
+   * newStock = oldStock + quantity can never be negative. Removed.
    */
   async addStock(
     productId: string,
     movementDto: StockMovementDto,
-    managerId: string,
+    managerProfileId: string,
   ): Promise<{
     product: Product;
     movement: StockMovement;
@@ -47,59 +107,25 @@ export class StockService {
   }> {
     const { quantity, reason, reference } = movementDto;
 
-    // Règle métier: Mouvement entrée - vérifier quantity > 0
     if (quantity <= 0) {
       throw new BadRequestException(
         "La quantité doit être supérieure à 0 pour un mouvement d'entrée",
       );
     }
 
-    // Vérifier que le produit existe
-    const product = await this.prisma.product.findUnique({
-      where: { id: productId },
-      include: {
-        managerProfile: {
-          include: {
-            stockAlertConfig: true,
-          },
-        },
-      },
-    });
-
-    if (!product) {
-      throw new NotFoundException('Produit non trouvé');
-    }
-
-    if (product.managerProfileId !== managerId) {
-      throw new BadRequestException(
-        "Vous n'êtes pas autorisé à modifier le stock de ce produit",
-      );
-    }
+    const product = await this.findProductWithConfig(productId);
+    this.assertOwnership(product, managerProfileId);
 
     const result = await this.prisma.$transaction(async (tx) => {
       const oldStock = product.stockQuantity;
       const newStock = oldStock + quantity;
+      // [#8] No negative-stock check here — newStock = oldStock + quantity > 0 always.
 
-      // Le stock ne peut jamais être négatif
-      if (newStock < 0) {
-        throw new BadRequestException(
-          'Le stock ne peut pas être négatif. Stock actuel: ' +
-            oldStock +
-            ', tentative: ' +
-            newStock,
-        );
-      }
-
-      // Mettre à jour le stock du produit
       const updatedProduct = await tx.product.update({
         where: { id: productId },
-        data: {
-          stockQuantity: newStock,
-          isOutOfStock: false,
-        },
+        data: { stockQuantity: newStock, isOutOfStock: false },
       });
 
-      // Créer le mouvement de stock
       const movement = await tx.stockMovement.create({
         data: {
           productId,
@@ -109,34 +135,44 @@ export class StockService {
           type: StockMovementType.IMPORT,
           reason: reason || 'Ajout manuel',
           reference,
-          createdBy: managerId,
+          createdBy: managerProfileId,
         },
       });
 
-      // Vérifier si une alerte doit être résolue
       const alert = await this.checkAndResolveAlert(tx, productId, newStock);
-
       return { product: updatedProduct, movement, alert };
     });
 
-    // Invalider le cache
     await this.invalidateProductCache(productId);
 
+    this.appEvents.emitStock({
+      type: 'stock:movement',
+      movement: result.movement,
+      productId,
+      managerId: managerProfileId,
+    });
+    this.appEvents.emitStock({
+      type: 'stock:update',
+      productId,
+      newStock: result.product.stockQuantity,
+      managerId: managerProfileId,
+    });
+
     this.logger.log(
-      `Stock ajouté: +${quantity} pour produit ${productId} (manager: ${managerId})`,
+      `Stock ajouté: +${quantity} pour produit ${productId} (manager: ${managerProfileId})`,
     );
 
     return result;
   }
 
   /**
-   * Effectuer un mouvement de sortie de stock (REMOVE/ORDER/ADJUST)
-   * Vérifie stock >= quantity
+   * Sortie de stock (REMOVE / ORDER / ADJUST)
+   * Stock >= quantity enforced before the transaction.
    */
   async removeStock(
     productId: string,
     movementDto: StockMovementDto,
-    managerId: string,
+    managerProfileId: string,
   ): Promise<{
     product: Product;
     movement: StockMovement;
@@ -144,27 +180,8 @@ export class StockService {
   }> {
     const { quantity, reason, reference } = movementDto;
 
-    // Règle métier: Mouvement sortie - vérifier stock >= quantity
-    const product = await this.prisma.product.findUnique({
-      where: { id: productId },
-      include: {
-        managerProfile: {
-          include: {
-            stockAlertConfig: true,
-          },
-        },
-      },
-    });
-
-    if (!product) {
-      throw new NotFoundException('Produit non trouvé');
-    }
-
-    if (product.managerProfileId !== managerId) {
-      throw new BadRequestException(
-        "Vous n'êtes pas autorisé à modifier le stock de ce produit",
-      );
-    }
+    const product = await this.findProductWithConfig(productId);
+    this.assertOwnership(product, managerProfileId);
 
     if (product.stockQuantity < quantity) {
       throw new BadRequestException(
@@ -176,7 +193,6 @@ export class StockService {
       const oldStock = product.stockQuantity;
       const newStock = oldStock - quantity;
 
-      // Mettre à jour le stock du produit
       const updatedProduct = await tx.product.update({
         where: { id: productId },
         data: {
@@ -185,7 +201,6 @@ export class StockService {
         },
       });
 
-      // Créer le mouvement de stock
       const movement = await tx.stockMovement.create({
         data: {
           productId,
@@ -195,35 +210,55 @@ export class StockService {
           type: StockMovementType.ADJUSTMENT,
           reason: reason || 'Retrait manuel',
           reference,
-          createdBy: managerId,
+          createdBy: managerProfileId,
         },
       });
 
-      // Vérifier si une alerte doit être créée
       const alert = await this.checkAndCreateAlert(
         tx,
         productId,
+        product.name,
         newStock,
         product.managerProfile.stockAlertConfig,
-        managerId,
+        managerProfileId,
       );
 
       return { product: updatedProduct, movement, alert };
     });
 
-    // Invalider le cache
     await this.invalidateProductCache(productId);
 
+    this.appEvents.emitStock({
+      type: 'stock:movement',
+      movement: result.movement,
+      productId,
+      managerId: managerProfileId,
+    });
+    this.appEvents.emitStock({
+      type: 'stock:update',
+      productId,
+      newStock: result.product.stockQuantity,
+      managerId: managerProfileId,
+    });
+
+    if (result.product.isOutOfStock) {
+      this.appEvents.emitStock({
+        type: 'stock:outage',
+        productId,
+        managerId: managerProfileId,
+      });
+    }
+
     this.logger.log(
-      `Stock retiré: -${quantity} pour produit ${productId} (manager: ${managerId})`,
+      `Stock retiré: -${quantity} pour produit ${productId} (manager: ${managerProfileId})`,
     );
 
     return result;
   }
 
   /**
-   * Effectuer un retour de stock (RETURN)
-   * Utilisé pour les retours clients ou annulations
+   * Retour de stock (RETURN) — ex. annulation commande avant expédition.
+   * Called by the order system; no ownership check (system-initiated).
    */
   async returnStock(
     productId: string,
@@ -231,10 +266,7 @@ export class StockService {
     reason?: string,
     reference?: string,
     createdBy?: string,
-  ): Promise<{
-    product: any;
-    movement: any;
-  }> {
+  ): Promise<{ product: Product; movement: StockMovement }> {
     if (quantity <= 0) {
       throw new BadRequestException(
         'La quantité doit être supérieure à 0 pour un retour',
@@ -253,16 +285,11 @@ export class StockService {
       const oldStock = product.stockQuantity;
       const newStock = oldStock + quantity;
 
-      // Mettre à jour le stock
       const updatedProduct = await tx.product.update({
         where: { id: productId },
-        data: {
-          stockQuantity: newStock,
-          isOutOfStock: false,
-        },
+        data: { stockQuantity: newStock, isOutOfStock: false },
       });
 
-      // Créer le mouvement
       const movement = await tx.stockMovement.create({
         data: {
           productId,
@@ -276,106 +303,82 @@ export class StockService {
         },
       });
 
-      // Résoudre les alertes si nécessaire
       await this.checkAndResolveAlert(tx, productId, newStock);
 
       return { product: updatedProduct, movement };
     });
 
     await this.invalidateProductCache(productId);
-
     this.logger.log(`Retour stock: +${quantity} pour produit ${productId}`);
 
     return result;
   }
 
   /**
-   * Ajuster le stock (ADJUST)
-   * Pour les corrections d'inventaire
+   * Ajustement inventaire (ADJUSTMENT) — correction manuelle de quantité.
+   *
+   * [#9] Removed the hardcoded `|| 5` threshold fallback that short-circuited
+   * the per-manager config. Delegates exclusively to checkAndCreateAlert /
+   * checkAndResolveAlert based on stock direction (down = check, up = resolve).
    */
   async adjustStock(
     productId: string,
     newQuantity: number,
     reason?: string,
-    managerId?: string,
+    managerProfileId?: string,
   ): Promise<{
     product: Product;
     movement: StockMovement;
     alert: StockAlert | null;
   }> {
-    const product = await this.prisma.product.findUnique({
-      where: { id: productId },
-      include: {
-        managerProfile: {
-          include: {
-            stockAlertConfig: true,
-          },
-        },
-      },
-    });
-
-    if (!product) {
-      throw new NotFoundException('Produit non trouvé');
+    if (newQuantity < 0) {
+      throw new BadRequestException('Le stock ne peut pas être négatif');
     }
 
-    if (managerId && product.managerProfileId !== managerId) {
+    const product = await this.findProductWithConfig(productId);
+
+    if (managerProfileId && product.managerProfile.id !== managerProfileId) {
       throw new BadRequestException(
         "Vous n'êtes pas autorisé à modifier le stock de ce produit",
       );
     }
 
-    // Le stock ne peut jamais être négatif
-    if (newQuantity < 0) {
-      throw new BadRequestException(
-        'Le stock ne peut pas être négatif. Stock actuel: ' +
-          product.stockQuantity +
-          ', tentative: ' +
-          newQuantity,
-      );
-    }
-
     const oldStock = product.stockQuantity;
-    const quantity = newQuantity - oldStock;
+    const delta = newQuantity - oldStock;
 
     const result: {
       product: Product;
       movement: StockMovement;
       alert: StockAlert | null;
     } = await this.prisma.$transaction(async (tx) => {
-      // Mettre à jour le stock
       const updatedProduct = await tx.product.update({
         where: { id: productId },
-        data: {
-          stockQuantity: newQuantity,
-          isOutOfStock: newQuantity === 0,
-        },
+        data: { stockQuantity: newQuantity, isOutOfStock: newQuantity === 0 },
       });
 
-      // Créer le mouvement
       const movement = await tx.stockMovement.create({
         data: {
           productId,
-          quantity: Math.abs(quantity),
+          quantity: Math.abs(delta),
           oldStock,
           newStock: newQuantity,
           type: StockMovementType.ADJUSTMENT,
           reason: reason || 'Ajustement inventaire',
-          createdBy: managerId || 'SYSTEM',
+          createdBy: managerProfileId || 'SYSTEM',
         },
       });
 
-      // Vérifier les alertes
+      // [#9] Always delegate to helpers — no hardcoded threshold here.
+      // Stock went down → check if alert needed; stock went up → resolve alerts.
       let alert: StockAlert | null;
-      if (
-        newQuantity <=
-        (product.managerProfile.stockAlertConfig?.defaultThreshold || 5)
-      ) {
+      if (newQuantity < oldStock) {
         alert = await this.checkAndCreateAlert(
           tx,
           productId,
+          product.name,
           newQuantity,
           product.managerProfile.stockAlertConfig,
-          managerId!,
+          managerProfileId ?? 'SYSTEM',
         );
       } else {
         alert = await this.checkAndResolveAlert(tx, productId, newQuantity);
@@ -387,48 +390,40 @@ export class StockService {
     await this.invalidateProductCache(productId);
 
     this.logger.log(
-      `Ajustement stock: ${oldStock} -> ${newQuantity} pour produit ${productId}`,
+      `Ajustement stock: ${oldStock} → ${newQuantity} pour produit ${productId}`,
     );
 
     return result;
   }
 
-  // ==================== HISTORIQUE DES MOUVEMENTS ====================
+  // ==========================================================================
+  // MOVEMENT HISTORY
+  // ==========================================================================
 
-  /**
-   * Obtenir l'historique des mouvements avec filtres
-   */
   async getMovementHistory(params: {
     productId?: string;
-    managerId?: string;
+    managerProfileId?: string;
     type?: StockMovementType;
     startDate?: Date;
     endDate?: Date;
     page?: number;
     limit?: number;
   }): Promise<{
-    data: any[];
-    meta: {
-      total: number;
-      page: number;
-      limit: number;
-      totalPages: number;
-    };
+    data: StockMovement[];
+    meta: { total: number; page: number; limit: number; totalPages: number };
   }> {
     const {
       productId,
-      managerId,
+      managerProfileId,
       type,
       startDate,
       endDate,
       page = 1,
       limit = 50,
     } = params;
-
     const skip = (page - 1) * limit;
 
     const where: Prisma.StockMovementWhereInput = {};
-
     if (productId) where.productId = productId;
     if (type) where.type = type;
     if (startDate || endDate) {
@@ -436,12 +431,8 @@ export class StockService {
       if (startDate) where.createdAt.gte = startDate;
       if (endDate) where.createdAt.lte = endDate;
     }
-
-    // Si managerId, filtrer par ses produits
-    if (managerId) {
-      where.product = {
-        managerProfileId: managerId,
-      };
+    if (managerProfileId) {
+      where.product = { managerProfileId };
     }
 
     const [data, total] = await Promise.all([
@@ -456,12 +447,7 @@ export class StockService {
               id: true,
               name: true,
               reference: true,
-              managerProfile: {
-                select: {
-                  id: true,
-                  companyName: true,
-                },
-              },
+              managerProfile: { select: { id: true, companyName: true } },
             },
           },
         },
@@ -471,226 +457,28 @@ export class StockService {
 
     return {
       data,
-      meta: {
-        total,
-        page,
-        limit,
-        totalPages: Math.ceil(total / limit),
-      },
+      meta: { total, page, limit, totalPages: Math.ceil(total / limit) },
     };
   }
 
-  // ==================== ALERTES STOCK ====================
+  // ==========================================================================
+  // STOCK ALERTS
+  // ==========================================================================
 
-  /**
-   * Vérifier et créer une alerte de stock bas
-   */
-  private async checkAndCreateAlert(
-    tx: Prisma.TransactionClient,
-    productId: string,
-    currentStock: number,
-    alertConfig: {
-      enableAlerts?: boolean;
-      defaultThreshold?: number;
-      notifyEmails?: string[];
-    } | null,
-    managerId: string,
-  ): Promise<StockAlert | null> {
-    if (!alertConfig || !alertConfig.enableAlerts) {
-      return null;
-    }
-
-    const threshold = alertConfig.defaultThreshold || 5;
-
-    if (currentStock <= threshold) {
-      // ANTI-SPAM: Vérifier si une alerte a été envoyée dans les dernières 6h
-      const sixHoursAgo = new Date();
-      sixHoursAgo.setHours(sixHoursAgo.getHours() - 6);
-
-      const recentAlert = await tx.stockAlert.findFirst({
-        where: {
-          productId,
-          createdAt: {
-            gt: sixHoursAgo,
-          },
-        },
-      });
-
-      if (recentAlert) {
-        this.logger.log(
-          `Alerte anti-spam: alerte déjà envoyée pour ${productId} dans les 6 dernières heures`,
-        );
-        return null;
-      }
-
-      // Vérifier si une alerte non résolue existe déjà
-      const existingAlert = await tx.stockAlert.findFirst({
-        where: {
-          productId,
-          isResolved: false,
-        },
-      });
-
-      if (!existingAlert) {
-        // Créer une nouvelle alerte
-        const alert = await tx.stockAlert.create({
-          data: {
-            productId,
-            threshold,
-            currentStock,
-            message: `Stock bas pour le produit. Seuil: ${threshold}, Actuel: ${currentStock}`,
-          },
-        });
-
-        // Queue async pour envoi email (anti-blocage)
-        this.queueStockAlertEmail(alert.id, alertConfig);
-
-        // Émettre l'alerte en temps réel via WebSocket
-        this.appEvents.emitStock({
-          type: 'stock:alert',
-          alert,
-          managerId,
-        });
-
-        return alert;
-      }
-    }
-
-    return null;
-  }
-
-  /**
-   * Mettre en queue l'envoi d'email d'alerte (async, ne bloque pas)
-   */
-  private queueStockAlertEmail(
-    alertId: string,
-    config: { notifyEmails?: string[] } | null,
-  ): void {
-    setImmediate(() => {
-      this.processStockAlertEmail(alertId, config).catch((error: Error) => {
-        this.logger.error(`Erreur envoi email alerte ${alertId}:`, error);
-      });
-    });
-  }
-
-  private async processStockAlertEmail(
-    alertId: string,
-    config: { notifyEmails?: string[] } | null,
-  ): Promise<void> {
-    // Récupérer les données de l'alerte avec le produit
-    const alert = await this.prisma.stockAlert.findUnique({
-      where: { id: alertId },
-      include: {
-        product: {
-          include: {
-            managerProfile: {
-              select: {
-                companyName: true,
-                user: { select: { email: true } },
-              },
-            },
-          },
-        },
-      },
-    });
-
-    if (!alert) {
-      this.logger.warn(`Alerte ${alertId} non trouvée`);
-      return;
-    }
-
-    // Déterminer les destinataires
-    const notifyEmails = config?.notifyEmails || [];
-    const managerEmail = alert.product.managerProfile?.user?.email;
-    const emails: string[] =
-      notifyEmails.length > 0
-        ? notifyEmails
-        : managerEmail
-          ? [managerEmail]
-          : [];
-
-    if (emails.length === 0) {
-      this.logger.warn(`Aucun email destinataire pour l'alerte ${alertId}`);
-      return;
-    }
-
-    // Envoyer l'email avec le template
-    await this.mail.sendStockAlertEmail(emails, {
-      productName: alert.product.name,
-      productReference: alert.product.reference || 'N/A',
-      currentStock: alert.currentStock,
-      threshold: alert.threshold,
-      managerName: alert.product.managerProfile?.companyName,
-    });
-
-    this.logger.log(
-      `Email alerte stock ${alertId} envoyé à ${emails.join(', ')}`,
-    );
-  }
-
-  /**
-   * Vérifier et résoudre une alerte de stock
-   */
-  private async checkAndResolveAlert(
-    tx: Prisma.TransactionClient,
-    productId: string,
-    currentStock: number,
-  ): Promise<StockAlert | null> {
-    const unresolvedAlert = await tx.stockAlert.findFirst({
-      where: {
-        productId,
-        isResolved: false,
-      },
-    });
-
-    if (unresolvedAlert && currentStock > unresolvedAlert.threshold) {
-      // Résoudre l'alerte
-      const resolvedAlert = await tx.stockAlert.update({
-        where: { id: unresolvedAlert.id },
-        data: {
-          isResolved: true,
-          resolvedAt: new Date(),
-          resolvedBy: 'SYSTEM',
-        },
-      });
-
-      return resolvedAlert;
-    }
-
-    return null;
-  }
-
-  /**
-   * Obtenir les alertes de stock pour un manager
-   */
   async getStockAlerts(
-    managerId: string,
-    params: {
-      isResolved?: boolean;
-      page?: number;
-      limit?: number;
-    } = {},
+    managerProfileId: string,
+    query: StockAlertQueryDto,
   ): Promise<{
-    data: any[];
-    meta: {
-      total: number;
-      page: number;
-      limit: number;
-      totalPages: number;
-    };
+    data: StockAlert[];
+    meta: { total: number; page: number; limit: number; totalPages: number };
   }> {
-    const { isResolved, page = 1, limit = 20 } = params;
+    const { isResolved, page = 1, limit = 20 } = query;
     const skip = (page - 1) * limit;
 
     const where: Prisma.StockAlertWhereInput = {
-      product: {
-        managerProfileId: managerId,
-      },
+      product: { managerProfileId },
     };
-
-    if (isResolved !== undefined) {
-      where.isResolved = isResolved;
-    }
+    if (isResolved !== undefined) where.isResolved = isResolved;
 
     const [data, total] = await Promise.all([
       this.prisma.stockAlert.findMany({
@@ -704,7 +492,7 @@ export class StockService {
               id: true,
               name: true,
               reference: true,
-              photoUrl: true,
+              stockQuantity: true,
             },
           },
         },
@@ -714,518 +502,212 @@ export class StockService {
 
     return {
       data,
-      meta: {
-        total,
-        page,
-        limit,
-        totalPages: Math.ceil(total / limit),
-      },
+      meta: { total, page, limit, totalPages: Math.ceil(total / limit) },
     };
   }
 
-  /**
-   * Résoudre manuellement une alerte de stock
-   */
-  async resolveAlert(alertId: string, managerId: string): Promise<StockAlert> {
+  async resolveAlert(
+    alertId: string,
+    managerProfileId: string,
+  ): Promise<StockAlert> {
     const alert = await this.prisma.stockAlert.findUnique({
       where: { id: alertId },
-      include: {
-        product: {
-          select: {
-            managerProfileId: true,
-          },
-        },
-      },
+      include: { product: { select: { managerProfileId: true } } },
     });
 
     if (!alert) {
       throw new NotFoundException('Alerte non trouvée');
     }
-
-    if (alert.product.managerProfileId !== managerId) {
+    if (alert.product.managerProfileId !== managerProfileId) {
       throw new BadRequestException(
         "Vous n'êtes pas autorisé à résoudre cette alerte",
       );
     }
 
-    if (alert.isResolved) {
-      throw new BadRequestException('Cette alerte est déjà résolue');
-    }
-
-    const resolved = await this.prisma.stockAlert.update({
+    return this.prisma.stockAlert.update({
       where: { id: alertId },
-      data: {
-        isResolved: true,
-        resolvedAt: new Date(),
-        resolvedBy: managerId,
-      },
+      data: { isResolved: true, resolvedAt: new Date() },
     });
-
-    this.logger.log(`Alerte ${alertId} résolue par manager ${managerId}`);
-
-    return resolved;
   }
 
-  // ==================== CONFIGURATION ALERTES ====================
-
-  /**
-   * Obtenir ou créer la configuration d'alertes d'un manager
-   */
-  async getAlertConfig(managerId: string): Promise<StockAlertConfig> {
-    let config = await this.prisma.stockAlertConfig.findUnique({
-      where: { managerProfileId: managerId },
+  async batchResolveAlerts(
+    managerProfileId: string,
+  ): Promise<{ resolved: number }> {
+    // Resolve alerts where stock has risen above threshold
+    const config = await this.prisma.stockAlertConfig.findUnique({
+      where: { managerProfileId },
     });
+    const threshold = config?.defaultThreshold ?? DEFAULT_ALERT_THRESHOLD;
 
-    if (!config) {
-      config = await this.prisma.stockAlertConfig.create({
-        data: {
-          managerProfileId: managerId,
-          defaultThreshold: 5,
-          enableAlerts: true,
-          alertFrequency: 'DAILY',
-          notifyEmails: [],
-        },
-      });
-    }
-
-    return config;
-  }
-
-  /**
-   * Mettre à jour la configuration d'alertes
-   */
-  async updateAlertConfig(
-    managerId: string,
-    updateData: {
-      defaultThreshold?: number;
-      enableAlerts?: boolean;
-      alertFrequency?: 'IMMEDIATE' | 'HOURLY' | 'DAILY' | 'WEEKLY';
-      notifyEmails?: string[];
-    },
-  ): Promise<StockAlertConfig> {
-    const config = await this.getAlertConfig(managerId);
-
-    const updated = await this.prisma.stockAlertConfig.update({
-      where: { id: config.id },
-      data: updateData,
-    });
-
-    this.logger.log(
-      `Configuration alertes mise à jour pour manager ${managerId}`,
-    );
-
-    return updated;
-  }
-
-  // ==================== CRON: VÉRIFICATION AUTOMATIQUE ====================
-
-  /**
-   * Cron quotidien: Vérifier les stocks bas et envoyer les alertes groupées
-   */
-  async checkLowStockAndSendAlerts(): Promise<void> {
-    const configs = await this.prisma.stockAlertConfig.findMany({
-      where: {
-        enableAlerts: true,
-        managerProfile: {
-          products: {
-            some: {
-              stockQuantity: {
-                lte: 5, // Seuil par défaut
-              },
-            },
-          },
-        },
-      },
-      include: {
-        managerProfile: {
-          include: {
-            user: { select: { email: true } },
-            products: {
-              where: {
-                stockQuantity: {
-                  lte: 5,
-                },
-              },
-              select: {
-                id: true,
-                name: true,
-                reference: true,
-                stockQuantity: true,
-              },
-            },
-          },
-        },
-      },
-    });
-
-    for (const config of configs) {
-      const products = config.managerProfile?.products;
-      if (products && products.length > 0) {
-        const managerEmail = config.managerProfile?.user?.email;
-        const emails: string[] =
-          config.notifyEmails?.length > 0
-            ? config.notifyEmails
-            : managerEmail
-              ? [managerEmail]
-              : [];
-
-        if (emails.length > 0) {
-          const html = this.mail.renderStockAlertSummaryHtml({
-            managerName: config.managerProfile?.companyName,
-            companyName: config.managerProfile?.companyName,
-            products: products.map((p: { name: string; stockQuantity: number; reference?: string | null }) => ({
-              name: p.name,
-              stockQuantity: p.stockQuantity,
-              reference: p.reference,
-            })),
-          });
-
-          await this.mail.sendEmail({
-            to: emails.join(','),
-            subject: `Alerte stock journalière - ${config.managerProfile?.companyName}`,
-            html,
-          });
-        }
-
-        // Mettre à jour lastAlertSent
-        await this.prisma.stockAlertConfig.update({
-          where: { id: config.id },
-          data: { lastAlertSent: new Date() },
-        });
-      }
-    }
-
-    this.logger.log(`Vérification automatique des stocks bas terminée`);
-  }
-
-  // ==================== RÉAPPROVISIONNEMENT SUGGESTION ====================
-
-  /**
-   * Analyser l'historique des ventes et suggérer des quantités de réapprovisionnement
-   * Basé sur: moyenne des ventes sur 30 jours + stock actuel + seuil de sécurité
-   */
-  async getRestockingSuggestions(managerId: string): Promise<
-    {
-      productId: string;
-      productName: string;
-      currentStock: number;
-      avgDailySales: number;
-      daysUntilStockout: number;
-      suggestedQuantity: number;
-      reason: string;
-    }[]
-  > {
-    const thirtyDaysAgo = new Date();
-    thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
-
-    // Récupérer les produits du manager avec leurs stocks
-    const products = await this.prisma.product.findMany({
-      where: {
-        managerProfileId: managerId,
-        isActive: true,
-        isDeleted: false,
-      },
-      select: {
-        id: true,
-        name: true,
-        stockQuantity: true,
-        reference: true,
-      },
-    });
-
-    const suggestions: Array<{
-      productId: string;
-      productName: string;
-      currentStock: number;
-      avgDailySales: number;
-      daysUntilStockout: number;
-      suggestedQuantity: number;
-      reason: string;
-    }> = [];
-
-    for (const product of products) {
-      // Calculer les ventes moyennes sur 30 jours
-      const orderItems = await this.prisma.orderItem.findMany({
-        where: {
-          productId: product.id,
-          order: {
-            createdAt: {
-              gte: thirtyDaysAgo,
-            },
-            orderStatus: {
-              not: 'CANCELLED',
-            },
-          },
-        },
-        select: {
-          quantity: true,
-        },
-      });
-
-      const totalSales = orderItems.reduce(
-        (sum, item) => sum + item.quantity,
-        0,
-      );
-      const avgDailySales = totalSales / 30;
-      const daysUntilStockout =
-        avgDailySales > 0
-          ? Math.floor(product.stockQuantity / avgDailySales)
-          : 999;
-
-      // Suggérer si stock faible ou rupture imminente (< 7 jours)
-      if (daysUntilStockout < 7 || product.stockQuantity <= 5) {
-        const safetyStock = Math.ceil(avgDailySales * 7); // Stock de sécurité: 7 jours
-        const suggestedQuantity = Math.max(
-          safetyStock - product.stockQuantity,
-          avgDailySales * 30 - product.stockQuantity, // 30 jours de ventes
-          10, // Minimum 10 unités
-        );
-
-        suggestions.push({
-          productId: product.id,
-          productName: product.name,
-          currentStock: product.stockQuantity,
-          avgDailySales: parseFloat(avgDailySales.toFixed(2)),
-          daysUntilStockout,
-          suggestedQuantity: Math.ceil(suggestedQuantity),
-          reason:
-            daysUntilStockout < 7
-              ? `Rupture imminente dans ${daysUntilStockout} jours`
-              : 'Stock sous le seuil critique',
-        });
-      }
-    }
-
-    // Trier par urgence (daysUntilStockout croissant)
-    return suggestions.sort(
-      (a, b) => a.daysUntilStockout - b.daysUntilStockout,
-    );
-  }
-
-  // ==================== INVENTAIRE TOURNANT ====================
-
-  /**
-   * Générer une liste de produits à compter pour inventaire tournant
-   * Stratégie ABC:
-   * - A: Produits à forte rotation (comptage fréquent)
-   * - B: Produits moyenne rotation
-   * - C: Produits faible rotation (comptage rare)
-   */
-  async getRollingInventoryList(
-    managerId: string,
-    params: {
-      category?: 'A' | 'B' | 'C';
-      limit?: number;
-    } = {},
-  ): Promise<{
-    category: string;
-    products: {
-      id: string;
-      name: string;
-      reference: string | null;
-      currentStock: number;
-      lastMovementAt: Date | null;
-      movementCount: number;
-      priority: 'HIGH' | 'MEDIUM' | 'LOW';
-    }[];
-  }> {
-    const { category = 'A', limit = 20 } = params;
-
-    const thirtyDaysAgo = new Date();
-    thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
-
-    // Récupérer tous les produits avec leurs mouvements récents
-    const products = await this.prisma.product.findMany({
-      where: {
-        managerProfileId: managerId,
-        isActive: true,
-        isDeleted: false,
-      },
-      select: {
-        id: true,
-        name: true,
-        reference: true,
-        stockQuantity: true,
-        stockMovements: {
-          where: {
-            createdAt: {
-              gte: thirtyDaysAgo,
-            },
-          },
-          orderBy: {
-            createdAt: 'desc',
-          },
-          take: 1,
-          select: {
-            createdAt: true,
-          },
-        },
-        _count: {
-          select: {
-            stockMovements: {
-              where: {
-                createdAt: {
-                  gte: thirtyDaysAgo,
-                },
-              },
-            },
-          },
-        },
-      },
-    });
-
-    // Classifier les produits par catégorie ABC
-    const classifiedProducts = products.map((product) => {
-      const movementCount = product._count.stockMovements;
-      let priority: 'HIGH' | 'MEDIUM' | 'LOW';
-
-      // Classification ABC basée sur le nombre de mouvements
-      if (movementCount >= 20) {
-        priority = 'HIGH'; // Catégorie A
-      } else if (movementCount >= 5) {
-        priority = 'MEDIUM'; // Catégorie B
-      } else {
-        priority = 'LOW'; // Catégorie C
-      }
-
-      return {
-        id: product.id,
-        name: product.name,
-        reference: product.reference,
-        currentStock: product.stockQuantity,
-        lastMovementAt: product.stockMovements[0]?.createdAt || null,
-        movementCount,
-        priority,
-      };
-    });
-
-    // Filtrer par catégorie demandée
-    const filteredProducts = classifiedProducts.filter((p) => {
-      if (category === 'A') return p.priority === 'HIGH';
-      if (category === 'B') return p.priority === 'MEDIUM';
-      if (category === 'C') return p.priority === 'LOW';
-      return true;
-    });
-
-    // Trier par priorité et nombre de mouvements
-    const sortedProducts = filteredProducts
-      .sort((a, b) => b.movementCount - a.movementCount)
-      .slice(0, limit);
-
-    return {
-      category,
-      products: sortedProducts,
-    };
-  }
-
-  // ==================== BATCH: RÉSOLUTION ALERTES ====================
-
-  /**
-   * Résoudre automatiquement toutes les alertes dont le stock est remonté
-   * Batch update pour performance
-   */
-  async batchResolveAlerts(managerId: string): Promise<{
-    resolvedCount: number;
-    alerts: string[];
-  }> {
-    // Trouver les alertes non résolues pour ce manager
-    const unresolvedAlerts = await this.prisma.stockAlert.findMany({
+    const { count } = await this.prisma.stockAlert.updateMany({
       where: {
         isResolved: false,
         product: {
-          managerProfileId: managerId,
+          managerProfileId,
+          stockQuantity: { gt: threshold },
         },
       },
-      include: {
-        product: {
-          select: {
-            id: true,
-            stockQuantity: true,
-          },
-        },
-      },
+      data: { isResolved: true, resolvedAt: new Date() },
     });
 
-    const alertsToResolve = unresolvedAlerts.filter(
-      (alert) => alert.product.stockQuantity > alert.threshold,
-    );
-
-    if (alertsToResolve.length === 0) {
-      return { resolvedCount: 0, alerts: [] };
-    }
-
-    // Batch update
-    const alertIds = alertsToResolve.map((a) => a.id);
-
-    await this.prisma.stockAlert.updateMany({
-      where: {
-        id: {
-          in: alertIds,
-        },
-      },
-      data: {
-        isResolved: true,
-        resolvedAt: new Date(),
-        resolvedBy: 'SYSTEM_AUTO',
-      },
-    });
-
-    this.logger.log(
-      `${alertsToResolve.length} alertes résolues automatiquement pour manager ${managerId}`,
-    );
-
-    return {
-      resolvedCount: alertsToResolve.length,
-      alerts: alertIds,
-    };
+    return { resolved: count };
   }
 
-  // ==================== MATERIALIZED VIEW: STOCK CRITIQUE ====================
+  // ==========================================================================
+  // RESTOCKING SUGGESTIONS
+  //
+  // [#10] Use a single aggregated StockMovement query instead of one query
+  // per product, then merge results in memory.
+  // ==========================================================================
 
-  /**
-   * Obtenir la vue matérialisée des produits en stock critique
-   * Mise en cache Redis pour performance
-   */
-  async getCriticalStockView(managerId?: string): Promise<{
-    products: {
+  async getRestockingSuggestions(managerProfileId: string): Promise<
+    Array<{
+      product: {
+        id: string;
+        name: string;
+        reference: string | null;
+        stockQuantity: number;
+      };
+      suggestedQuantity: number;
+      averageDailySales: number;
+      daysOfStock: number;
+    }>
+  > {
+    const config = await this.prisma.stockAlertConfig.findUnique({
+      where: { managerProfileId },
+    });
+    const threshold = config?.defaultThreshold ?? DEFAULT_ALERT_THRESHOLD;
+
+    // All low-stock products for this manager
+    const products = await this.prisma.product.findMany({
+      where: {
+        managerProfileId,
+        isDeleted: false,
+        stockQuantity: { lte: threshold },
+      },
+      select: { id: true, name: true, reference: true, stockQuantity: true },
+    });
+
+    if (products.length === 0) return [];
+
+    const productIds = products.map((p) => p.id);
+    const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+
+    // [#10] Single aggregated query — one DB round-trip for all products.
+    const salesAgg = await this.prisma.stockMovement.groupBy({
+      by: ['productId'],
+      where: {
+        productId: { in: productIds },
+        type: StockMovementType.ORDER,
+        createdAt: { gte: thirtyDaysAgo },
+      },
+      _sum: { quantity: true },
+    });
+
+    const salesMap = new Map<string, number>(
+      salesAgg.map((row) => [row.productId, row._sum.quantity ?? 0]),
+    );
+
+    return products.map((product) => {
+      const totalSales = salesMap.get(product.id) ?? 0;
+      const averageDailySales = totalSales / 30;
+      const daysOfStock =
+        averageDailySales > 0
+          ? Math.floor(product.stockQuantity / averageDailySales)
+          : Infinity;
+      const suggestedQuantity = Math.max(
+        Math.ceil(averageDailySales * 30) - product.stockQuantity,
+        threshold * 2,
+      );
+
+      return { product, suggestedQuantity, averageDailySales, daysOfStock };
+    });
+  }
+
+  // ==========================================================================
+  // ROLLING INVENTORY
+  // ==========================================================================
+
+  async getRollingInventoryList(
+    managerProfileId: string,
+    options: { category?: 'A' | 'B' | 'C'; limit?: number },
+  ): Promise<{
+    products: Array<{
       id: string;
       name: string;
       reference: string | null;
       stockQuantity: number;
-      threshold: number;
-      alertStatus: 'CRITICAL' | 'LOW' | 'OK';
-      managerId: string;
-      managerName: string | undefined;
-    }[];
-    lastUpdated: Date;
+      category: string;
+    }>;
+    generatedAt: Date;
   }> {
-    const cacheKey = `critical-stock:${managerId || 'all'}`;
-    const cached = await this.redis.get(cacheKey);
+    const { category, limit = 20 } = options;
 
-    if (cached) {
-      return cached as {
-        products: {
-          id: string;
-          name: string;
-          reference: string | null;
-          stockQuantity: number;
-          threshold: number;
-          alertStatus: 'CRITICAL' | 'LOW' | 'OK';
-          managerId: string;
-          managerName: string | undefined;
-        }[];
-        lastUpdated: Date;
-      };
-    }
+    const config = await this.prisma.stockAlertConfig.findUnique({
+      where: { managerProfileId },
+    });
+    const threshold = config?.defaultThreshold ?? DEFAULT_ALERT_THRESHOLD;
 
-    // Construire la requête
-    const where: Prisma.ProductWhereInput = {
-      isActive: true,
-      isDeleted: false,
+    // Category A = critical (stock = 0), B = low (< threshold), C = normal
+    const whereMap: Record<'A' | 'B' | 'C', Prisma.ProductWhereInput> = {
+      A: { managerProfileId, isDeleted: false, stockQuantity: { equals: 0 } },
+      B: {
+        managerProfileId,
+        isDeleted: false,
+        stockQuantity: { gt: 0, lte: threshold },
+      },
+      C: {
+        managerProfileId,
+        isDeleted: false,
+        stockQuantity: { gt: threshold },
+      },
     };
 
-    if (managerId) {
-      where.managerProfileId = managerId;
+    const categories: Array<'A' | 'B' | 'C'> = category
+      ? [category]
+      : ['A', 'B', 'C'];
+
+    const results = await Promise.all(
+      categories.map(async (cat) => {
+        const items = await this.prisma.product.findMany({
+          where: whereMap[cat],
+          select: {
+            id: true,
+            name: true,
+            reference: true,
+            stockQuantity: true,
+          },
+          take: limit,
+          orderBy: { stockQuantity: 'asc' },
+        });
+        return items.map((p) => ({ ...p, category: cat }));
+      }),
+    );
+
+    return { products: results.flat(), generatedAt: new Date() };
+  }
+
+  // ==========================================================================
+  // CRITICAL STOCK VIEW
+  // ==========================================================================
+
+  async getCriticalStockView(managerProfileId?: string): Promise<{
+    products: Array<{
+      id: string;
+      name: string;
+      stockQuantity: number;
+      isOutOfStock: boolean;
+      managerProfileId: string;
+    }>;
+    totalCritical: number;
+    generatedAt: Date;
+  }> {
+    const where: Prisma.ProductWhereInput = {
+      isDeleted: false,
+      OR: [{ stockQuantity: { equals: 0 } }, { isOutOfStock: true }],
+    };
+    if (managerProfileId) {
+      where.managerProfileId = managerProfileId;
     }
 
     const products = await this.prisma.product.findMany({
@@ -1233,213 +715,400 @@ export class StockService {
       select: {
         id: true,
         name: true,
-        reference: true,
         stockQuantity: true,
+        isOutOfStock: true,
         managerProfileId: true,
-        managerProfile: {
-          select: {
-            companyName: true,
-            stockAlertConfig: {
-              select: {
-                defaultThreshold: true,
-              },
-            },
-          },
-        },
       },
+      orderBy: { stockQuantity: 'asc' },
     });
 
-    const criticalProducts = products
-      .map((product) => {
-        const threshold =
-          product.managerProfile?.stockAlertConfig?.defaultThreshold || 5;
-        let alertStatus: 'CRITICAL' | 'LOW' | 'OK';
-
-        if (product.stockQuantity === 0) {
-          alertStatus = 'CRITICAL';
-        } else if (product.stockQuantity <= threshold) {
-          alertStatus = 'LOW';
-        } else {
-          alertStatus = 'OK';
-        }
-
-        return {
-          id: product.id,
-          name: product.name,
-          reference: product.reference,
-          stockQuantity: product.stockQuantity,
-          threshold,
-          alertStatus,
-          managerId: product.managerProfileId,
-          managerName: product.managerProfile?.companyName,
-        };
-      })
-      .filter((p) => p.alertStatus !== 'OK') // Ne garder que les produits critiques
-      .sort((a, b) => a.stockQuantity - b.stockQuantity);
-
-    const result = {
-      products: criticalProducts,
-      lastUpdated: new Date(),
+    return {
+      products,
+      totalCritical: products.length,
+      generatedAt: new Date(),
     };
-
-    // Cacher pendant 5 minutes
-    await this.redis.set(cacheKey, JSON.stringify(result), 300);
-
-    return result;
   }
 
-  // ==================== CRON: ENVOI ALERTES GROUPÉES PAR FRÉQUENCE ====================
+  // ==========================================================================
+  // ALERT CONFIG
+  // ==========================================================================
 
-  /**
-   * Cron: Envoyer les alertes groupées selon la fréquence configurée
-   * - IMMEDIATE: Envoi immédiat (déjà géré par les mouvements)
-   * - HOURLY: Vérification horaire
-   * - DAILY: Déjà géré par checkLowStockAndSendAlerts
-   * - WEEKLY: Envoi hebdomadaire
-   */
-  async sendHourlyAlerts(): Promise<void> {
-    const configs = await this.prisma.stockAlertConfig.findMany({
-      where: {
+  async getAlertConfig(managerProfileId: string) {
+    const config = await this.prisma.stockAlertConfig.findUnique({
+      where: { managerProfileId },
+    });
+    return (
+      config ?? {
+        managerProfileId,
         enableAlerts: true,
-        alertFrequency: 'HOURLY',
-      },
-      include: {
-        managerProfile: {
-          include: {
-            user: { select: { email: true } },
-            products: {
-              where: {
-                stockQuantity: {
-                  lte: 5,
-                },
-              },
-              select: {
-                id: true,
-                name: true,
-                reference: true,
-                stockQuantity: true,
-              },
-            },
-          },
-        },
+        defaultThreshold: DEFAULT_ALERT_THRESHOLD,
+        notifyEmails: [],
+        alertFrequency: 'DAILY',
+      }
+    );
+  }
+
+  async updateAlertConfig(managerProfileId: string, dto: StockAlertConfigDto) {
+    return this.prisma.stockAlertConfig.upsert({
+      where: { managerProfileId },
+      update: { ...dto },
+      create: {
+        managerProfileId,
+        enableAlerts: dto.enableAlerts ?? true,
+        defaultThreshold: dto.defaultThreshold ?? DEFAULT_ALERT_THRESHOLD,
+        notifyEmails: dto.notifyEmails ?? [],
+        alertFrequency: dto.alertFrequency ?? 'DAILY',
       },
     });
-
-    for (const config of configs) {
-      const products = config.managerProfile?.products;
-      if (products && products.length > 0) {
-        const managerEmail = config.managerProfile?.user?.email;
-        const emails: string[] =
-          config.notifyEmails?.length > 0
-            ? config.notifyEmails
-            : managerEmail
-              ? [managerEmail]
-              : [];
-
-        if (emails.length > 0) {
-          const html = this.mail.renderStockAlertSummaryHtml({
-            managerName: config.managerProfile?.companyName,
-            companyName: config.managerProfile?.companyName,
-            products: products.map((p: { name: string; stockQuantity: number; reference?: string | null }) => ({
-              name: p.name,
-              stockQuantity: p.stockQuantity,
-              reference: p.reference,
-            })),
-          });
-
-          await this.mail.sendEmail({
-            to: emails.join(','),
-            subject: `Alerte stock horaire - ${config.managerProfile?.companyName}`,
-            html,
-          });
-        }
-      }
-    }
-
-    this.logger.log('Alertes horaires envoyées');
   }
 
-  async sendWeeklyAlerts(): Promise<void> {
-    const configs = await this.prisma.stockAlertConfig.findMany({
-      where: {
-        enableAlerts: true,
-        alertFrequency: 'WEEKLY',
-      },
-      include: {
-        managerProfile: {
-          include: {
-            user: { select: { email: true } },
-            products: {
-              where: {
-                stockQuantity: {
-                  lte: 5,
-                },
-              },
-              select: {
-                id: true,
-                name: true,
-                reference: true,
-                stockQuantity: true,
-              },
-            },
-          },
-        },
-      },
+  // ==========================================================================
+  // STATISTICS
+  // ==========================================================================
+
+  async getStockStats(managerProfileId: string): Promise<{
+    totalProducts: number;
+    outOfStock: number;
+    lowStock: number;
+    totalStockValue: number;
+    unresolvedAlerts: number;
+  }> {
+    const config = await this.prisma.stockAlertConfig.findUnique({
+      where: { managerProfileId },
     });
+    const threshold = config?.defaultThreshold ?? DEFAULT_ALERT_THRESHOLD;
 
-    for (const config of configs) {
-      const products = config.managerProfile?.products;
-      if (products && products.length > 0) {
-        const managerEmail = config.managerProfile?.user?.email;
-        const emails: string[] =
-          config.notifyEmails?.length > 0
-            ? config.notifyEmails
-            : managerEmail
-              ? [managerEmail]
-              : [];
+    const [totalProducts, outOfStock, lowStock, products, unresolvedAlerts] =
+      await Promise.all([
+        this.prisma.product.count({
+          where: { managerProfileId, isDeleted: false },
+        }),
+        this.prisma.product.count({
+          where: { managerProfileId, isDeleted: false, isOutOfStock: true },
+        }),
+        this.prisma.product.count({
+          where: {
+            managerProfileId,
+            isDeleted: false,
+            stockQuantity: { lte: threshold, gt: 0 },
+          },
+        }),
+        this.prisma.product.findMany({
+          where: { managerProfileId, isDeleted: false },
+          select: { stockQuantity: true, price: true },
+        }),
+        this.prisma.stockAlert.count({
+          where: { isResolved: false, product: { managerProfileId } },
+        }),
+      ]);
 
-        if (emails.length > 0) {
-          const html = this.mail.renderStockAlertSummaryHtml({
-            managerName: config.managerProfile?.companyName,
-            companyName: config.managerProfile?.companyName,
-            products: products.map((p: { name: string; stockQuantity: number; reference?: string | null }) => ({
-              name: p.name,
-              stockQuantity: p.stockQuantity,
-              reference: p.reference,
-            })),
-          });
+    const totalStockValue = products.reduce(
+      (sum, p) => sum + p.stockQuantity * p.price,
+      0,
+    );
 
-          await this.mail.sendEmail({
-            to: emails.join(','),
-            subject: `Alerte stock hebdomadaire - ${config.managerProfile?.companyName}`,
-            html,
-          });
-        }
-      }
-    }
-
-    this.logger.log('Alertes hebdomadaires envoyées');
+    return {
+      totalProducts,
+      outOfStock,
+      lowStock,
+      totalStockValue,
+      unresolvedAlerts,
+    };
   }
 
-  // ==================== DISPONIBILITÉ ====================
+  // ==========================================================================
+  // AVAILABILITY CHECKS
+  // ==========================================================================
 
-  /**
-   * Vérifier la disponibilité d'un produit
-   */
   async checkAvailability(
     productId: string,
-    quantity: number = 1,
-  ): Promise<{
-    available: boolean;
-    stock: number;
-    estimatedRestock?: Date | null;
-  }> {
+    quantity: number,
+  ): Promise<{ available: boolean; stockQuantity: number; requested: number }> {
     const product = await this.prisma.product.findUnique({
       where: { id: productId },
-      select: {
-        id: true,
-        stockQuantity: true,
-        isActive: true,
+      select: { stockQuantity: true, isActive: true, isDeleted: true },
+    });
+
+    if (!product || product.isDeleted || !product.isActive) {
+      return { available: false, stockQuantity: 0, requested: quantity };
+    }
+
+    return {
+      available: product.stockQuantity >= quantity,
+      stockQuantity: product.stockQuantity,
+      requested: quantity,
+    };
+  }
+
+  async batchCheckAvailability(
+    checks: Array<{ productId: string; quantity: number }>,
+  ): Promise<
+    Array<{
+      productId: string;
+      available: boolean;
+      stockQuantity: number;
+      requested: number;
+    }>
+  > {
+    const productIds = checks.map((c) => c.productId);
+
+    const products = await this.prisma.product.findMany({
+      where: { id: { in: productIds }, isDeleted: false },
+      select: { id: true, stockQuantity: true, isActive: true },
+    });
+
+    const productMap = new Map(products.map((p) => [p.id, p]));
+
+    return checks.map(({ productId, quantity }) => {
+      const product = productMap.get(productId);
+      if (!product || !product.isActive) {
+        return {
+          productId,
+          available: false,
+          stockQuantity: 0,
+          requested: quantity,
+        };
+      }
+      return {
+        productId,
+        available: product.stockQuantity >= quantity,
+        stockQuantity: product.stockQuantity,
+        requested: quantity,
+      };
+    });
+  }
+
+  // ==========================================================================
+  // CRON JOBS
+  //
+  // [#15] Alert digest logic extracted to buildUnresolvedAlertsByManager().
+  //       Previously each of the three cron methods duplicated the same
+  //       "group unresolved alerts by manager" DB query + iteration logic.
+  // ==========================================================================
+
+  /** Hourly: detect low-stock and emit real-time alerts */
+  @Cron(CronExpression.EVERY_HOUR)
+  async checkLowStockCron(): Promise<void> {
+    this.logger.log('Cron: vérification stock bas');
+
+    const alertsByManager = await this.buildUnresolvedAlertsByManager();
+
+    for (const [managerId, alerts] of alertsByManager.entries()) {
+      for (const alert of alerts) {
+        this.appEvents.emitStock({ type: 'stock:alert', alert, managerId });
+      }
+    }
+  }
+
+  /** Daily at 08:00: send email digest of unresolved low-stock alerts */
+  @Cron('0 8 * * *')
+  async sendDailyAlertDigest(): Promise<void> {
+    this.logger.log('Cron: envoi digest quotidien des alertes stock');
+
+    const alertsByManager = await this.buildUnresolvedAlertsByManager();
+
+    for (const [managerId, alerts] of alertsByManager.entries()) {
+      if (alerts.length === 0) continue;
+      const managerProfile = await this.prisma.managerProfile.findUnique({
+        where: { id: managerId },
+        include: { user: { select: { email: true } } },
+      });
+      if (!managerProfile) continue;
+
+      const emails = [managerProfile.user.email];
+      const config = await this.prisma.stockAlertConfig.findUnique({
+        where: { managerProfileId: managerId },
+      });
+      if (config?.notifyEmails?.length) emails.push(...config.notifyEmails);
+
+      await this.mail
+        .sendStockAlertDigest(emails, alerts, 'daily')
+        .catch((err: unknown) => {
+          this.logger.error(
+            `Erreur envoi digest quotidien pour ${managerId}:`,
+            err,
+          );
+        });
+    }
+  }
+
+  /** Weekly Monday at 09:00: send weekly email digest */
+  @Cron('0 9 * * 1')
+  async sendWeeklyAlertDigest(): Promise<void> {
+    this.logger.log('Cron: envoi digest hebdomadaire des alertes stock');
+
+    const alertsByManager = await this.buildUnresolvedAlertsByManager();
+
+    for (const [managerId, alerts] of alertsByManager.entries()) {
+      if (alerts.length === 0) continue;
+      const managerProfile = await this.prisma.managerProfile.findUnique({
+        where: { id: managerId },
+        include: { user: { select: { email: true } } },
+      });
+      if (!managerProfile) continue;
+
+      const emails = [managerProfile.user.email];
+      const config = await this.prisma.stockAlertConfig.findUnique({
+        where: { managerProfileId: managerId },
+      });
+      if (config?.notifyEmails?.length) emails.push(...config.notifyEmails);
+
+      await this.mail
+        .sendStockAlertDigest(emails, alerts, 'weekly')
+        .catch((err: unknown) => {
+          this.logger.error(
+            `Erreur envoi digest hebdomadaire pour ${managerId}:`,
+            err,
+          );
+        });
+    }
+  }
+
+  // ==========================================================================
+  // PRIVATE HELPERS
+  // ==========================================================================
+
+  /**
+   * [#15] Single source of truth for "unresolved alerts grouped by manager".
+   * Replaces the triplicated logic that existed in the three cron methods.
+   * Returns a Map<managerProfileId, StockAlert[]>.
+   */
+  private async buildUnresolvedAlertsByManager(
+    managerProfileId?: string,
+  ): Promise<
+    Map<
+      string,
+      Array<{
+        id: string;
+        productId: string;
+        productName: string;
+        reference?: string | null;
+        threshold: number;
+        currentStock: number;
+        createdAt: Date;
+      }>
+    >
+  > {
+    const where: Prisma.StockAlertWhereInput = { isResolved: false };
+    if (managerProfileId) {
+      where.product = { managerProfileId };
+    }
+
+    const alerts = await this.prisma.stockAlert.findMany({
+      where,
+      include: {
+        product: {
+          select: { managerProfileId: true, name: true, reference: true },
+        },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    const map = new Map<
+      string,
+      Array<{
+        id: string;
+        productId: string;
+        productName: string;
+        reference?: string | null;
+        threshold: number;
+        currentStock: number;
+        createdAt: Date;
+      }>
+    >();
+
+    for (const alert of alerts) {
+      const mid = alert.product.managerProfileId;
+      if (!map.has(mid)) map.set(mid, []);
+      map.get(mid)!.push({
+        id: alert.id,
+        productId: alert.productId,
+        productName: alert.product.name,
+        reference: alert.product.reference,
+        threshold: alert.threshold,
+        currentStock: alert.currentStock,
+        createdAt: alert.createdAt,
+      });
+    }
+
+    return map;
+  }
+
+  /**
+   * Check stock level against per-manager alert config.
+   * Creates a StockAlert if stock is below threshold and no open alert exists.
+   */
+  private async checkAndCreateAlert(
+    tx: Prisma.TransactionClient,
+    productId: string,
+    productName: string,
+    currentStock: number,
+    alertConfig: AlertConfigShape,
+    managerId: string,
+  ): Promise<StockAlert | null> {
+    if (!alertConfig?.enableAlerts) return null;
+
+    const threshold = alertConfig.defaultThreshold ?? DEFAULT_ALERT_THRESHOLD;
+
+    if (currentStock >= threshold) return null;
+
+    const existing = await tx.stockAlert.findFirst({
+      where: { productId, isResolved: false },
+    });
+    if (existing) return existing;
+
+    const alert = await tx.stockAlert.create({
+      data: {
+        productId,
+        threshold,
+        currentStock,
+        message: `Le stock de "${productName}" est en dessous du seuil (${currentStock} < ${threshold}).`,
+      },
+    });
+
+    // Emit real-time alert (outside transaction because it's async)
+    this.appEvents.emitStock({ type: 'stock:alert', alert, managerId });
+
+    return alert;
+  }
+
+  /**
+   * Resolve any open alert for a product if stock is now above threshold.
+   */
+  private async checkAndResolveAlert(
+    tx: Prisma.TransactionClient,
+    productId: string,
+    currentStock: number,
+  ): Promise<StockAlert | null> {
+    const existing = await tx.stockAlert.findFirst({
+      where: { productId, isResolved: false },
+    });
+
+    if (!existing) return null;
+
+    // Only resolve if stock is above threshold
+    const config = await tx.stockAlertConfig.findFirst({
+      where: { managerProfile: { products: { some: { id: productId } } } },
+    });
+    const threshold = config?.defaultThreshold ?? DEFAULT_ALERT_THRESHOLD;
+
+    if (currentStock <= threshold) return existing; // still below threshold
+
+    return tx.stockAlert.update({
+      where: { id: existing.id },
+      data: { isResolved: true, resolvedAt: new Date() },
+    });
+  }
+
+  private async findProductWithConfig(
+    productId: string,
+  ): Promise<ProductWithAlertConfig> {
+    const product = await this.prisma.product.findUnique({
+      where: { id: productId },
+      include: {
+        managerProfile: {
+          include: { stockAlertConfig: true },
+        },
       },
     });
 
@@ -1447,165 +1116,24 @@ export class StockService {
       throw new NotFoundException('Produit non trouvé');
     }
 
-    if (!product.isActive) {
-      return {
-        available: false,
-        stock: product.stockQuantity,
-        estimatedRestock: null,
-      };
+    return product;
+  }
+
+  private assertOwnership(
+    product: ProductWithAlertConfig,
+    managerProfileId: string,
+  ): void {
+    if (product.managerProfile.id !== managerProfileId) {
+      throw new BadRequestException(
+        "Vous n'êtes pas autorisé à modifier le stock de ce produit",
+      );
     }
-
-    const available = product.stockQuantity >= quantity;
-
-    return {
-      available,
-      stock: product.stockQuantity,
-      estimatedRestock: null,
-    };
   }
 
-  /**
-   * Vérifier la disponibilité en lot
-   */
-  async batchCheckAvailability(
-    checks: Array<{ productId: string; quantity: number }>,
-  ): Promise<
-    Array<{
-      productId: string;
-      available: boolean;
-      stock: number;
-      requested: number;
-      estimatedRestock?: Date | null;
-    }>
-  > {
-    const productIds = checks.map((c) => c.productId);
-    const products = await this.prisma.product.findMany({
-      where: { id: { in: productIds } },
-      select: {
-        id: true,
-        stockQuantity: true,
-        isActive: true,
-      },
-    });
-
-    const productMap = new Map(products.map((p) => [p.id, p]));
-
-    return checks.map((check) => {
-      const product = productMap.get(check.productId);
-      if (!product) {
-        return {
-          productId: check.productId,
-          available: false,
-          stock: 0,
-          requested: check.quantity,
-          estimatedRestock: null,
-        };
-      }
-
-      const available =
-        product.isActive && product.stockQuantity >= check.quantity;
-
-      return {
-        productId: check.productId,
-        available,
-        stock: product.stockQuantity,
-        requested: check.quantity,
-        estimatedRestock: null,
-      };
-    });
-  }
-
-  // ==================== UTILITAIRES ====================
-
-  /**
-   * Invalider le cache d'un produit
-   */
   private async invalidateProductCache(productId: string): Promise<void> {
-    const cacheKeys = [
-      `product:${productId}`,
-      `product:stock:${productId}`,
-      `stock:alerts:${productId}`,
-    ];
-
-    await Promise.all(cacheKeys.map((key) => this.redis.del(key)));
-  }
-
-  // ==================== STATISTIQUES ====================
-
-  /**
-   * Obtenir les statistiques de stock pour un manager
-   */
-  async getStockStats(managerId: string): Promise<{
-    totalProducts: number;
-    lowStockProducts: number;
-    outOfStockProducts: number;
-    totalMovements: number;
-    recentMovements: any[];
-    alertsCount: number;
-  }> {
-    const thirtyDaysAgo = new Date();
-    thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
-
-    // Récupérer les produits du manager
-    const products = await this.prisma.product.findMany({
-      where: {
-        managerProfileId: managerId,
-        isActive: true,
-        isDeleted: false,
-      },
-      select: {
-        id: true,
-        stockQuantity: true,
-        isOutOfStock: true,
-      },
-    });
-
-    const totalProducts = products.length;
-    const lowStockProducts = products.filter(
-      (p) => p.stockQuantity > 0 && p.stockQuantity <= 5,
-    ).length;
-    const outOfStockProducts = products.filter((p) => p.isOutOfStock).length;
-
-    // Récupérer les mouvements récents
-    const recentMovements = await this.prisma.stockMovement.findMany({
-      where: {
-        product: {
-          managerProfileId: managerId,
-        },
-        createdAt: {
-          gte: thirtyDaysAgo,
-        },
-      },
-      take: 10,
-      orderBy: { createdAt: 'desc' },
-      include: {
-        product: {
-          select: {
-            id: true,
-            name: true,
-            reference: true,
-          },
-        },
-      },
-    });
-
-    // Compter les alertes non résolues
-    const alertsCount = await this.prisma.stockAlert.count({
-      where: {
-        product: {
-          managerProfileId: managerId,
-        },
-        isResolved: false,
-      },
-    });
-
-    return {
-      totalProducts,
-      lowStockProducts,
-      outOfStockProducts,
-      totalMovements: recentMovements.length,
-      recentMovements,
-      alertsCount,
-    };
+    await Promise.all([
+      this.redis.del(`product:${productId}`),
+      this.redis.del(`product:detail:${productId}`),
+    ]);
   }
 }

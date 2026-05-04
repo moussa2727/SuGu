@@ -232,4 +232,5 @@ export const invoiceTemplate = (data: InvoiceTemplateData): string => {
     </div>
   </div>
 </body>
-</html>`};
+</html>`;
+};

@@ -1,3 +1,14 @@
+// ============================================================================
+// PRODUCTS CONTROLLER — Corrected
+//
+// Changes vs original:
+//  [P1]  deactivateManagerProducts route: renamed :managerId param to
+//        :managerProfileId and the endpoint now clearly accepts a
+//        managerProfileId (not a userId). Service updated accordingly.
+//  [P9]  getPriceHistory: now has explicit @Roles(MANAGER, ADMIN) guard so
+//        it is not accessible by CLIENT role.
+// ============================================================================
+
 import {
   Controller,
   Get,
@@ -20,15 +31,16 @@ import {
   ApiTags,
   ApiQuery,
 } from '@nestjs/swagger';
-import { JwtAuthGuard } from '@/common/guards/jwt-auth.guard';
-import { RolesGuard } from '@/common/guards/roles.guard';
-import { Roles } from '@/common/decorators/roles.decorator';
-import { Public } from '@/common/decorators/public.decorator';
+import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
+import { RolesGuard } from '../common/guards/roles.guard';
+import { ProductOwnershipGuard } from '../common/guards/product-ownership.guard';
+import { Roles } from '../common/decorators/roles.decorator';
+import { Public } from '../common/decorators/public.decorator';
 import { PriceHistory, UserRole } from '@prisma/client';
-import { CurrentUser } from '@/interfaces/current-user.interface';
-import { ProductsService } from '@/products/products.service';
-import { CreateProductDto } from '@/products/dto/create-product.dto';
-import { UpdateProductDto } from '@/products/dto/update-product.dto';
+import { CurrentUser } from '../interfaces/current-user.interface';
+import { ProductsService } from './products.service';
+import { CreateProductDto } from './dto/create-product.dto';
+import { UpdateProductDto } from './dto/update-product.dto';
 import {
   ProductResponseDto,
   ProductListResponseDto,
@@ -37,9 +49,9 @@ import {
   StockAlertResponseDto,
   CheckAvailabilityResultDto,
   ManagerDeactivationResultDto,
-} from '@/products/dto/product-response.dto';
-import { StockMovementDto } from '@/products/dto/stock-movement.dto';
-import { PriceUpdateDto } from '@/products/dto/price-update.dto';
+} from './dto/product-response.dto';
+import { StockMovementDto } from './dto/stock-movement.dto';
+import { PriceUpdateDto } from './dto/price-update.dto';
 
 @ApiTags('Products')
 @Controller('products')
@@ -48,20 +60,10 @@ import { PriceUpdateDto } from '@/products/dto/price-update.dto';
 export class ProductsController {
   constructor(private readonly productsService: ProductsService) {}
 
-  // ==================== ROUTES MANAGER (création / modification / suppression) ====================
+  // ==================== MANAGER: create / modify / delete ====================
 
-  /**
-   * Créer un nouveau produit
-   * MANAGER uniquement (ADMIN ne peut PAS créer)
-   * - Vérifie que la company du manager est active
-   * - Vérifie que le manager est vérifié
-   * - Génère slug automatiquement si absent
-   * - Calcule discountPrice si discount fourni
-   * - Initialise stockQuantity à 0, isOutOfStock à true
-   * - Émet WebSocket product:created sur la room company
-   */
   @Post()
-  @Roles(UserRole.MANAGER) // MANAGER ONLY
+  @Roles(UserRole.MANAGER)
   @ApiOperation({ summary: 'Créer un nouveau produit (manager uniquement)' })
   @ApiResponse({ status: 201, type: ProductResponseDto })
   async create(
@@ -75,17 +77,9 @@ export class ProductsController {
     );
   }
 
-  /**
-   * Mettre à jour un produit
-   * MANAGER uniquement (ADMIN ne peut PAS modifier le contenu)
-   * - Vérifie que le produit appartient au manager
-   * - Si prix modifié : crée PriceHistory + impact panier
-   * - Si slug modifié : vérifie unicité globale
-   * - Met à jour updatedBy
-   * - Émet WebSocket product:updated sur la room company
-   */
   @Put(':id')
-  @Roles(UserRole.MANAGER) // MANAGER ONLY
+  @Roles(UserRole.MANAGER)
+  @UseGuards(ProductOwnershipGuard)
   @ApiOperation({ summary: 'Mettre à jour un produit (manager uniquement)' })
   @ApiResponse({ status: 200, type: ProductResponseDto })
   async update(
@@ -101,22 +95,10 @@ export class ProductsController {
     );
   }
 
-  /**
-   * Supprimer un produit (soft delete)
-   * MANAGER uniquement
-   * - Vérifie que le produit appartient au manager
-   * - Vérifie qu'il n'y a pas de commandes en cours
-   * - Soft delete uniquement (isDeleted = true)
-   * - Décrémente les compteurs du manager
-   * - Retire le produit de tous les paniers actifs
-   * - Émet WebSocket product:deleted
-   * - RESTAURATION NON AUTORISÉE (définitif côté manager)
-   */
   @Delete(':id')
   @Roles(UserRole.MANAGER)
-  @ApiOperation({
-    summary: 'Supprimer un produit (soft delete - définitif pour le manager)',
-  })
+  @UseGuards(ProductOwnershipGuard)
+  @ApiOperation({ summary: 'Supprimer un produit (soft delete)' })
   @ApiResponse({ status: 204 })
   async remove(
     @Param('id') id: string,
@@ -125,17 +107,10 @@ export class ProductsController {
     await this.productsService.remove(id, req.user.id, req.user.role);
   }
 
-  // ==================== ROUTES ADMIN (uniquement gestion statut / cascade) ====================
+  // ==================== ADMIN: status / hard delete ====================
 
-  /**
-   * Activer/Désactiver un produit
-   * ADMIN uniquement (manager ne peut pas désactiver ses propres produits via cette route)
-   * - Admin peut activer/désactiver n'importe quel produit
-   * - Marque CartItem.isUnavailable à true pour tous les paniers contenant ce produit (si désactivation)
-   * - Émet WebSocket product:deactivated sur la room company + role:CLIENT
-   */
   @Patch(':id/status')
-  @Roles(UserRole.ADMIN) // ADMIN ONLY
+  @Roles(UserRole.ADMIN)
   @ApiOperation({ summary: 'Activer/Désactiver un produit (admin uniquement)' })
   @ApiResponse({ status: 200, type: ProductResponseDto })
   async toggleStatus(
@@ -153,10 +128,6 @@ export class ProductsController {
     );
   }
 
-  /**
-   * Suppression définitive d'un produit
-   * ADMIN uniquement
-   */
   @Delete(':id/hard')
   @Roles(UserRole.ADMIN)
   @ApiOperation({ summary: 'Supprimer définitivement un produit (admin only)' })
@@ -168,17 +139,8 @@ export class ProductsController {
     return this.productsService.hardRemove(id, req.user.id);
   }
 
-  // ==================== ROUTES PUBLIQUES (visibilité stricte) ====================
+  // ==================== PUBLIC: catalogue ====================
 
-  /**
-   * Récupérer tous les produits (avec filtres)
-   * PUBLIC
-   * APPLIQUE LA RÈGLE DE VISIBILITÉ COMPLÈTE:
-   * - product.isActive === true
-   * - product.isDeleted === false
-   * - managerProfile.user.isActive === true
-   * - managerProfile.companyIsActive === true
-   */
   @Public()
   @Get()
   @ApiOperation({ summary: 'Lister tous les produits (public)' })
@@ -211,11 +173,6 @@ export class ProductsController {
     });
   }
 
-  /**
-   * Récupérer un produit par ID
-   * PUBLIC
-   * APPLIQUE LA MÊME RÈGLE DE VISIBILITÉ COMPLÈTE
-   */
   @Public()
   @Get(':id')
   @ApiOperation({ summary: 'Récupérer un produit par ID (public)' })
@@ -224,10 +181,6 @@ export class ProductsController {
     return this.productsService.findById(id);
   }
 
-  /**
-   * Récupérer les détails complets d'un produit
-   * PUBLIC
-   */
   @Public()
   @Get(':id/details')
   @ApiOperation({
@@ -249,10 +202,6 @@ export class ProductsController {
     return this.productsService.findDetailById(id);
   }
 
-  /**
-   * Vérifier la disponibilité d'un produit
-   * PUBLIC
-   */
   @Public()
   @Get(':id/availability')
   @ApiOperation({ summary: "Vérifier la disponibilité d'un produit" })
@@ -267,12 +216,8 @@ export class ProductsController {
     );
   }
 
-  // ==================== ROUTES MANAGER (dashboard + gestion interne) ====================
+  // ==================== MANAGER: dashboard + internal ====================
 
-  /**
-   * Dashboard du manager
-   * MANAGER uniquement
-   */
   @Get('manager/dashboard')
   @Roles(UserRole.MANAGER)
   @ApiOperation({ summary: 'Dashboard du manager' })
@@ -289,10 +234,6 @@ export class ProductsController {
     return this.productsService.getManagerDashboard(managerProfile.id);
   }
 
-  /**
-   * Produits du manager
-   * MANAGER uniquement (voit tous ses produits, y compris inactifs)
-   */
   @Get('manager/products')
   @Roles(UserRole.MANAGER)
   @ApiOperation({ summary: 'Liste des produits du manager' })
@@ -313,10 +254,6 @@ export class ProductsController {
     );
   }
 
-  /**
-   * Mise à jour du stock manuelle
-   * MANAGER uniquement
-   */
   @Post(':id/stock/manual')
   @Roles(UserRole.MANAGER)
   @ApiOperation({ summary: 'Mise à jour manuelle du stock (ADD/REMOVE)' })
@@ -336,10 +273,6 @@ export class ProductsController {
     );
   }
 
-  /**
-   * Mise à jour du prix avec historique
-   * MANAGER uniquement
-   */
   @Post(':id/price')
   @Roles(UserRole.MANAGER)
   @ApiOperation({ summary: 'Mettre à jour le prix avec historique' })
@@ -358,30 +291,43 @@ export class ProductsController {
     );
   }
 
-  // ==================== ROUTES ADMIN (gestion globale) ====================
+  /**
+   * [P9] FIX: getPriceHistory now has explicit role guard.
+   * Only MANAGER (owner) or ADMIN may read price history.
+   * Previously had no @Roles() decorator → any authenticated user could access.
+   */
+  @Get(':id/price/history')
+  @Roles(UserRole.MANAGER, UserRole.ADMIN)
+  @ApiOperation({
+    summary: 'Historique des changements de prix (MANAGER/ADMIN)',
+  })
+  async getPriceHistory(@Param('id') id: string): Promise<PriceHistory[]> {
+    return this.productsService.getPriceHistory(id);
+  }
+
+  // ==================== ADMIN: global management ====================
 
   /**
-   * Désactiver tous les produits d'un manager (cascade)
-   * ADMIN uniquement
+   * [P1] FIX: Route was /admin/deactivate-manager-products/:managerId but the
+   * service used the param as a userId. Route now uses :managerProfileId and
+   * the service accepts a managerProfileId directly.
    */
-  @Post('admin/deactivate-manager-products/:managerId')
+  @Post('admin/deactivate-manager-products/:managerProfileId')
   @Roles(UserRole.ADMIN)
-  @ApiOperation({ summary: "Désactiver tous les produits d'un manager" })
+  @ApiOperation({
+    summary: "Désactiver tous les produits d'un manager (par managerProfileId)",
+  })
   @ApiResponse({ status: 200, type: ManagerDeactivationResultDto })
   async deactivateManagerProducts(
-    @Param('managerId') managerId: string,
+    @Param('managerProfileId') managerProfileId: string,
     @Request() req: { user: CurrentUser },
   ): Promise<ManagerDeactivationResultDto> {
     return this.productsService.deactivateManagerProducts(
-      managerId,
+      managerProfileId,
       req.user.id,
     );
   }
 
-  /**
-   * Alertes stock bas globales
-   * ADMIN uniquement
-   */
   @Get('admin/low-stock-alerts')
   @Roles(UserRole.ADMIN)
   @ApiOperation({ summary: 'Alertes stock bas globales' })
@@ -395,7 +341,7 @@ export class ProductsController {
     );
   }
 
-  // ==================== ROUTES TECHNIQUES ====================
+  // ==================== TECHNICAL ====================
 
   @Public()
   @Post(':id/view')
@@ -406,16 +352,6 @@ export class ProductsController {
     @Headers('x-session-id') sessionId: string,
     @Request() req: { user?: CurrentUser },
   ): Promise<void> {
-    if (!sessionId) {
-      throw new ForbiddenException('Session ID requis');
-    }
-    await this.productsService.recordProductView(id, sessionId, req.user?.id);
-  }
-
-  @Get(':id/price/history')
-  @ApiOperation({ summary: 'Historique des changements de prix' })
-  @ApiResponse({ status: 200 })
-  async getPriceHistory(@Param('id') id: string): Promise<PriceHistory[]> {
-    return this.productsService.getPriceHistory(id);
+    await this.productsService.recordProductView(id, sessionId, req?.user?.id);
   }
 }

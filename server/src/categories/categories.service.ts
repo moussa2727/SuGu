@@ -10,7 +10,6 @@ import { CreateCategoryDto, UpdateCategoryDto } from './dto';
 import { RedisService } from '@/cache/redis.service';
 import { Category } from '@prisma/client';
 
-
 interface CategoryWithRelations extends Category {
   parent?: Category | null;
   children?: Category[];

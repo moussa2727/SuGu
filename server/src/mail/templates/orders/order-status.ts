@@ -5,9 +5,7 @@ export interface OrderStatusTemplateData {
   message: string;
 }
 
-export const orderStatusTemplate = (
-  data: OrderStatusTemplateData,
-): string => `
+export const orderStatusTemplate = (data: OrderStatusTemplateData): string => `
 <!DOCTYPE html>
 <html lang="fr">
 <head>

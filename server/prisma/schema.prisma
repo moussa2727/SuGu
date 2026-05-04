@@ -907,6 +907,10 @@ model Commission {
   commissionAmount Float @map("commission_amount")
   orderCount       Int   @map("order_count")
 
+  // Statut et rappels
+  status        String @default("PENDING") @map("status") // PENDING, PAID, SUSPENDED
+  reminderCount Int    @default(0) @map("reminder_count")
+
   createdAt DateTime @default(now()) @map("created_at")
 
   @@index([managerProfileId])

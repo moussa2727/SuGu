@@ -6,6 +6,7 @@ import {
   Min,
   Max,
   IsBoolean,
+  IsString,
 } from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
@@ -47,6 +48,14 @@ export class ReviewQueryDto {
   @Max(5)
   minRating?: number;
 
+  @ApiPropertyOptional({ example: 5, description: 'Note maximum (1-5)' })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(5)
+  maxRating?: number;
+
   @ApiPropertyOptional({
     example: true,
     description: 'Filtrer les avis vérifiés — ADMIN uniquement',
@@ -64,4 +73,22 @@ export class ReviewQueryDto {
   @Type(() => Boolean)
   @IsBoolean()
   isVisible?: boolean;
+
+  @ApiPropertyOptional({
+    example: 'createdAt',
+    enum: ['createdAt', 'rating', 'likeCount'],
+    description: 'Champ de tri',
+  })
+  @IsOptional()
+  @IsString()
+  sortBy?: 'createdAt' | 'rating' | 'likeCount' = 'createdAt';
+
+  @ApiPropertyOptional({
+    example: 'desc',
+    enum: ['asc', 'desc'],
+    description: 'Ordre de tri',
+  })
+  @IsOptional()
+  @IsString()
+  sortOrder?: 'asc' | 'desc' = 'desc';
 }
