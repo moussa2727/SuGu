@@ -3,10 +3,9 @@ import {
   NestInterceptor,
   ExecutionContext,
   CallHandler,
-  RequestTimeoutException,
 } from '@nestjs/common';
-import { Observable, timer } from 'rxjs';
-import { map, raceWith } from 'rxjs/operators';
+import { Observable } from 'rxjs';
+import { map } from 'rxjs/operators';
 import { Request, Response } from 'express';
 
 export interface ApiResponse<T> {

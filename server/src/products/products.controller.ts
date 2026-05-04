@@ -1,12 +1,5 @@
 // ============================================================================
-// PRODUCTS CONTROLLER — Corrected
-//
-// Changes vs original:
-//  [P1]  deactivateManagerProducts route: renamed :managerId param to
-//        :managerProfileId and the endpoint now clearly accepts a
-//        managerProfileId (not a userId). Service updated accordingly.
-//  [P9]  getPriceHistory: now has explicit @Roles(MANAGER, ADMIN) guard so
-//        it is not accessible by CLIENT role.
+// PRODUCTS CONTROLLER
 // ============================================================================
 
 import {
@@ -31,13 +24,13 @@ import {
   ApiTags,
   ApiQuery,
 } from '@nestjs/swagger';
-import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
-import { RolesGuard } from '../common/guards/roles.guard';
-import { ProductOwnershipGuard } from '../common/guards/product-ownership.guard';
-import { Roles } from '../common/decorators/roles.decorator';
-import { Public } from '../common/decorators/public.decorator';
+import { JwtAuthGuard } from '@/common/guards/jwt-auth.guard';
+import { RolesGuard } from '@/common/guards/roles.guard';
+import { ProductOwnershipGuard } from '@/common/guards/product-ownership.guard';
+import { Roles } from '@/common/decorators/roles.decorator';
+import { Public } from '@/common/decorators/public.decorator';
 import { PriceHistory, UserRole } from '@prisma/client';
-import { CurrentUser } from '../interfaces/current-user.interface';
+import { CurrentUser } from '@/interfaces/current-user.interface';
 import { ProductsService } from './products.service';
 import { CreateProductDto } from './dto/create-product.dto';
 import { UpdateProductDto } from './dto/update-product.dto';

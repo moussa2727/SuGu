@@ -1,4 +1,9 @@
-import { Injectable, Logger, ForbiddenException, NotFoundException } from '@nestjs/common';
+import {
+  Injectable,
+  Logger,
+  ForbiddenException,
+  NotFoundException,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '@/database/prisma.service';
 import { NotificationsService } from '@/notifications/notifications.service';
@@ -14,11 +19,15 @@ import {
 } from '@prisma/client';
 import { RedisService } from '@/cache/redis.service';
 import { QueueService } from '@/queue/queue.service';
-import { FixedInterval, ManagerDashboardComparison, AnalyticsPeriodHelper, ResolvedPeriod } from './analytics.period.helper';
-
+import {
+  FixedInterval,
+  ManagerDashboardComparison,
+  AnalyticsPeriodHelper,
+  ResolvedPeriod,
+} from './analytics.period.helper';
 
 // ─── Types internes du patch ─────────────────────────────────
- 
+
 export interface PeriodStats {
   ca: number;
   totalOrders: number;
@@ -28,7 +37,6 @@ export interface PeriodStats {
   totalRatings: number;
   commissionsTotal: number;
 }
-
 
 export interface DashboardStats {
   users: {
@@ -182,7 +190,7 @@ export class AnalyticsService {
       user.managerProfileId !== requestedManagerId
     ) {
       throw new ForbiddenException(
-        'Vous ne pouvez accéder qu\'à vos propres données analytiques',
+        "Vous ne pouvez accéder qu'à vos propres données analytiques",
       );
     }
   }
@@ -1608,20 +1616,17 @@ export class AnalyticsService {
     );
 
     // Envoyer email
-    await this.mailService.sendCommissionReminderEmail(
-      manager.user.email,
-      {
-        managerName: manager.user.firstName,
-        companyName: manager.companyName,
-        commissionAmount,
-        periodStart,
-        periodEnd,
-        dueDate,
-        reminderType: 'reminder_1',
-        daysOverdue: 0,
-        frontendUrl: this.configService.get<string>('FRONTEND_URL')!,
-      },
-    );
+    await this.mailService.sendCommissionReminderEmail(manager.user.email, {
+      managerName: manager.user.firstName,
+      companyName: manager.companyName,
+      commissionAmount,
+      periodStart,
+      periodEnd,
+      dueDate,
+      reminderType: 'reminder_1',
+      daysOverdue: 0,
+      frontendUrl: this.configService.get<string>('FRONTEND_URL')!,
+    });
 
     this.logger.log(
       `Commission générée pour manager ${manager.id}: ${commissionAmount}€`,
@@ -1745,7 +1750,11 @@ export class AnalyticsService {
         periodStart: commission.periodStart,
         periodEnd: commission.periodEnd,
         dueDate: commission.dueDate,
-        reminderType: reminderType as 'reminder_1' | 'reminder_2' | 'urgent' | 'suspension',
+        reminderType: reminderType as
+          | 'reminder_1'
+          | 'reminder_2'
+          | 'urgent'
+          | 'suspension',
         daysOverdue: daysSinceGeneration,
         frontendUrl: this.configService.get<string>('FRONTEND_URL')!,
       },
@@ -1756,256 +1765,270 @@ export class AnalyticsService {
     );
   }
 
-async getManagerDashboardWithComparison(
-  managerId: string,
-  user: CurrentUser,
-  params: {
-    interval?: FixedInterval;
-    from?: Date;
-    to?: Date;
-  } = {},
-): Promise<ManagerDashboardComparison> {
-  this.validateManagerPerimetre(managerId, user);
+  async getManagerDashboardWithComparison(
+    managerId: string,
+    user: CurrentUser,
+    params: {
+      interval?: FixedInterval;
+      from?: Date;
+      to?: Date;
+    } = {},
+  ): Promise<ManagerDashboardComparison> {
+    this.validateManagerPerimetre(managerId, user);
 
-  const manager = await this.prisma.managerProfile.findUnique({
-    where: { id: managerId },
-  });
-  if (!manager) {
-    throw new ForbiddenException('Manager non trouvé');
+    const manager = await this.prisma.managerProfile.findUnique({
+      where: { id: managerId },
+    });
+    if (!manager) {
+      throw new ForbiddenException('Manager non trouvé');
+    }
+
+    // Résoudre les deux périodes
+    const { current, previous } = AnalyticsPeriodHelper.resolvePair(params);
+
+    // Clé cache déterministe
+    const cacheKey = `manager_comparison_${managerId}_${current.from.getTime()}_${current.to.getTime()}`;
+    const cached = await this.redis.get<ManagerDashboardComparison>(cacheKey);
+    if (cached) return cached;
+
+    // Calculs en parallèle — aucune requête en double
+    const [currentStats, previousStats, topProducts, stockData] =
+      await Promise.all([
+        this.calculatePeriodStats(managerId, current),
+        this.calculatePeriodStats(managerId, previous),
+        this.getTopProductsForManager(managerId),
+        this.getStockSnapshotForManager(managerId),
+      ]);
+
+    const avgOrderValueCurrent =
+      currentStats.totalOrders > 0
+        ? currentStats.ca / currentStats.totalOrders
+        : 0;
+    const avgOrderValuePrevious =
+      previousStats.totalOrders > 0
+        ? previousStats.ca / previousStats.totalOrders
+        : 0;
+
+    const conversionCurrent =
+      currentStats.totalCarts > 0
+        ? currentStats.totalOrders / currentStats.totalCarts
+        : 0;
+    const conversionPrevious =
+      previousStats.totalCarts > 0
+        ? previousStats.totalOrders / previousStats.totalCarts
+        : 0;
+
+    const result: ManagerDashboardComparison = {
+      period: {
+        current: {
+          from: current.from.toISOString(),
+          to: current.to.toISOString(),
+          label: current.label,
+        },
+        previous: {
+          from: previous.from.toISOString(),
+          to: previous.to.toISOString(),
+          label: previous.label,
+        },
+      },
+      revenue: {
+        total: AnalyticsPeriodHelper.buildMetric(
+          currentStats.ca,
+          previousStats.ca,
+        ),
+        averageOrderValue: AnalyticsPeriodHelper.buildMetric(
+          avgOrderValueCurrent,
+          avgOrderValuePrevious,
+        ),
+      },
+      orders: {
+        total: AnalyticsPeriodHelper.buildMetric(
+          currentStats.totalOrders,
+          previousStats.totalOrders,
+        ),
+        averageOrderValue: AnalyticsPeriodHelper.buildMetric(
+          avgOrderValueCurrent,
+          avgOrderValuePrevious,
+        ),
+      },
+      conversion: {
+        cartToOrderRate: AnalyticsPeriodHelper.buildMetric(
+          conversionCurrent,
+          conversionPrevious,
+        ),
+        totalCarts: AnalyticsPeriodHelper.buildMetric(
+          currentStats.totalCarts,
+          previousStats.totalCarts,
+        ),
+        totalOrders: AnalyticsPeriodHelper.buildMetric(
+          currentStats.totalOrders,
+          previousStats.totalOrders,
+        ),
+      },
+      satisfaction: {
+        averageRating: AnalyticsPeriodHelper.buildMetric(
+          currentStats.averageRating,
+          previousStats.averageRating,
+        ),
+        totalRatings: AnalyticsPeriodHelper.buildMetric(
+          currentStats.totalRatings,
+          previousStats.totalRatings,
+        ),
+      },
+      commissions: {
+        total: AnalyticsPeriodHelper.buildMetric(
+          currentStats.commissionsTotal,
+          previousStats.commissionsTotal,
+        ),
+      },
+      topProducts,
+      stock: stockData,
+    };
+
+    await this.redis.set(cacheKey, result, 900); // 15 min
+    return result;
   }
 
-  // Résoudre les deux périodes
-  const { current, previous } = AnalyticsPeriodHelper.resolvePair(params);
+  // ─── Méthodes privées ─────────────────────────────────────────
 
-  // Clé cache déterministe
-  const cacheKey = `manager_comparison_${managerId}_${current.from.getTime()}_${current.to.getTime()}`;
-  const cached = await this.redis.get<ManagerDashboardComparison>(cacheKey);
-  if (cached) return cached;
+  /**
+   * Calcule les métriques comparables pour une période donnée.
+   * Remplace calculateManagerStats pour les cas de comparaison.
+   * L'ancienne méthode reste utilisée par getManagerDashboard (rétrocompat).
+   */
+  private async calculatePeriodStats(
+    managerId: string,
+    period: ResolvedPeriod,
+  ): Promise<PeriodStats> {
+    const dateFilter = {
+      createdAt: { gte: period.from, lte: period.to },
+    };
 
-  // Calculs en parallèle — aucune requête en double
-  const [currentStats, previousStats, topProducts, stockData] = await Promise.all([
-    this.calculatePeriodStats(managerId, current),
-    this.calculatePeriodStats(managerId, previous),
-    this.getTopProductsForManager(managerId),
-    this.getStockSnapshotForManager(managerId),
-  ]);
-
-  const avgOrderValueCurrent =
-    currentStats.totalOrders > 0 ? currentStats.ca / currentStats.totalOrders : 0;
-  const avgOrderValuePrevious =
-    previousStats.totalOrders > 0 ? previousStats.ca / previousStats.totalOrders : 0;
-
-  const conversionCurrent =
-    currentStats.totalCarts > 0 ? currentStats.totalOrders / currentStats.totalCarts : 0;
-  const conversionPrevious =
-    previousStats.totalCarts > 0 ? previousStats.totalOrders / previousStats.totalCarts : 0;
-
-  const result: ManagerDashboardComparison = {
-    period: {
-      current: {
-        from: current.from.toISOString(),
-        to: current.to.toISOString(),
-        label: current.label,
-      },
-      previous: {
-        from: previous.from.toISOString(),
-        to: previous.to.toISOString(),
-        label: previous.label,
-      },
-    },
-    revenue: {
-      total: AnalyticsPeriodHelper.buildMetric(currentStats.ca, previousStats.ca),
-      averageOrderValue: AnalyticsPeriodHelper.buildMetric(
-        avgOrderValueCurrent,
-        avgOrderValuePrevious,
-      ),
-    },
-    orders: {
-      total: AnalyticsPeriodHelper.buildMetric(
-        currentStats.totalOrders,
-        previousStats.totalOrders,
-      ),
-      averageOrderValue: AnalyticsPeriodHelper.buildMetric(
-        avgOrderValueCurrent,
-        avgOrderValuePrevious,
-      ),
-    },
-    conversion: {
-      cartToOrderRate: AnalyticsPeriodHelper.buildMetric(conversionCurrent, conversionPrevious),
-      totalCarts: AnalyticsPeriodHelper.buildMetric(
-        currentStats.totalCarts,
-        previousStats.totalCarts,
-      ),
-      totalOrders: AnalyticsPeriodHelper.buildMetric(
-        currentStats.totalOrders,
-        previousStats.totalOrders,
-      ),
-    },
-    satisfaction: {
-      averageRating: AnalyticsPeriodHelper.buildMetric(
-        currentStats.averageRating,
-        previousStats.averageRating,
-      ),
-      totalRatings: AnalyticsPeriodHelper.buildMetric(
-        currentStats.totalRatings,
-        previousStats.totalRatings,
-      ),
-    },
-    commissions: {
-      total: AnalyticsPeriodHelper.buildMetric(
-        currentStats.commissionsTotal,
-        previousStats.commissionsTotal,
-      ),
-    },
-    topProducts,
-    stock: stockData,
-  };
-
-  await this.redis.set(cacheKey, result, 900); // 15 min
-  return result;
-}
-
-// ─── Méthodes privées ─────────────────────────────────────────
-
-/**
- * Calcule les métriques comparables pour une période donnée.
- * Remplace calculateManagerStats pour les cas de comparaison.
- * L'ancienne méthode reste utilisée par getManagerDashboard (rétrocompat).
- */
-private async calculatePeriodStats(
-  managerId: string,
-  period: ResolvedPeriod,
-): Promise<PeriodStats> {
-  const dateFilter = {
-    createdAt: { gte: period.from, lte: period.to },
-  };
-
-  const productFilter = {
-    items: {
-      some: {
-        product: { managerProfileId: managerId },
-      },
-    },
-  };
-
-  const [orderAgg, cartCount, reviewAgg, commissionAgg] = await Promise.all([
-    // CA + nb commandes sur la période
-    this.prisma.order.aggregate({
-      where: { ...dateFilter, ...productFilter },
-      _sum: { totalAmount: true },
-      _count: { id: true },
-    }),
-
-    // Paniers sur la période
-    this.prisma.cart.count({
-      where: {
-        ...dateFilter,
-        items: {
-          some: { product: { managerProfileId: managerId } },
+    const productFilter = {
+      items: {
+        some: {
+          product: { managerProfileId: managerId },
         },
       },
-    }),
+    };
 
-    // Satisfaction sur la période
-    this.prisma.review.aggregate({
-      where: {
-        ...dateFilter,
-        product: { managerProfileId: managerId },
-        isVisible: true,
-      },
-      _avg: { rating: true },
-      _count: { rating: true },
-    }),
-
-    // Commissions générées sur la période
-    this.prisma.commission.aggregate({
-      where: {
-        managerProfileId: managerId,
-        periodStart: { gte: period.from },
-        periodEnd: { lte: period.to },
-      },
-      _sum: { commissionAmount: true },
-    }),
-  ]);
-
-  return {
-    ca: orderAgg._sum.totalAmount || 0,
-    totalOrders: orderAgg._count.id || 0,
-    totalAmount: orderAgg._sum.totalAmount || 0,
-    totalCarts: cartCount,
-    averageRating: reviewAgg._avg.rating || 0,
-    totalRatings: reviewAgg._count.rating || 0,
-    commissionsTotal: commissionAgg._sum.commissionAmount || 0,
-  };
-}
-
-/**
- * Top produits — snapshot courant, non filtré par période
- * (cohérent avec le workflow : top produits = historique total des ventes)
- */
-private async getTopProductsForManager(managerId: string) {
-  const products = await this.prisma.product.findMany({
-    where: { managerProfileId: managerId, isDeleted: false },
-    orderBy: { totalSold: 'desc' },
-    take: 10,
-    select: { id: true, name: true, totalSold: true, price: true },
-  });
-
-  return products.map((p) => ({
-    id: p.id,
-    name: p.name,
-    totalSold: p.totalSold,
-    revenue: p.totalSold * p.price,
-  }));
-}
-
-/**
- * Snapshot stock — non filtré par période
- */
-private async getStockSnapshotForManager(managerId: string) {
-  const thirtyDaysAgo = new Date();
-  thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
-
-  const [totalStockValue, lowStockCount, criticalStockCount, movements] =
-    await Promise.all([
-      this.prisma.product.aggregate({
-        where: { managerProfileId: managerId, isDeleted: false },
-        _sum: { stockQuantity: true },
+    const [orderAgg, cartCount, reviewAgg, commissionAgg] = await Promise.all([
+      // CA + nb commandes sur la période
+      this.prisma.order.aggregate({
+        where: { ...dateFilter, ...productFilter },
+        _sum: { totalAmount: true },
+        _count: { id: true },
       }),
-      this.prisma.product.count({
-        where: { managerProfileId: managerId, stockQuantity: { lt: 10 } },
+
+      // Paniers sur la période
+      this.prisma.cart.count({
+        where: {
+          ...dateFilter,
+          items: {
+            some: { product: { managerProfileId: managerId } },
+          },
+        },
       }),
-      this.prisma.product.count({
+
+      // Satisfaction sur la période
+      this.prisma.review.aggregate({
+        where: {
+          ...dateFilter,
+          product: { managerProfileId: managerId },
+          isVisible: true,
+        },
+        _avg: { rating: true },
+        _count: { rating: true },
+      }),
+
+      // Commissions générées sur la période
+      this.prisma.commission.aggregate({
         where: {
           managerProfileId: managerId,
-          isActive: true,
-          isDeleted: false,
-          stockQuantity: { lte: 5 },
+          periodStart: { gte: period.from },
+          periodEnd: { lte: period.to },
         },
-      }),
-      this.prisma.stockMovement.findMany({
-        where: {
-          product: { managerProfileId: managerId },
-          createdAt: { gte: thirtyDaysAgo },
-        },
-        orderBy: { createdAt: 'asc' },
-        select: { createdAt: true, newStock: true },
+        _sum: { commissionAmount: true },
       }),
     ]);
 
-  const stockByDay = new Map<string, number>();
-  for (const m of movements) {
-    stockByDay.set(m.createdAt.toISOString().split('T')[0], m.newStock);
+    return {
+      ca: orderAgg._sum.totalAmount || 0,
+      totalOrders: orderAgg._count.id || 0,
+      totalAmount: orderAgg._sum.totalAmount || 0,
+      totalCarts: cartCount,
+      averageRating: reviewAgg._avg.rating || 0,
+      totalRatings: reviewAgg._count.rating || 0,
+      commissionsTotal: commissionAgg._sum.commissionAmount || 0,
+    };
   }
 
-  return {
-    totalValue: totalStockValue._sum.stockQuantity || 0,
-    lowStockCount,
-    criticalStockCount,
-    evolution: Array.from(stockByDay.entries())
-      .map(([date, quantity]) => ({ date, quantity }))
-      .sort((a, b) => a.date.localeCompare(b.date)),
-  };
-}
+  /**
+   * Top produits — snapshot courant, non filtré par période
+   * (cohérent avec le workflow : top produits = historique total des ventes)
+   */
+  private async getTopProductsForManager(managerId: string) {
+    const products = await this.prisma.product.findMany({
+      where: { managerProfileId: managerId, isDeleted: false },
+      orderBy: { totalSold: 'desc' },
+      take: 10,
+      select: { id: true, name: true, totalSold: true, price: true },
+    });
 
+    return products.map((p) => ({
+      id: p.id,
+      name: p.name,
+      totalSold: p.totalSold,
+      revenue: p.totalSold * p.price,
+    }));
+  }
+
+  /**
+   * Snapshot stock — non filtré par période
+   */
+  private async getStockSnapshotForManager(managerId: string) {
+    const thirtyDaysAgo = new Date();
+    thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
+
+    const [totalStockValue, lowStockCount, criticalStockCount, movements] =
+      await Promise.all([
+        this.prisma.product.aggregate({
+          where: { managerProfileId: managerId, isDeleted: false },
+          _sum: { stockQuantity: true },
+        }),
+        this.prisma.product.count({
+          where: { managerProfileId: managerId, stockQuantity: { lt: 10 } },
+        }),
+        this.prisma.product.count({
+          where: {
+            managerProfileId: managerId,
+            isActive: true,
+            isDeleted: false,
+            stockQuantity: { lte: 5 },
+          },
+        }),
+        this.prisma.stockMovement.findMany({
+          where: {
+            product: { managerProfileId: managerId },
+            createdAt: { gte: thirtyDaysAgo },
+          },
+          orderBy: { createdAt: 'asc' },
+          select: { createdAt: true, newStock: true },
+        }),
+      ]);
+
+    const stockByDay = new Map<string, number>();
+    for (const m of movements) {
+      stockByDay.set(m.createdAt.toISOString().split('T')[0], m.newStock);
+    }
+
+    return {
+      totalValue: totalStockValue._sum.stockQuantity || 0,
+      lowStockCount,
+      criticalStockCount,
+      evolution: Array.from(stockByDay.entries())
+        .map(([date, quantity]) => ({ date, quantity }))
+        .sort((a, b) => a.date.localeCompare(b.date)),
+    };
+  }
 }

@@ -7,7 +7,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import * as nodemailer from 'nodemailer';
 import { Transporter } from 'nodemailer';
-import { testEmailTemplate } from '../mail/templates/shared';
+import { testEmailTemplate } from '@/mail/templates/shared';
 
 export interface EmailOptions {
   to: string | string[];

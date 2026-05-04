@@ -1,16 +1,5 @@
 // ============================================================================
-// PRODUCTS UPLOAD CONTROLLER — Corrected
-//
-// Changes vs original:
-//  [P11] ProductOwnershipGuard applied at class level — replaces the
-//        copy-pasted ownership check in every method. DRY, consistent, and
-//        the guard attaches the resolved product to req.product.
-//  [P12] Image limit aligned with products-workflow.yaml: MAX 10 images
-//        (was 5 in code but 10 in spec — spec is authoritative).
-//  [P13] deleteImage: check now also considers that a product without any
-//        ProductImage entries but with a photoUrl must always keep its
-//        primary photoUrl. The guard + product model ensures photoUrl is
-//        always derived from the primary ProductImage.
+// PRODUCTS UPLOAD CONTROLLER
 // ============================================================================
 
 import {
@@ -39,7 +28,7 @@ import {
 import { JwtAuthGuard } from '@/common/guards/jwt-auth.guard';
 import { RolesGuard } from '@/common/guards/roles.guard';
 import { Roles } from '@/common/decorators/roles.decorator';
-import { ProductOwnershipGuard } from '../common/guards/product-ownership.guard';
+import { ProductOwnershipGuard } from '@/common/guards/product-ownership.guard';
 import { UserRole } from '@prisma/client';
 import { CloudinaryService } from '@/common/cloudinary/cloudinary.service';
 import { ProductsRepository } from './repositories/products.repository';

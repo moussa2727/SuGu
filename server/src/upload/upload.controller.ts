@@ -17,7 +17,7 @@ import { UserRole } from '@prisma/client';
 import { CloudinaryService } from '@/common/cloudinary/cloudinary.service';
 import { UsersService } from '@/users/users.service';
 import { CurrentUser } from '@/common/decorators/current-user.decorator';
-import type { CurrentUser as CurrentUserType } from '../interfaces/current-user.interface';
+import type { CurrentUser as CurrentUserType } from '@/interfaces/current-user.interface';
 
 @ApiTags('upload')
 @Controller('uploads')

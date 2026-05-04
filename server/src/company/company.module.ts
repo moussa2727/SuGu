@@ -1,12 +1,5 @@
 // ============================================================================
 // COMPANY MODULE
-//
-// Changes vs original:
-//  - AppEventsService is NOT provided here; it comes from AppEventsModule
-//    (@Global) so the same singleton is shared across the whole app.
-//  - CompanyGateway removed from exports — other modules must use
-//    AppEventsService (via AppEventsModule) to emit events, never import the
-//    gateway directly.
 // ============================================================================
 
 import { Module } from '@nestjs/common';

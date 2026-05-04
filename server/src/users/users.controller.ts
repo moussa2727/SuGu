@@ -1,11 +1,5 @@
 // ============================================================================
-// USERS CONTROLLER - Gestion des endpoints HTTP pour les utilisateurs
-// ============================================================================
-// Ordre des méthodes:
-// 1. Routes PUBLIQUES (sans authentification)
-// 2. Routes USER (utilisateur connecté)
-// 3. Routes MANAGER (nécessite rôle MANAGER ou ADMIN)
-// 4. Routes ADMIN (nécessite rôle ADMIN uniquement)
+// USERS CONTROLLER
 // ============================================================================
 
 import {

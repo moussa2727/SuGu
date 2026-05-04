@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
-import { AnalyticsService } from '../analytics/analytics.service';
+import { AnalyticsService } from '@/analytics/analytics.service';
 
 @Injectable()
 export class CommissionReminderCron {

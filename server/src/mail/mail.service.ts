@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { EmailConfig } from '../config/email.config';
+import { EmailConfig } from '@/config/email.config';
 import {
   welcomeTemplate,
   resetPasswordTemplate,
@@ -368,7 +368,10 @@ export class MailService {
       to,
       subject,
       html,
-      priority: data.reminderType === 'urgent' || data.reminderType === 'suspension' ? 'high' : 'normal',
+      priority:
+        data.reminderType === 'urgent' || data.reminderType === 'suspension'
+          ? 'high'
+          : 'normal',
     });
   }
 }

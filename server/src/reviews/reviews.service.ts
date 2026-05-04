@@ -1,15 +1,5 @@
 // ============================================================================
 // ReviewsService
-//
-// Business rules:
-//  - Only CLIENT can create reviews (one per product).
-//  - Create atomically recalculates product averageRating + reviewCount.
-//  - MANAGER has read-only access to reviews on their own products.
-//  - ADMIN can moderate (toggle isVisible) any review.
-//  - Any authenticated user can toggle a like on a review they did not write.
-//  - Company rating = unweighted average of product averages (updated async).
-//  - Visible-only results for public/CLIENT reads; MANAGER/ADMIN see all.
-// ============================================================================
 
 import {
   BadRequestException,

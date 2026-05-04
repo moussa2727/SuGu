@@ -1,10 +1,4 @@
-import {
-  IsString,
-  IsUUID,
-  IsOptional,
-  IsEnum,
-  IsObject,
-} from 'class-validator';
+import { IsString, IsUUID, IsOptional, IsEnum } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
   NotificationType,

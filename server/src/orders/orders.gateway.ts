@@ -1,12 +1,5 @@
 // ============================================================================
 // OrdersGateway — Socket.IO namespace /orders
-//
-// Room conventions:
-//   orders:client:<userId>             → client receives their own order events
-//   orders:manager:<managerProfileId>  → manager receives events for their items
-//
-// Auth: WsJwtGuard validates the JWT on connect; unauthenticated sockets are
-// disconnected immediately.
 // ============================================================================
 
 import { Logger, UseGuards } from '@nestjs/common';

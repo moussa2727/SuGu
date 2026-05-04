@@ -1,19 +1,5 @@
 // ============================================================================
-// ReviewsController  — /reviews
-//
-// Route access:
-//   POST   /reviews                              → CLIENT
-//   GET    /reviews                              → MANAGER (own products) | ADMIN
-//   GET    /reviews/my                           → CLIENT
-//   GET    /reviews/product/:productId           → public
-//   GET    /reviews/product/:productId/manager   → MANAGER
-//   GET    /reviews/product/:productId/summary   → public
-//   GET    /reviews/:id                          → JWT
-//   GET    /reviews/:id/has-reviewed             → CLIENT (check before create)
-//   PATCH  /reviews/:id                          → CLIENT (own)
-//   PATCH  /reviews/:id/moderate                 → ADMIN
-//   DELETE /reviews/:id                          → CLIENT (own) | ADMIN
-//   POST   /reviews/:id/like                     → JWT (not own review)
+// ReviewsController
 // ============================================================================
 
 import {

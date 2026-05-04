@@ -4,10 +4,10 @@ import { ConfigService } from '@nestjs/config';
 import { QueueService } from './queue.service';
 import { QueueController } from './queue.controller';
 import { EmailProcessor } from './processors/email.processor';
-import { CommonModule } from '../common/common.module';
-import { CloudinaryModule } from '../common/cloudinary/cloudinary.module';
+import { CommonModule } from '@/common/common.module';
+import { CloudinaryModule } from '@/common/cloudinary/cloudinary.module';
 
-import { RedisConfig } from '../config/redis.config';
+import { RedisConfig } from '@/config/redis.config';
 import { NotificationProcessor } from './processors/notification.processor';
 
 // Configuration BullMQ

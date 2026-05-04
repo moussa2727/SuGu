@@ -4,8 +4,8 @@ import type { Queue, Job } from 'bullmq';
 import {
   EmailJobData,
   NotificationJobData,
-} from '../interfaces/queue.interface';
-import { RedisService } from '../cache/redis.service';
+} from '@/interfaces/queue.interface';
+import { RedisService } from '@/cache/redis.service';
 
 export interface QueueJobStats {
   id: string | number;

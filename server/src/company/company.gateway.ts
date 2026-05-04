@@ -1,15 +1,5 @@
 // ============================================================================
 // COMPANY GATEWAY — Corrected
-//
-// Changes vs original:
-//  [CG1] handleDisconnect: getUserFromSocket returns null safely — no crash.
-//  [CG2] Subscribes to company:deleted event to force-disconnect the manager's
-//        active WebSocket connection. Addresses the gap where remove() in the
-//        service deletes DB sessions/tokens but leaves the WS connection open.
-//  [CG3] AppEventsService injected via global AppEventsModule (not provided
-//        directly in this module).
-//  [CG4] CompanyGateway NOT exported from CompanyModule — other modules use
-//        AppEventsService via the event bus instead.
 // ============================================================================
 
 import {

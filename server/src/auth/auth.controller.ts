@@ -1,12 +1,3 @@
-// ============================================================================
-// AUTH CONTROLLER - Gestion des endpoints d'authentification
-// ============================================================================
-// Ordre des routes:
-// 1. PUBLIC (inscription, connexion, refresh, réinitialisation)
-// 2. PROTECTED (déconnexion, changement mot de passe)
-// 3. ADMIN (déconnexion globale)
-// ============================================================================
-
 import {
   Controller,
   Post,

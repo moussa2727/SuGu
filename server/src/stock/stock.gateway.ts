@@ -1,12 +1,5 @@
 // ============================================================================
-// STOCK GATEWAY — Corrected
-//
-// Bugs fixed:
-//  [#11] Hard delete doesn't disconnect manager's active WebSocket sessions:
-//        afterInit() now subscribes to company$ and on 'company:deleted'
-//        force-disconnects all sockets in the affected manager room on the
-//        stock namespace. Without this, stale sockets continue to live after
-//        the company and its manager profile are erased from the DB.
+// STOCK GATEWAY
 // ============================================================================
 
 import {
@@ -21,7 +14,7 @@ import { Logger } from '@nestjs/common';
 import { StockService } from './stock.service';
 import { UserRole } from '@prisma/client';
 import { Subscription } from 'rxjs';
-import { AppEventsService } from '../common/events/app-events.service';
+import { AppEventsService } from '@/common/events/app-events.service';
 
 interface AuthenticatedSocket extends Socket {
   userId?: string;

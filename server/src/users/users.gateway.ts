@@ -1,10 +1,5 @@
 // ============================================================================
-// USERS GATEWAY - WebSocket pour temps réel sur les utilisateurs
-// ============================================================================
-// Ordre des handlers:
-// 1. Connection/Disconnection
-// 2. Handlers USER
-// 3. Handlers ADMIN
+// USERS GATEWAY
 // ============================================================================
 
 import {

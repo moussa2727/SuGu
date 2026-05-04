@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
-import { ProductsService } from '../products/products.service';
+import { ProductsService } from '@/products/products.service';
 
 @Injectable()
 export class PromotionExpirationCron {

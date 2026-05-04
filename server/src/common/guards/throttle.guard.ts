@@ -8,8 +8,8 @@ import {
   Logger,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import { RedisService } from '../../cache/redis.service';
-import type { CurrentUser } from '../../interfaces/current-user.interface';
+import { RedisService } from '@/cache/redis.service';
+import type { CurrentUser } from '@/interfaces/current-user.interface';
 import type { Request } from 'express';
 
 export const THROTTLE_KEY = 'throttle';

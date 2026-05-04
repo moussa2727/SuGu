@@ -7,10 +7,10 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import { ROLES_KEY } from '../decorators/roles.decorator';
+import { ROLES_KEY } from '@/common/decorators/roles.decorator';
 import { UserRole } from '@prisma/client';
 import { Logger } from '@nestjs/common';
-import type { CurrentUser } from '../../interfaces/current-user.interface';
+import type { CurrentUser } from '@/interfaces/current-user.interface';
 import type { Request } from 'express';
 
 @Injectable()

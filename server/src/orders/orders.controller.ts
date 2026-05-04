@@ -1,15 +1,5 @@
 // ============================================================================
 // OrdersController  — /orders
-//
-// Route access:
-//   POST   /orders               → CLIENT (create for self)
-//   GET    /orders               → CLIENT (own) | MANAGER (company items) | ADMIN
-//   GET    /orders/commission    → MANAGER | ADMIN
-//   GET    /orders/:id           → CLIENT (own) | MANAGER | ADMIN
-//   PATCH  /orders/:id           → CLIENT (own, notes only)
-//   PATCH  /orders/:id/status    → MANAGER | ADMIN
-//   PATCH  /orders/:id/payment   → ADMIN
-//   DELETE /orders/:id           → CLIENT (own, non-PAID) | ADMIN
 // ============================================================================
 
 import {
@@ -119,9 +109,8 @@ export class OrdersController {
   updatePaymentStatus(
     @Param('id') id: string,
     @Body() dto: UpdatePaymentStatusDto,
-    @CurrentUser() user: CurrentUserPayload,
   ) {
-    return this.ordersService.updatePaymentStatus(id, dto, user);
+    return this.ordersService.updatePaymentStatus(id, dto);
   }
 
   // ── DELETE /orders/:id ────────────────────────────────────────────────────────

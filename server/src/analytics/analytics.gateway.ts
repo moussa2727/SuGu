@@ -222,15 +222,19 @@ export class AnalyticsGateway
 
       // Si c'est un manager, force son propre ID (managerProfileId, pas user.id)
       const managerId =
-        user?.role === UserRole.MANAGER ? user.managerProfileId : data.managerId;
+        user?.role === UserRole.MANAGER
+          ? user.managerProfileId
+          : data.managerId;
 
       if (!managerId) {
         throw new Error('Manager ID requis');
       }
 
       // Correction : utiliser getAllCommissions au lieu de getManagerCommissions
-      const commissions =
-        await this.analyticsService.getAllCommissions(managerId, user as any);
+      const commissions = await this.analyticsService.getAllCommissions(
+        managerId,
+        user as any,
+      );
 
       return { success: true, data: commissions };
     } catch (error) {
@@ -247,10 +251,16 @@ export class AnalyticsGateway
     const user = this.getUserFromSocket(client);
 
     if (user?.role === UserRole.MANAGER) {
-      return this.analyticsService.getAllCommissions(user.managerProfileId, user as any);
+      return this.analyticsService.getAllCommissions(
+        user.managerProfileId,
+        user as any,
+      );
     }
 
-    return this.analyticsService.getAllCommissions(payload?.managerId, user as any);
+    return this.analyticsService.getAllCommissions(
+      payload?.managerId,
+      user as any,
+    );
   }
 
   @SubscribeMessage('ping')
@@ -258,38 +268,39 @@ export class AnalyticsGateway
     client.emit('pong');
   }
 
-
-@SubscribeMessage('getManagerDashboardComparison')
-@Roles(UserRole.MANAGER, UserRole.ADMIN)
-async getManagerDashboardComparison(
-  @MessageBody()
-  payload: {
-    managerId: string;
-    interval?: FixedInterval;
-    from?: string;
-    to?: string;
-  },
-  @ConnectedSocket() client: AuthenticatedSocket,
-) {
-  const user = this.getUserFromSocket(client);
-
-  if (
-    user?.role === UserRole.MANAGER &&
-    user.managerProfileId !== payload.managerId
-  ) {
-    throw new UnauthorizedException("Vous ne pouvez accéder qu'à vos propres données");
-  }
-
-  return this.analyticsService.getManagerDashboardWithComparison(
-    payload.managerId,
-    user as any,
-    {
-      interval: payload.interval,
-      from: payload.from ? new Date(payload.from) : undefined,
-      to: payload.to ? new Date(payload.to) : undefined,
+  @SubscribeMessage('getManagerDashboardComparison')
+  @Roles(UserRole.MANAGER, UserRole.ADMIN)
+  async getManagerDashboardComparison(
+    @MessageBody()
+    payload: {
+      managerId: string;
+      interval?: FixedInterval;
+      from?: string;
+      to?: string;
     },
-  );
-}
+    @ConnectedSocket() client: AuthenticatedSocket,
+  ) {
+    const user = this.getUserFromSocket(client);
+
+    if (
+      user?.role === UserRole.MANAGER &&
+      user.managerProfileId !== payload.managerId
+    ) {
+      throw new UnauthorizedException(
+        "Vous ne pouvez accéder qu'à vos propres données",
+      );
+    }
+
+    return this.analyticsService.getManagerDashboardWithComparison(
+      payload.managerId,
+      user as any,
+      {
+        interval: payload.interval,
+        from: payload.from ? new Date(payload.from) : undefined,
+        to: payload.to ? new Date(payload.to) : undefined,
+      },
+    );
+  }
 
   // ==========================================================================
   // UTILITAIRES

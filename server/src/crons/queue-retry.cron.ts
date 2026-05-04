@@ -1,6 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
-import { QueueService } from '@/queue/queue.service';
 import { InjectQueue } from '@nestjs/bull';
 import { Job } from 'bull';
 import type { Queue } from 'bull';

@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '@/database/prisma.service';
 import { AuditAction, Prisma } from '@prisma/client';
-import { LoggerSanitizer } from '../utils/logger-sanitizer.util';
+import { LoggerSanitizer } from '@/common/utils/logger-sanitizer.util';
 
 @Injectable()
 export class AuditService {

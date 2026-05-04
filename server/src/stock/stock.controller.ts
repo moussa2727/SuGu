@@ -1,30 +1,5 @@
 // ============================================================================
-// STOCK CONTROLLER — Corrected
-//
-// Bugs fixed:
-//  [#12] Admin allowed in stock mutations but service enforces manager
-//        ownership — always 403 for admins:
-//        addStock, removeStock, adjustStock were decorated with
-//        @Roles(MANAGER, ADMIN) but the service enforces
-//        product.managerProfileId === managerProfileId where
-//        managerProfileId = req.user.id. An admin's user.id is never a
-//        managerProfileId, so every admin call silently returned 403.
-//        Fix: restricted mutation routes to MANAGER only. The workflow spec
-//        ("Un manager ne peut effectuer des mouvements que sur les produits
-//        liés à sa propre company") confirms mutations are MANAGER-only.
-//        Admins retain read-only access (history, alerts, stats, critical-view).
-//
-//  [#13] batchCheckAvailability guard interaction:
-//        batchCheckAvailability was restricted to MANAGER+ADMIN but should be
-//        accessible to any authenticated user (cart system calls it before
-//        checkout). Fix: removed @Roles + @UseGuards(RolesGuard) — now
-//        requires only the class-level JwtAuthGuard.
-//
-//  [#14] managerId passed as userId to managerProfileId filters:
-//        getMovementHistory, getProductHistory, getStockAlerts, and
-//        getCriticalStockView all computed `managerId = req.user.id` for
-//        MANAGER role. req.user.id is the auth user ID, not the
-//        managerProfileId. Fix: use req.user.managerProfileId instead.
+// STOCK CONTROLLER
 // ============================================================================
 
 import {
@@ -52,9 +27,9 @@ import {
   StockHistoryQueryDto,
   StockAlertQueryDto,
 } from './dto/stock-movement.dto';
-import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
-import { RolesGuard } from '../common/guards/roles.guard';
-import { Roles } from '../common/decorators/roles.decorator';
+import { JwtAuthGuard } from '@/common/guards/jwt-auth.guard';
+import { RolesGuard } from '@/common/guards/roles.guard';
+import { Roles } from '@/common/decorators/roles.decorator';
 import { UserRole } from '@prisma/client';
 
 interface AuthenticatedRequest {

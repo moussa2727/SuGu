@@ -6,6 +6,7 @@ import { AnalyticsGateway } from './analytics.gateway';
 import { PrismaModule } from '@/database/prisma.module';
 import { JwtModule } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
+import { CompanyModule } from '@/company/company.module';
 
 @Module({
   imports: [
@@ -18,6 +19,7 @@ import { ConfigService } from '@nestjs/config';
         return { secret };
       },
     }),
+    CompanyModule,
   ],
   controllers: [AnalyticsController],
   providers: [AnalyticsGateway, AnalyticsService],

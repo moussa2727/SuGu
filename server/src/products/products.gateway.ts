@@ -1,10 +1,5 @@
 // ============================================================================
-// PRODUCTS GATEWAY — Corrected
-//
-// Changes vs original:
-//  [G1] findAll handler: ProductQueryDto fields now fully align with
-//       ProductFilterParams. No more silent field drops.
-//  [G2] AppEventsService injected via AppEventsModule (global singleton).
+// PRODUCTS GATEWAY
 // ============================================================================
 
 import {

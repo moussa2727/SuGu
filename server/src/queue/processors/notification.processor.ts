@@ -1,9 +1,9 @@
 import { Processor, Process } from '@nestjs/bull';
 import type { Job } from 'bull';
 import { Logger } from '@nestjs/common';
-import type { NotificationJobData } from '../../interfaces/queue.interface';
-import { MailService } from '../../mail/mail.service';
-import { PrismaService } from '../../database/prisma.service';
+import type { NotificationJobData } from '@/interfaces/queue.interface';
+import { MailService } from '@/mail/mail.service';
+import { PrismaService } from '@/database/prisma.service';
 
 @Processor('notifications')
 export class NotificationProcessor {

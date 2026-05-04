@@ -4,7 +4,7 @@ import { ConfigService } from '@nestjs/config';
 import { CartController } from './cart.controller';
 import { CartService } from './cart.service';
 import { CartGateway } from './cart.gateway';
-import { MailModule } from '../mail/mail.module';
+import { MailModule } from '@/mail/mail.module';
 
 @Module({
   imports: [

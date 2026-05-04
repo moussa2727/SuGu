@@ -1,30 +1,5 @@
 // ============================================================================
 // COMPANY CONTROLLER
-//
-// Route access:
-//
-// MANAGER only:
-//   POST   /companies                         → create company
-//   GET    /companies/my-company              → own company
-//   GET    /companies/my-company/stats        → own stats
-//   PATCH  /companies/my-company             → update own company
-//   PATCH  /companies/my-company/deactivate  → deactivate company (not account)
-//   POST   /companies/my-company/logo        → upload own logo
-//
-// ADMIN only:
-//   GET    /companies                         → list all companies
-//   GET    /companies/:id                     → company detail
-//   GET    /companies/:id/stats               → company stats
-//   PATCH  /companies/:id                     → update any company
-//   PATCH  /companies/:id/status              → isVerified only
-//   PATCH  /companies/:id/activate            → reactivate company + manager + products
-//   PATCH  /companies/:id/deactivate          → full cascade deactivation
-//   DELETE /companies/:id                     → hard delete
-//   POST   /companies/:id/logo               → upload any company logo
-//
-// PUBLIC:
-//   GET    /companies/slug/:slug              → public company page
-//
 // Note: SelfDeactivationGuard does NOT apply on deactivateMyCompany because the
 // manager is deactivating their COMPANY, not their own user account.
 // ============================================================================

@@ -21,7 +21,6 @@ import {
   RevenueCalculation,
 } from './analytics.service';
 import * as analyticsPeriodHelper from './analytics.period.helper';
- 
 
 @ApiTags('Analytics')
 @Controller('analytics')
@@ -161,43 +160,52 @@ export class AnalyticsController {
     return { jobId };
   }
 
-
-@Get('manager/comparison/:managerId')
-@Roles(UserRole.MANAGER, UserRole.ADMIN)
-@ApiOperation({
-  summary: 'Dashboard manager avec comparaison période précédente',
-  description:
-    'Retourne les métriques courantes et la période précédente comparable. ' +
-    'Passer `interval` (day|week|month|year) OU `from`+`to` libres. ' +
-    'Si les deux sont fournis, from/to a la priorité. Défaut : mois courant.',
-})
-@ApiParam({ name: 'managerId', description: 'ID du manager' })
-@ApiQuery({
-  name: 'interval',
-  required: false,
-  enum: ['day', 'week', 'month', 'year'],
-  description: 'Intervalle fixe',
-})
-@ApiQuery({ name: 'from', required: false, description: 'Début période libre (ISO 8601)' })
-@ApiQuery({ name: 'to', required: false, description: 'Fin période libre (ISO 8601)' })
-@ApiResponse({
-  status: 200,
-  description: 'Métriques avec comparaison période précédente',
-  schema: { type: 'object' },
-})
-async getManagerDashboardComparison(
-  @Param('managerId') managerId: string,
-  @CurrentUser() user: CurrentUserType,
-  @Query('interval') interval?: analyticsPeriodHelper.FixedInterval,
-  @Query('from') from?: string,
-  @Query('to') to?: string,
-): Promise<analyticsPeriodHelper.ManagerDashboardComparison> {
-  return this.analyticsService.getManagerDashboardWithComparison(managerId, user, {
-    interval,
-    from: from ? new Date(from) : undefined,
-    to: to ? new Date(to) : undefined,
-  });
-}
-
-
+  @Get('manager/comparison/:managerId')
+  @Roles(UserRole.MANAGER, UserRole.ADMIN)
+  @ApiOperation({
+    summary: 'Dashboard manager avec comparaison période précédente',
+    description:
+      'Retourne les métriques courantes et la période précédente comparable. ' +
+      'Passer `interval` (day|week|month|year) OU `from`+`to` libres. ' +
+      'Si les deux sont fournis, from/to a la priorité. Défaut : mois courant.',
+  })
+  @ApiParam({ name: 'managerId', description: 'ID du manager' })
+  @ApiQuery({
+    name: 'interval',
+    required: false,
+    enum: ['day', 'week', 'month', 'year'],
+    description: 'Intervalle fixe',
+  })
+  @ApiQuery({
+    name: 'from',
+    required: false,
+    description: 'Début période libre (ISO 8601)',
+  })
+  @ApiQuery({
+    name: 'to',
+    required: false,
+    description: 'Fin période libre (ISO 8601)',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Métriques avec comparaison période précédente',
+    schema: { type: 'object' },
+  })
+  async getManagerDashboardComparison(
+    @Param('managerId') managerId: string,
+    @CurrentUser() user: CurrentUserType,
+    @Query('interval') interval?: analyticsPeriodHelper.FixedInterval,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+  ): Promise<analyticsPeriodHelper.ManagerDashboardComparison> {
+    return this.analyticsService.getManagerDashboardWithComparison(
+      managerId,
+      user,
+      {
+        interval,
+        from: from ? new Date(from) : undefined,
+        to: to ? new Date(to) : undefined,
+      },
+    );
+  }
 }

@@ -1,8 +1,8 @@
 import { Logger } from '@nestjs/common';
 import { Processor, Process } from '@nestjs/bull';
 import type { Job } from 'bull';
-import { EmailConfig } from '../../config/email.config';
-import { EmailJobData } from '../../interfaces/queue.interface';
+import { EmailConfig } from '@/config/email.config';
+import { EmailJobData } from '@/interfaces/queue.interface';
 
 const EMAIL_SEND_TIMEOUT = 180000;
 

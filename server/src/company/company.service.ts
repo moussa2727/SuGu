@@ -1,30 +1,5 @@
 // ============================================================================
-// COMPANY SERVICE — Corrected
-//
-// Bugs fixed vs original:
-//  [B1]  reactivateCompany: reactivates ALL admin-deactivated products,
-//        not just those deactivated by the *same* admin (was: deactivatedBy: adminId).
-//        Now uses deactivatedBy: companyDeactivationActorId (the admin who
-//        originally triggered the cascade) stored on the profile, with a safe
-//        fallback that reactivates all non-deleted inactive products when the
-//        actor cannot be determined. This prevents a different-admin scenario
-//        from silently skipping product reactivation.
-//  [B2]  generateSlug delegated to shared slug.utils (no more Date.now suffix).
-//        Counter-based strategy: iphone → iphone-2 → iphone-3 …
-//  [B3]  findAll: cache key now includes `search` so different searches never
-//        share a cache entry. Cache is still skipped for search requests
-//        (intentional for freshness — documented clearly).
-//  [B4]  CompanyGateway removed from exports — other modules use AppEventsService
-//        (injected via AppEventsModule) to emit events instead.
-//  [B5]  @Public() on findBySlug: works only when JwtAuthGuard reads the
-//        IS_PUBLIC_KEY metadata — this is a guard-level concern. The service
-//        itself applies the visibility rule (inactive companies return null →
-//        controller throws 404) so even if the guard passes an authenticated
-//        request through, no restricted data leaks.
-//  [B6]  remove() emits company:deleted to admins only (correct). The manager's
-//        active WebSocket connections will naturally fail their next auth check.
-//        Force-disconnecting sockets is a gateway-level concern handled by
-//        subscribing to the company:deleted event in CompanyGateway.
+// COMPANY SERVICE
 // ============================================================================
 
 import {

@@ -195,20 +195,48 @@ export class AnalyticsPeriodHelper {
   }
 
   private static resolveDay(ref: Date): ResolvedPeriod {
-    const from = new Date(ref.getFullYear(), ref.getMonth(), ref.getDate(), 0, 0, 0, 0);
-    const to = new Date(ref.getFullYear(), ref.getMonth(), ref.getDate(), 23, 59, 59, 999);
+    const from = new Date(
+      ref.getFullYear(),
+      ref.getMonth(),
+      ref.getDate(),
+      0,
+      0,
+      0,
+      0,
+    );
+    const to = new Date(
+      ref.getFullYear(),
+      ref.getMonth(),
+      ref.getDate(),
+      23,
+      59,
+      59,
+      999,
+    );
     return {
       from,
       to,
-      label: from.toLocaleDateString('fr-FR', { day: '2-digit', month: 'long', year: 'numeric' }),
+      label: from.toLocaleDateString('fr-FR', {
+        day: '2-digit',
+        month: 'long',
+        year: 'numeric',
+      }),
     };
   }
 
   private static resolveWeek(ref: Date): ResolvedPeriod {
     // Semaine ISO : lundi → dimanche
     const day = ref.getDay(); // 0=dim, 1=lun, ...
-    const diffToMonday = (day === 0 ? -6 : 1 - day);
-    const monday = new Date(ref.getFullYear(), ref.getMonth(), ref.getDate() + diffToMonday, 0, 0, 0, 0);
+    const diffToMonday = day === 0 ? -6 : 1 - day;
+    const monday = new Date(
+      ref.getFullYear(),
+      ref.getMonth(),
+      ref.getDate() + diffToMonday,
+      0,
+      0,
+      0,
+      0,
+    );
     const sunday = new Date(monday.getTime() + 6 * 24 * 60 * 60 * 1000);
     sunday.setHours(23, 59, 59, 999);
 
@@ -222,11 +250,22 @@ export class AnalyticsPeriodHelper {
 
   private static resolveMonth(ref: Date): ResolvedPeriod {
     const from = new Date(ref.getFullYear(), ref.getMonth(), 1, 0, 0, 0, 0);
-    const to = new Date(ref.getFullYear(), ref.getMonth() + 1, 0, 23, 59, 59, 999);
+    const to = new Date(
+      ref.getFullYear(),
+      ref.getMonth() + 1,
+      0,
+      23,
+      59,
+      59,
+      999,
+    );
     return {
       from,
       to,
-      label: from.toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' }),
+      label: from.toLocaleDateString('fr-FR', {
+        month: 'long',
+        year: 'numeric',
+      }),
     };
   }
 
@@ -241,7 +280,11 @@ export class AnalyticsPeriodHelper {
   }
 
   private static buildCustomLabel(from: Date, to: Date): string {
-    const opts: Intl.DateTimeFormatOptions = { day: '2-digit', month: 'short', year: 'numeric' };
+    const opts: Intl.DateTimeFormatOptions = {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+    };
     return `${from.toLocaleDateString('fr-FR', opts)} – ${to.toLocaleDateString('fr-FR', opts)}`;
   }
 

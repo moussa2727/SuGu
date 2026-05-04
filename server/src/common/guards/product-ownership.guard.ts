@@ -20,7 +20,7 @@ import {
   ForbiddenException,
   NotFoundException,
 } from '@nestjs/common';
-import { ProductsRepository } from '../../products/repositories/products.repository';
+import { ProductsRepository } from '@/products/repositories/products.repository';
 
 @Injectable()
 export class ProductOwnershipGuard implements CanActivate {

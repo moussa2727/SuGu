@@ -1,13 +1,5 @@
 // ============================================================================
-// ReviewsGateway — Socket.IO namespace /reviews
-//
-// Room conventions:
-//   reviews:manager:<managerProfileId> → manager receives alerts for new
-//                                        reviews on their products
-//   reviews:admin                      → admin sees all review events
-//
-// Auth: WsJwtGuard validates JWT on connect; unauthenticated sockets are
-// disconnected immediately.
+// ReviewsGateway
 // ============================================================================
 
 import { Logger, UseGuards } from '@nestjs/common';

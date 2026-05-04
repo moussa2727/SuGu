@@ -1,34 +1,5 @@
 // ============================================================================
-// STOCK SERVICE — Corrected
-//
-// Bugs fixed:
-//  [#8]  Unreachable negative-stock check in addStock transaction:
-//        addStock only adds (newStock = oldStock + quantity, quantity > 0),
-//        so newStock can never be < 0 inside the transaction. The check was
-//        dead code — removed. The guard belongs in removeStock (stock >= qty
-//        pre-check) and adjustStock (newQuantity < 0 pre-check), where they
-//        already exist correctly.
-//
-//  [#9]  Hardcoded threshold 5 in adjustStock:
-//        The comparison `newQuantity <= defaultThreshold || 5` used a
-//        hardcoded fallback of 5 to decide which branch to call. This
-//        bypassed the per-manager config entirely when the config was absent.
-//        Fix: always delegate to checkAndCreateAlert/checkAndResolveAlert
-//        based solely on stock direction (up → resolve, down → check).
-//        The per-manager config's defaultThreshold (default 12 per spec) is
-//        used exclusively inside those two helpers.
-//
-//  [#10] N sequential queries in getRestockingSuggestions:
-//        The original method ran one Prisma query per product inside a loop
-//        to fetch average sales velocity. Fix: a single aggregated query
-//        groups StockMovement by productId in one round-trip, then merges
-//        the results in memory.
-//
-//  [#15] Alert digest logic triplicated across three cron methods:
-//        checkLowStockCron, sendDailyAlertDigest, and sendWeeklyAlertDigest
-//        each rebuilt the same "unresolved alerts grouped by manager" query.
-//        Fix: extracted to private buildUnresolvedAlertsByManager() helper
-//        called by all three.
+// STOCK SERVICE
 // ============================================================================
 
 import {

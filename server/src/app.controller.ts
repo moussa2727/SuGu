@@ -1,5 +1,5 @@
 import { Controller, Get } from '@nestjs/common';
-import { Public } from './common/decorators/public.decorator';
+import { Public } from '@/common/decorators/public.decorator';
 
 @Controller()
 export class AppController {
@@ -16,6 +16,7 @@ export class AppController {
     };
   }
 
+  @Public()
   @Get('api')
   getApiInfo() {
     return {
@@ -25,7 +26,13 @@ export class AppController {
       endpoints: {
         auth: '/api/auth',
         users: '/api/users',
-
+        products: '/api/products',
+        reviews: '/api/reviews',
+        orders: '/api/orders',
+        stock: '/api/stock',
+        categories: '/api/categories',
+        analytics: '/api/analytics',
+        company: '/api/company',
         contacts: '/api/contacts',
         uploads: '/api/uploads',
       },

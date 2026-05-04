@@ -1,18 +1,5 @@
 // ============================================================================
 // OrdersService
-//
-// Business rules:
-//  - CLIENT creates orders for themselves only.
-//  - Status transitions are strictly linear:
-//      PENDING → CONFIRMED | CANCELLED
-//      CONFIRMED → SHIPPED | CANCELLED
-//      SHIPPED → DELIVERED   (cannot cancel once shipped)
-//      DELIVERED | CANCELLED → terminal
-//  - Only ADMIN may update paymentStatus.
-//  - Soft delete only; PAID orders cannot be deleted.
-//  - Auto-cancel cron: every 30 min, cancel PENDING+UNPAID orders >60 min old.
-//  - Commission: sum of item subtotals on DELIVERED+PAID orders for manager's
-//    products over a rolling N-day window (default 14, max 90).
 // ============================================================================
 
 import {
@@ -294,7 +281,6 @@ export class OrdersService {
   async updatePaymentStatus(
     id: string,
     dto: UpdatePaymentStatusDto,
-    user: CurrentUser,
   ): Promise<OrderResponseDto> {
     const order = await this.prisma.order.findFirst({
       where: { id, deletedAt: null },

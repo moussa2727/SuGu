@@ -10,7 +10,9 @@ export interface CommissionReminderTemplateData {
   frontendUrl: string;
 }
 
-export const commissionReminderTemplate = (data: CommissionReminderTemplateData): string => {
+export const commissionReminderTemplate = (
+  data: CommissionReminderTemplateData,
+): string => {
   const getSubject = () => {
     switch (data.reminderType) {
       case 'reminder_1':
@@ -81,13 +83,17 @@ export const commissionReminderTemplate = (data: CommissionReminderTemplateData)
                 </ul>
             </div>
 
-            ${data.reminderType !== 'suspension' ? `
+            ${
+              data.reminderType !== 'suspension'
+                ? `
             <p>Pour régler cette commission, veuillez vous connecter à votre espace manager :</p>
             <a href="${data.frontendUrl}/manager/commissions" class="button">Accéder à mes commissions</a>
-            ` : `
+            `
+                : `
             <p>Votre company est désormais inactive. Pour la réactiver, veuillez contacter le support.</p>
             <a href="${data.frontendUrl}/contact" class="button">Contacter le support</a>
-            `}
+            `
+            }
 
             <p>Cordialement,<br>L'équipe SuGu</p>
         </div>

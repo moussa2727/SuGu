@@ -189,9 +189,9 @@ async function bootstrap() {
 
   logger.log(`Application running on port ${port}`);
   logger.log(`Environment: ${config.get<string>('NODE_ENV') ?? 'development'}`);
-  logger.log(`CORS origin: ${frontendUrl}`);
+  logger.log(`CORS origin frontend uri: ${frontendUrl}`);
   if (!isProd) {
-    logger.log(`Swagger: http://localhost:${port}/api/docs`);
+    logger.log(`Development mode enabled`);
   }
 }
 

@@ -1,48 +1,5 @@
 // ============================================================================
-// PRODUCTS SERVICE — Corrected
-//
-// Bugs fixed vs original:
-//
-// [P1]  deactivateManagerProducts: route param was named :managerId but the
-//       service used it as a userId. Now the route explicitly accepts a
-//       managerProfileId and the service uses getManagerProfileById (not
-//       ByUserId). Controller updated accordingly.
-//
-// [P2]  updateStockManual: manual REMOVE mapped to 'ORDER' — semantically wrong
-//       (ORDER is reserved for automated order processing). Manual ops now map:
-//         ADD    → IMPORT
-//         REMOVE → ADJUSTMENT
-//
-// [P3]  recordProductView: removed the spurious redisService.del() call that
-//       invalidated the product cache on every view hit, defeating the 1800s TTL.
-//
-// [P4]  findDetailById: now checks Redis before hitting the DB, using a
-//       dedicated 'product:detail:{id}' key (TTL 1800s).
-//
-// [P5]  deactivateManagerProducts: was reading product list AFTER the bulk
-//       updateMany (so product.isActive was always false). Now reads the active
-//       product IDs BEFORE the bulk deactivation, then propagates to carts.
-//
-// [P6]  update: discount=0 was treated as falsy, leaving stale discountPrice.
-//       Fixed with explicit `!== undefined && discount !== null` check.
-//
-// [P7]  create: stockQuantity=0 enforced by workflow; if caller provides > 0,
-//       an IMPORT stock movement is created for the audit trail.
-//
-// [P8]  findAll: paginated list caches are now invalidated on every mutation
-//       (update, remove, toggleStatus, deactivateManagerProducts).
-//
-// [P9]  getPriceHistory: now guarded — only MANAGER (owner) or ADMIN can access.
-//       Guard applied at controller level.
-//
-// [P10] expireExpiredPromotions: replaced N individual updates with a single
-//       updateMany call. Cache invalidation uses individual product:* keys.
-//
-// [P11] generateSlug: delegated to shared slug.utils — counter-based, no
-//       Date.now() timestamp suffix.
-//
-// [P12] Ownership checks for images extracted to ProductOwnershipGuard
-//       (applied at controller level in products-upload.controller.ts).
+// PRODUCTS SERVICE
 // ============================================================================
 
 import {
@@ -53,7 +10,7 @@ import {
   ConflictException,
   Logger,
 } from '@nestjs/common';
-import { AppEventsService } from '../common/events/app-events.service';
+import { AppEventsService } from '@/common/events/app-events.service';
 import { CreateProductDto } from './dto/create-product.dto';
 import { UpdateProductDto } from './dto/update-product.dto';
 import {
@@ -78,9 +35,9 @@ import {
   OrderStatus,
   Product,
 } from '@prisma/client';
-import { RedisService } from '../cache/redis.service';
-import { PrismaService } from '../database/prisma.service';
-import { CartService } from '../cart/cart.service';
+import { RedisService } from '@/cache/redis.service';
+import { PrismaService } from '@/database/prisma.service';
+import { CartService } from '@/cart/cart.service';
 import { generateUniqueSlug } from '@/common/utils/slug.utils';
 
 interface ManagerProfileWithUser extends ManagerProfile {

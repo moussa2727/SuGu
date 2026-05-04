@@ -1,12 +1,5 @@
 // ============================================================================
-// PRODUCTS REPOSITORY — re-exported with getManagerProfileById added
-//
-// This file extends the original repository with:
-//   - getManagerProfileById(id): used by deactivateManagerProducts (P1 fix)
-//     so the service can accept a managerProfileId directly.
-//
-// All other methods are identical to the original. The complete implementation
-// lives here as the single source of truth for DB access.
+// PRODUCTS REPOSITORY
 // ============================================================================
 
 import { Injectable } from '@nestjs/common';

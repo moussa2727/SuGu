@@ -9,14 +9,13 @@ import { Injectable, UnauthorizedException, Logger } from '@nestjs/common';
 import { PassportStrategy } from '@nestjs/passport';
 import { ExtractJwt, Strategy } from 'passport-jwt';
 import { ConfigService } from '@nestjs/config';
-import { Request } from 'express';
 
 // Types
 import { TokenPayload } from '../dto/token-payload.dto';
 
 // Repository (réutilisé)
-import { RefreshTokenRepository } from '../../tokens/refresh-token.repository';
-import { UsersRepository } from '../../users/users.repository';
+import { RefreshTokenRepository } from '@/tokens/refresh-token.repository';
+import { UsersRepository } from '@/users/users.repository';
 
 @Injectable()
 export class RefreshTokenStrategy extends PassportStrategy(

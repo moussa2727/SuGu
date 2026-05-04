@@ -4,7 +4,7 @@ import { ConfigService } from '@nestjs/config';
 import { ReviewsController } from './reviews.controller';
 import { ReviewsGateway } from './reviews.gateway';
 import { ReviewsService } from './reviews.service';
-import { PrismaModule } from '../database/prisma.module';
+import { PrismaModule } from '@/database/prisma.module';
 
 @Module({
   imports: [

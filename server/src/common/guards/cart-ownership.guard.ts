@@ -23,6 +23,7 @@ export class CartOwnershipGuard implements CanActivate {
     // Le service CartService vérifie que cart.userId === user.id
     // pour toutes les opérations de modification.
 
+    await new Promise((resolve) => setTimeout(resolve, 10));
     return true;
   }
 }

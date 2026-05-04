@@ -8,7 +8,7 @@ import {
 import { Observable, of } from 'rxjs';
 import { tap } from 'rxjs/operators';
 import { Reflector } from '@nestjs/core';
-import { RedisService } from '../../cache/redis.service';
+import { RedisService } from '@/cache/redis.service';
 
 export const CACHE_KEY_METADATA = 'cache_key';
 export const CACHE_TTL_METADATA = 'cache_ttl';

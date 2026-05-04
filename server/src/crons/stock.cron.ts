@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
-import { StockService } from '../stock/stock.service';
+import { StockService } from '@/stock/stock.service';
 
 @Injectable()
 export class StockCron {

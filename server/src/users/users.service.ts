@@ -1,11 +1,5 @@
 // ============================================================================
-// USERS SERVICE - Service unique pour la gestion des utilisateurs
-// ============================================================================
-// Ordre des sections:
-// 1. Méthodes PUBLIQUES (inscription, vérification)
-// 2. Méthodes USER (profil, mot de passe)
-// 3. Méthodes ADMIN (gestion complète)
-// 4. MÉTHODES PRIVÉES (helpers)
+// USERS SERVICE
 // ============================================================================
 
 import {
