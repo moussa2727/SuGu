@@ -15,6 +15,7 @@ import { WsJwtGuard } from '@/common/guards/ws-jwt.guard';
 import { RolesGuard } from '@/common/guards/roles.guard';
 import { Roles } from '@/common/decorators/roles.decorator';
 import { UserRole } from '@prisma/client';
+import { FixedInterval } from './analytics.period.helper';
 
 interface AuthenticatedSocket extends Socket {
   user?: {
@@ -256,6 +257,39 @@ export class AnalyticsGateway
   handlePing(@ConnectedSocket() client: AuthenticatedSocket): void {
     client.emit('pong');
   }
+
+
+@SubscribeMessage('getManagerDashboardComparison')
+@Roles(UserRole.MANAGER, UserRole.ADMIN)
+async getManagerDashboardComparison(
+  @MessageBody()
+  payload: {
+    managerId: string;
+    interval?: FixedInterval;
+    from?: string;
+    to?: string;
+  },
+  @ConnectedSocket() client: AuthenticatedSocket,
+) {
+  const user = this.getUserFromSocket(client);
+
+  if (
+    user?.role === UserRole.MANAGER &&
+    user.managerProfileId !== payload.managerId
+  ) {
+    throw new UnauthorizedException("Vous ne pouvez accéder qu'à vos propres données");
+  }
+
+  return this.analyticsService.getManagerDashboardWithComparison(
+    payload.managerId,
+    user as any,
+    {
+      interval: payload.interval,
+      from: payload.from ? new Date(payload.from) : undefined,
+      to: payload.to ? new Date(payload.to) : undefined,
+    },
+  );
+}
 
   // ==========================================================================
   // UTILITAIRES
