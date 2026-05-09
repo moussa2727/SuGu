@@ -5,6 +5,7 @@ import { CartController } from './cart.controller';
 import { CartService } from './cart.service';
 import { CartGateway } from './cart.gateway';
 import { MailModule } from '@/mail/mail.module';
+import { IdempotencyService } from '@/common/services/idempotency.service';
 
 @Module({
   imports: [
@@ -18,7 +19,7 @@ import { MailModule } from '@/mail/mail.module';
     MailModule,
   ],
   controllers: [CartController],
-  providers: [CartService, CartGateway],
-  exports: [CartService, CartGateway],
+  providers: [CartService, CartGateway, IdempotencyService],
+  exports: [CartService, CartGateway, IdempotencyService],
 })
 export class CartModule {}

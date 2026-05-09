@@ -3,17 +3,17 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Search, X, Loader2 } from 'lucide-react';
-import { Input } from '@/src/components/ui/input';
-import { useDebounce } from '@/src/hooks/useDebounce';
-import { parseSearchQuery } from '@/src/lib/search-utils';
-import { cn } from '@/src/lib/utils';
-import { productsService } from '@/src/services/products.service';
-import { ProductResponse } from '@/src/types/products.types';
+import { Input } from '@/components/ui/input';
+import { useDebounce } from '@/hooks/useDebounce';
+import { parseSearchQuery } from '@/lib/search-utils';
+import { cn } from '@/lib/utils';
+import { productService } from '@/services/product.service';
+import { Product } from '@/types/product';  // ✅ Utiliser Product au lieu de ProductResponse
 
 interface QuickSearchProps {
   className?: string;
   placeholder?: string;
-  onProductClick?: (product: ProductResponse) => void;
+  onProductClick?: (product: Product) => void;
   delay?: number;
 }
 
@@ -30,13 +30,12 @@ export function QuickSearch({
   const initialQuery =
     searchParams.get('q') || searchParams.get('search') || '';
   const [query, setQuery] = useState(initialQuery);
-  const [results, setResults] = useState<ProductResponse[]>([]);
+  const [results, setResults] = useState<Product[]>([]);
   const [isOpen, setIsOpen] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
 
   const debouncedQuery = useDebounce(query, delay);
 
-  // Close dropdown on click outside
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
       if (
@@ -58,7 +57,6 @@ export function QuickSearch({
 
     setIsLoading(true);
     try {
-      // Parser la requête pour extraire prix/référence
       const parsed = parseSearchQuery(searchQuery);
 
       const params: any = {
@@ -66,29 +64,24 @@ export function QuickSearch({
         limit: 8,
       };
 
-      // Ajouter le texte de recherche
       if (parsed.text.trim()) {
         params.search = parsed.text.trim();
       }
 
-      // Ajouter le prix si détecté
       if (parsed.price !== undefined) {
         params.minPrice = parsed.price * 0.9;
         params.maxPrice = parsed.price * 1.1;
       }
 
-      // Ajouter la référence si détectée
       if (parsed.reference) {
         params.reference = parsed.reference;
       }
 
-      const response = await productsService.getAllProducts(params);
-
-      if (response.success && response.data?.data) {
-        setResults(response.data.data);
-      } else {
-        setResults([]);
-      }
+      const response = await productService.getAllProducts(params);
+      
+      // ✅ Extraire les données correctement
+      const productsData = response.data || [];
+      setResults(productsData);
     } catch {
       setResults([]);
     } finally {
@@ -110,11 +103,10 @@ export function QuickSearch({
     setQuery('');
     setResults([]);
     setIsOpen(false);
-    // Nettoyer l'URL
     router.push('/products', { scroll: false });
   };
 
-  const handleProductClick = (product: ProductResponse) => {
+  const handleProductClick = (product: Product) => {
     if (onProductClick) {
       onProductClick(product);
     } else {
@@ -127,7 +119,6 @@ export function QuickSearch({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (query.trim()) {
-      // Mettre à jour l'URL avec le paramètre de recherche
       router.push(`/products?search=${encodeURIComponent(query.trim())}`, {
         scroll: false,
       });
@@ -185,6 +176,7 @@ export function QuickSearch({
                   >
                     <div className='w-10 h-10 bg-gray-100 rounded-lg overflow-hidden shrink-0'>
                       {product.photoUrl ? (
+                        // eslint-disable-next-line @next/next/no-img-element
                         <img
                           src={product.photoUrl}
                           alt={product.name}

@@ -40,25 +40,29 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       const user = await this.usersService.findById(payload.sub);
 
       if (!user) {
-        const duration = Date.now() - startTime;
-        this.logger.warn(`GET /api/user/profile -> 401 (${duration}ms)`);
+        this.logger.warn(
+          `JWT validate -> 401 Utilisateur introuvable (${Date.now() - startTime}ms)`,
+        );
         throw new UnauthorizedException('Utilisateur non trouvé');
       }
 
       if (!user.isActive) {
-        const duration = Date.now() - startTime;
-        this.logger.warn(`GET /api/user/profile -> 401 (${duration}ms)`);
+        this.logger.warn(
+          `JWT validate -> 401 Compte désactivé  (${Date.now() - startTime}ms)`,
+        );
         throw new UnauthorizedException('Compte désactivé');
       }
 
       if (user.logoutUntil && new Date() < user.logoutUntil) {
-        const duration = Date.now() - startTime;
-        this.logger.warn(`GET /api/user/profile -> 401 (${duration}ms)`);
+        this.logger.warn(
+          `JWT validate -> 401 Compte suspendu  (${Date.now() - startTime}ms)`,
+        );
         throw new UnauthorizedException('Compte temporairement verrouillé');
       }
 
-      const duration = Date.now() - startTime;
-      this.logger.log(`GET /api/user/profile -> 200 (${duration}ms)`);
+      this.logger.debug(
+        `JWT validate -> 200 (${Date.now() - startTime}ms)`,
+      );
       return {
         id: user.id,
         email: user.email,
@@ -74,8 +78,11 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
         updatedAt: user.updatedAt,
       };
     } catch (error) {
-      const duration = Date.now() - startTime;
-      this.logger.error(`GET /api/user/profile -> 500 (${duration}ms)`);
+      if (!(error instanceof UnauthorizedException)) {
+        this.logger.error(
+          `JWT validate -> 500 (${Date.now() - startTime}ms): ${(error as Error).message}`,
+        );
+      }
       throw error;
     }
   }

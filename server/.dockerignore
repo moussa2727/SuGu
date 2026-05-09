@@ -1,0 +1,48 @@
+# Dépendances
+node_modules
+.git
+.gitignore
+
+# Logs
+logs
+*.log
+
+# Tests
+coverage
+.nyc_output
+__tests__
+__mocks__
+
+# Configurations locales
+.env
+.env.local
+.env.*.local
+
+# IDE
+.vscode
+.idea
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Docker
+Dockerfile
+docker-compose.yml
+.dockerignore
+
+# Backups
+backups
+*.sql
+*.dump
+
+# Documentation
+docs
+README.md
+*.md
+
+# Scripts
+scripts
+*.sh

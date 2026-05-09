@@ -11,21 +11,34 @@ import {
   Plus,
   MapPin,
 } from 'lucide-react';
-import { Button } from '@/src/components/ui/button';
-import { Card } from '@/src/components/ui/card';
-import { Input } from '@/src/components/ui/input';
-import { Label } from '@/src/components/ui/label';
+import { Button } from '@/components/ui/button';
+import { Card } from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from '@/src/components/ui/select';
-import { useCart } from '@/src/hooks/useCart';
-import { cn } from '@/src/lib/utils';
-import { useAuthStoreHook } from '@/src/stores/authStore';
-import { PaymentMethod, PaymentProvider } from '@/src/types/orders.types';
+} from '@/components/ui/select';
+import { useCart } from '@/hooks/useCart';
+import { useOrder } from '@/hooks/useOrder';
+import { cn } from '@/lib/utils';
+import { useAuth } from '@/hooks/useAuth';
+
+// Enums identiques au backend
+enum PaymentMethod {
+  CASH = 'CASH',
+  CARD = 'CARD',
+  TRANSFER = 'TRANSFER',
+}
+
+enum PaymentProvider {
+  CASH_ON_DELIVERY = 'CASH_ON_DELIVERY',
+  STRIPE = 'STRIPE',
+  BANK_TRANSFER = 'BANK_TRANSFER',
+}
 
 interface Address {
   id: string;
@@ -38,9 +51,9 @@ interface Address {
 
 export default function CheckoutPage() {
   const router = useRouter();
-  const { user } = useAuthStoreHook();
-  const { cart, hasItems, isLoading, fetchCart, checkout, error, clearError } =
-    useCart();
+  const { user, isAuthenticated } = useAuth();
+  const { cart, isLoading: cartLoading, fetchCart, clearCart } = useCart();
+  const { createOrder, isLoading: orderLoading } = useOrder();
 
   const [selectedPaymentMethod, setSelectedPaymentMethod] =
     useState<PaymentMethod>(PaymentMethod.CASH);
@@ -57,15 +70,18 @@ export default function CheckoutPage() {
     postalCode: '',
   });
   const [addresses, setAddresses] = useState<Address[]>([]);
+  const [error, setError] = useState<string | null>(null);
+
+  const isLoading = cartLoading || orderLoading;
+  const hasItems = cart && cart.items && cart.items.length > 0;
 
   useEffect(() => {
-    if (!user) {
+    if (!isAuthenticated || !user) {
       router.push('/auth/connexion');
       return;
     }
     fetchCart();
 
-    // Load addresses from localStorage (simulated)
     const savedAddresses = localStorage.getItem('userAddresses');
     if (savedAddresses) {
       const parsed = JSON.parse(savedAddresses);
@@ -76,15 +92,9 @@ export default function CheckoutPage() {
         setSelectedAddressId(defaultAddr.id);
       }
     }
-  }, [user, fetchCart, router]);
+  }, [user, isAuthenticated, fetchCart, router]);
 
-  const handlePaymentMethodChange = (
-    method: PaymentMethod,
-    provider: PaymentProvider
-  ) => {
-    setSelectedPaymentMethod(method);
-    setSelectedProvider(provider);
-  };
+  const selectedAddress = addresses.find(a => a.id === selectedAddressId);
 
   const handleAddAddress = () => {
     if (!newAddress.address || !newAddress.city || !newAddress.postalCode) {
@@ -106,30 +116,68 @@ export default function CheckoutPage() {
     setIsAddingAddress(false);
   };
 
-  const selectedAddress = addresses.find(a => a.id === selectedAddressId);
-
   const handlePlaceOrder = async () => {
     if (!hasItems) {
       router.push('/cart');
       return;
     }
 
-    setIsProcessing(true);
-    clearError();
-
-    const result = await checkout();
-
-    if (result.error) {
-      setIsProcessing(false);
+    if (!selectedAddressId) {
+      alert('Veuillez sélectionner ou ajouter une adresse de livraison');
       return;
     }
 
-    if (result.data) {
-      router.push(`/orders/${result.data.orderId}`);
+    if (!user) {
+      alert('Veuillez vous connecter');
+      router.push('/auth/connexion');
+      return;
+    }
+
+    setIsProcessing(true);
+    setError(null);
+
+    try {
+      // Préparer les données selon le DTO CreateOrderDto du backend
+      const orderData = {
+        clientId: user.id,
+        clientName: `${user.firstName} ${user.lastName}`.trim() || 'Client',
+        clientPhone: user.phone || '',
+        clientEmail: user.email,
+        shippingCost: 0,
+        discount: 0,
+        notes: `Adresse: ${selectedAddress?.address}, ${selectedAddress?.city}, ${selectedAddress?.postalCode}`,
+        orderStatus: 'PENDING' as const,
+        paymentStatus: selectedPaymentMethod === PaymentMethod.CASH ? 'PENDING' as const : 'PENDING' as const,
+        items: cart!.items.map(item => ({
+          productId: item.productId,
+          productName: item.productName,
+          unitPrice: item.currentPrice,
+          quantity: item.quantity,
+        })),
+      };
+
+      const result = await createOrder(orderData);
+
+      if (!result) {
+        setError('Erreur lors de la création de la commande');
+        setIsProcessing(false);
+        return;
+      }
+
+      // Vider le panier après commande réussie
+      await clearCart();
+
+      // Rediriger vers la page de la commande
+      router.push(`/orders/${result.id}`);
+
+    } catch (err) {
+      console.error('Checkout error:', err);
+      setError(err instanceof Error ? err.message : 'Erreur lors de la commande');
+      setIsProcessing(false);
     }
   };
 
-  if (!user) {
+  if (!isAuthenticated || !user) {
     return null;
   }
 
@@ -326,12 +374,10 @@ export default function CheckoutPage() {
               </h2>
               <div className='space-y-3'>
                 <button
-                  onClick={() =>
-                    handlePaymentMethodChange(
-                      PaymentMethod.CASH,
-                      PaymentProvider.CASH_ON_DELIVERY
-                    )
-                  }
+                  onClick={() => {
+                    setSelectedPaymentMethod(PaymentMethod.CASH);
+                    setSelectedProvider(PaymentProvider.CASH_ON_DELIVERY);
+                  }}
                   className={cn(
                     'w-full flex items-center gap-4 p-4 rounded-xl border-2 transition-all',
                     selectedPaymentMethod === PaymentMethod.CASH
@@ -363,12 +409,10 @@ export default function CheckoutPage() {
                 </button>
 
                 <button
-                  onClick={() =>
-                    handlePaymentMethodChange(
-                      PaymentMethod.CARD,
-                      PaymentProvider.STRIPE
-                    )
-                  }
+                  onClick={() => {
+                    setSelectedPaymentMethod(PaymentMethod.CARD);
+                    setSelectedProvider(PaymentProvider.STRIPE);
+                  }}
                   className={cn(
                     'w-full flex items-center gap-4 p-4 rounded-xl border-2 transition-all',
                     selectedPaymentMethod === PaymentMethod.CARD
@@ -398,12 +442,10 @@ export default function CheckoutPage() {
                 </button>
 
                 <button
-                  onClick={() =>
-                    handlePaymentMethodChange(
-                      PaymentMethod.TRANSFER,
-                      PaymentProvider.BANK_TRANSFER
-                    )
-                  }
+                  onClick={() => {
+                    setSelectedPaymentMethod(PaymentMethod.TRANSFER);
+                    setSelectedProvider(PaymentProvider.BANK_TRANSFER);
+                  }}
                   className={cn(
                     'w-full flex items-center gap-4 p-4 rounded-xl border-2 transition-all',
                     selectedPaymentMethod === PaymentMethod.TRANSFER
@@ -445,12 +487,12 @@ export default function CheckoutPage() {
                   Récapitulatif
                 </h2>
 
-                {/* Items */}
                 <div className='space-y-3 mb-6'>
                   {cart?.items.map(item => (
                     <div key={item.id} className='flex items-center gap-3'>
                       <div className='w-12 h-12 bg-gray-50 rounded-lg overflow-hidden shrink-0'>
                         {item.productImage ? (
+                          // eslint-disable-next-line @next/next/no-img-element
                           <img
                             src={item.productImage}
                             alt={item.productName}
@@ -477,7 +519,6 @@ export default function CheckoutPage() {
                   ))}
                 </div>
 
-                {/* Totals */}
                 <div className='space-y-2 border-t border-gray-100 pt-4'>
                   <div className='flex justify-between text-sm'>
                     <span className='text-gray-500'>Sous-total</span>
@@ -498,19 +539,17 @@ export default function CheckoutPage() {
                 </div>
               </Card>
 
-              {/* Error */}
               {error && (
                 <div className='p-4 bg-red-50 text-red-700 rounded-xl text-sm'>
                   {error}
                 </div>
               )}
 
-              {/* Place Order Button */}
               <Button
                 size='lg'
                 className='w-full bg-gray-900 hover:bg-gray-800'
                 onClick={handlePlaceOrder}
-                disabled={isProcessing}
+                disabled={isProcessing || isLoading}
               >
                 {isProcessing ? 'Traitement...' : 'Confirmer la commande'}
               </Button>

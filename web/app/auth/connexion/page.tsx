@@ -1,4 +1,4 @@
-import { LoginForm } from '@/src/components/auth/LoginForm';
+import { LoginForm } from '@/components/auth/LoginForm';
 
 export default function Connexion() {
   return <LoginForm />;

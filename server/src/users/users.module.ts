@@ -23,7 +23,6 @@ import { UsersGateway } from './users.gateway';
 // Services (ordre: repository -> service principal)
 import { UsersRepository } from './users.repository';
 import { UsersService } from './users.service';
-import { CompanyGateway } from '@/company/company.gateway';
 
 @Module({
   imports: [
@@ -40,7 +39,7 @@ import { CompanyGateway } from '@/company/company.gateway';
     }),
   ],
   controllers: [UsersController],
-  providers: [UsersRepository, UsersService, UsersGateway, CompanyGateway],
+  providers: [UsersRepository, UsersService, UsersGateway],
   exports: [UsersService, UsersRepository],
 })
 export class UsersModule {}

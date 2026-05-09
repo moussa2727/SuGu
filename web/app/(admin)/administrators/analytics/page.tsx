@@ -16,54 +16,59 @@ import {
   Store,
   CheckCircle,
 } from 'lucide-react';
-import { AdministratorsLoader } from '@/src/components/shared/admin/admin-loader';
-import { Badge } from '@/src/components/ui/badge';
-import { Button } from '@/src/components/ui/button';
+import { Button } from '@/components/ui/button';
+import { Badge } from '@/components/ui/badge';
 import {
   Card,
   CardContent,
   CardDescription,
   CardHeader,
   CardTitle,
-} from '@/src/components/ui/card';
-import { useAnalytics } from '@/src/hooks/useAnalytics';
+} from '@/components/ui/card';
+import { useAnalytics } from '@/hooks/useAnalytics';
+import { useAuth } from '@/hooks/useAuth';
+import { AuthRedirectGuard } from '@/components/auth/AuthRedirectGuard';
 
 export default function AnalyticsPage() {
+  const { user, isLoading: authLoading } = useAuth();
   const {
-    dashboard,
+    dashboardStats,
     salesReport,
     topProducts,
     managerStats,
     isLoading,
-    isAdmin,
-    canViewAnalytics,
-    getSalesReport,
-    refreshAll,
+    error,
+    fetchDashboardStats,
+    fetchSalesReport,
+    fetchTopProducts,
+    fetchManagerStats,
     clearError,
   } = useAnalytics();
 
   const [selectedPeriod, setSelectedPeriod] = useState<'7' | '30' | '90'>('30');
 
-  // Fetch analytics on mount
   useEffect(() => {
-    if (canViewAnalytics) {
-      refreshAll();
+    if (user?.role === 'ADMIN') {
+      fetchDashboardStats();
+      fetchSalesReport(30);
+      fetchTopProducts(10);
+      fetchManagerStats();
     }
-  }, [canViewAnalytics]);
+  }, [user, fetchDashboardStats, fetchSalesReport, fetchTopProducts, fetchManagerStats]);
 
-  // Handle refresh
   const handleRefresh = () => {
     clearError();
-    refreshAll();
+    fetchDashboardStats();
+    fetchSalesReport(parseInt(selectedPeriod));
+    fetchTopProducts(10);
+    fetchManagerStats();
   };
 
-  // Handle period change
   const handlePeriodChange = (period: '7' | '30' | '90') => {
     setSelectedPeriod(period);
-    getSalesReport({ days: parseInt(period) });
+    fetchSalesReport(parseInt(period));
   };
 
-  // Format price
   const formatPrice = (price: number) => {
     return new Intl.NumberFormat('fr-FR', {
       style: 'currency',
@@ -71,14 +76,25 @@ export default function AnalyticsPage() {
     }).format(price);
   };
 
-  // Format percentage
   const formatPercentage = (value: number) => {
-    return `${value.toFixed(1)}%`;
+    return `${(value * 100).toFixed(1)}%`;
   };
 
-  // Show loader while fetching
-  if (isLoading && !dashboard) {
-    return <AdministratorsLoader />;
+  // Vérification ADMIN
+  if (authLoading || (isLoading && !dashboardStats)) {
+    return (
+      <div className='flex items-center justify-center min-h-[400px]'>
+        <div className='animate-spin rounded-full h-8 w-8 border-b-2 border-gray-900' />
+      </div>
+    );
+  }
+
+  if (!user || user.role !== 'ADMIN') {
+    return (
+      <AuthRedirectGuard allowedRoles={['ADMIN']}>
+        <div>Accès non autorisé</div>
+      </AuthRedirectGuard>
+    );
   }
 
   return (
@@ -104,7 +120,7 @@ export default function AnalyticsPage() {
       </div>
 
       {/* Dashboard Stats */}
-      {dashboard && (
+      {dashboardStats && (
         <>
           {/* Users Stats */}
           <div className='grid grid-cols-1 md:grid-cols-3 gap-6'>
@@ -117,33 +133,29 @@ export default function AnalyticsPage() {
               </CardHeader>
               <CardContent>
                 <div className='text-2xl font-bold text-gray-900'>
-                  {dashboard.users.total}
+                  {dashboardStats.users.total}
                 </div>
                 <p className='text-sm text-gray-600'>Total utilisateurs</p>
                 <div className='mt-2 space-y-1'>
                   <div className='flex justify-between text-xs'>
                     <span className='text-gray-500'>Actifs</span>
                     <span className='font-medium'>
-                      {dashboard.users.active}
+                      {dashboardStats.users.active}
                     </span>
                   </div>
                   <div className='flex justify-between text-xs'>
                     <span className='text-gray-500'>Nouveaux ce mois</span>
                     <span className='font-medium text-green-600'>
-                      +{dashboard.users.newThisMonth}
+                      +{dashboardStats.users.newThisMonth}
                     </span>
                   </div>
                   <div className='flex justify-between text-xs'>
                     <span className='text-gray-500'>Taux rétention</span>
-                    <span className='font-medium'>
-                      {formatPercentage(dashboard.users.retentionRate)}
-                    </span>
+                    <span>{formatPercentage(dashboardStats.users.retentionRate)}</span>
                   </div>
                   <div className='flex justify-between text-xs'>
                     <span className='text-gray-500'>Taux connexion</span>
-                    <span className='font-medium'>
-                      {formatPercentage(dashboard.users.loginRate)}
-                    </span>
+                    <span>{formatPercentage(dashboardStats.users.loginRate)}</span>
                   </div>
                 </div>
               </CardContent>
@@ -158,39 +170,25 @@ export default function AnalyticsPage() {
               </CardHeader>
               <CardContent>
                 <div className='text-2xl font-bold text-gray-900'>
-                  {dashboard.orders.total}
+                  {dashboardStats.orders.total}
                 </div>
                 <p className='text-sm text-gray-600'>Total commandes</p>
                 <div className='mt-2 space-y-1'>
                   <div className='flex justify-between text-xs'>
                     <span className='text-gray-500'>Aujourd'hui</span>
-                    <span className='font-medium'>
-                      {dashboard.orders.today}
-                    </span>
+                    <span>{dashboardStats.orders.today}</span>
                   </div>
                   <div className='flex justify-between text-xs'>
                     <span className='text-gray-500'>Ce mois</span>
-                    <span className='font-medium'>
-                      {dashboard.orders.thisMonth}
-                    </span>
+                    <span>{dashboardStats.orders.thisMonth}</span>
                   </div>
                   <div className='flex justify-between text-xs'>
                     <span className='text-gray-500'>Panier moyen</span>
-                    <span className='font-medium'>
-                      {formatPrice(dashboard.orders.averageOrderValue)}
-                    </span>
+                    <span>{formatPrice(dashboardStats.orders.averageOrderValue)}</span>
                   </div>
                   <div className='flex justify-between text-xs'>
                     <span className='text-gray-500'>Taux conversion</span>
-                    <span className='font-medium'>
-                      {formatPercentage(dashboard.orders.conversionRate)}
-                    </span>
-                  </div>
-                  <div className='flex justify-between text-xs'>
-                    <span className='text-gray-500'>Par statut</span>
-                    <span className='font-medium'>
-                      {Object.keys(dashboard.orders.byStatus).length}
-                    </span>
+                    <span>{formatPercentage(dashboardStats.orders.conversionRate)}</span>
                   </div>
                 </div>
               </CardContent>
@@ -205,40 +203,38 @@ export default function AnalyticsPage() {
               </CardHeader>
               <CardContent>
                 <div className='text-2xl font-bold text-gray-900'>
-                  {dashboard.products.total}
+                  {dashboardStats.products.total}
                 </div>
                 <p className='text-sm text-gray-600'>Total produits</p>
                 <div className='mt-2 space-y-1'>
                   <div className='flex justify-between text-xs'>
                     <span className='text-gray-500'>Actifs</span>
                     <span className='font-medium text-green-600'>
-                      {dashboard.products.active}
+                      {dashboardStats.products.active}
                     </span>
                   </div>
                   <div className='flex justify-between text-xs'>
                     <span className='text-gray-500'>Stock faible</span>
                     <span className='font-medium text-yellow-600'>
-                      {dashboard.products.lowStock}
+                      {dashboardStats.products.lowStock}
                     </span>
                   </div>
                   <div className='flex justify-between text-xs'>
                     <span className='text-gray-500'>Rupture</span>
                     <span className='font-medium text-red-600'>
-                      {dashboard.products.outOfStock}
+                      {dashboardStats.products.outOfStock}
                     </span>
                   </div>
                   <div className='flex justify-between text-xs'>
                     <span className='text-gray-500'>Prix moyen</span>
-                    <span className='font-medium'>
-                      {formatPrice(dashboard.products.averagePrice)}
-                    </span>
+                    <span>{formatPrice(dashboardStats.products.averagePrice)}</span>
                   </div>
                 </div>
               </CardContent>
             </Card>
           </div>
 
-          {/* Revenue & Conversion */}
+          {/* Revenue & Stats */}
           <div className='grid grid-cols-1 md:grid-cols-4 gap-6'>
             <Card>
               <CardHeader className='flex flex-row items-center justify-between space-y-0 pb-2'>
@@ -249,38 +245,32 @@ export default function AnalyticsPage() {
               </CardHeader>
               <CardContent>
                 <div className='text-2xl font-bold text-gray-900'>
-                  {formatPrice(dashboard.revenue.thisMonth)}
+                  {formatPrice(dashboardStats.revenue.thisMonth)}
                 </div>
                 <p className='text-sm text-gray-600'>Ce mois</p>
                 <div className='mt-2 space-y-1'>
                   <div className='flex justify-between text-xs'>
                     <span className='text-gray-500'>Aujourd'hui</span>
-                    <span className='font-medium'>
-                      {formatPrice(dashboard.revenue.today)}
-                    </span>
+                    <span>{formatPrice(dashboardStats.revenue.today)}</span>
                   </div>
                   <div className='flex justify-between text-xs'>
                     <span className='text-gray-500'>Cette année</span>
-                    <span className='font-medium'>
-                      {formatPrice(dashboard.revenue.thisYear)}
-                    </span>
+                    <span>{formatPrice(dashboardStats.revenue.thisYear)}</span>
                   </div>
                   <div className='flex justify-between text-xs'>
                     <span className='text-gray-500'>En attente</span>
-                    <span className='font-medium text-yellow-600'>
-                      {formatPrice(dashboard.revenue.pending)}
+                    <span className='text-yellow-600'>
+                      {formatPrice(dashboardStats.revenue.pending)}
                     </span>
                   </div>
                   <div className='flex items-center space-x-1'>
-                    {dashboard.revenue.growthRate >= 0 ? (
+                    {dashboardStats.revenue.growthRate >= 0 ? (
                       <TrendingUp className='h-3 w-3 text-green-500' />
                     ) : (
                       <TrendingUp className='h-3 w-3 text-red-500 rotate-180' />
                     )}
-                    <span
-                      className={`text-xs font-medium ${dashboard.revenue.growthRate >= 0 ? 'text-green-600' : 'text-red-600'}`}
-                    >
-                      {formatPercentage(dashboard.revenue.growthRate)}
+                    <span className={`text-xs font-medium ${dashboardStats.revenue.growthRate >= 0 ? 'text-green-600' : 'text-red-600'}`}>
+                      {formatPercentage(dashboardStats.revenue.growthRate)}
                     </span>
                   </div>
                 </div>
@@ -296,33 +286,25 @@ export default function AnalyticsPage() {
               </CardHeader>
               <CardContent>
                 <div className='text-2xl font-bold text-gray-900'>
-                  {dashboard.carts.total}
+                  {dashboardStats.carts.total}
                 </div>
                 <p className='text-sm text-gray-600'>Total paniers</p>
                 <div className='mt-2 space-y-1'>
                   <div className='flex justify-between text-xs'>
                     <span className='text-gray-500'>Actifs</span>
-                    <span className='font-medium text-green-600'>
-                      {dashboard.carts.active}
-                    </span>
+                    <span className='text-green-600'>{dashboardStats.carts.active}</span>
                   </div>
                   <div className='flex justify-between text-xs'>
                     <span className='text-gray-500'>Abandonnés</span>
-                    <span className='font-medium text-yellow-600'>
-                      {dashboard.carts.abandoned}
-                    </span>
+                    <span className='text-yellow-600'>{dashboardStats.carts.abandoned}</span>
                   </div>
                   <div className='flex justify-between text-xs'>
                     <span className='text-gray-500'>Conversion</span>
-                    <span className='font-medium'>
-                      {formatPercentage(dashboard.carts.conversionRate)}
-                    </span>
+                    <span>{formatPercentage(dashboardStats.carts.conversionRate)}</span>
                   </div>
                   <div className='flex justify-between text-xs'>
                     <span className='text-gray-500'>Valeur totale</span>
-                    <span className='font-medium'>
-                      {formatPrice(dashboard.carts.totalValue)}
-                    </span>
+                    <span>{formatPrice(dashboardStats.carts.totalValue)}</span>
                   </div>
                 </div>
               </CardContent>
@@ -337,33 +319,25 @@ export default function AnalyticsPage() {
               </CardHeader>
               <CardContent>
                 <div className='text-2xl font-bold text-gray-900'>
-                  {dashboard.notifications.total}
+                  {dashboardStats.notifications.total}
                 </div>
                 <p className='text-sm text-gray-600'>Total notifications</p>
                 <div className='mt-2 space-y-1'>
                   <div className='flex justify-between text-xs'>
                     <span className='text-gray-500'>Envoyées</span>
-                    <span className='font-medium text-green-600'>
-                      {dashboard.notifications.sent}
-                    </span>
+                    <span className='text-green-600'>{dashboardStats.notifications.sent}</span>
                   </div>
                   <div className='flex justify-between text-xs'>
                     <span className='text-gray-500'>En attente</span>
-                    <span className='font-medium text-yellow-600'>
-                      {dashboard.notifications.pending}
-                    </span>
+                    <span className='text-yellow-600'>{dashboardStats.notifications.pending}</span>
                   </div>
                   <div className='flex justify-between text-xs'>
                     <span className='text-gray-500'>Échouées</span>
-                    <span className='font-medium text-red-600'>
-                      {dashboard.notifications.failed}
-                    </span>
+                    <span className='text-red-600'>{dashboardStats.notifications.failed}</span>
                   </div>
                   <div className='flex justify-between text-xs'>
                     <span className='text-gray-500'>Taux lecture</span>
-                    <span className='font-medium'>
-                      {formatPercentage(dashboard.notifications.readRate)}
-                    </span>
+                    <span>{formatPercentage(dashboardStats.notifications.readRate)}</span>
                   </div>
                 </div>
               </CardContent>
@@ -378,40 +352,32 @@ export default function AnalyticsPage() {
               </CardHeader>
               <CardContent>
                 <div className='text-2xl font-bold text-gray-900'>
-                  {dashboard.contacts.total}
+                  {dashboardStats.contacts.total}
                 </div>
                 <p className='text-sm text-gray-600'>Total messages</p>
                 <div className='mt-2 space-y-1'>
                   <div className='flex justify-between text-xs'>
                     <span className='text-gray-500'>En attente</span>
-                    <span className='font-medium text-yellow-600'>
-                      {dashboard.contacts.pending}
-                    </span>
+                    <span className='text-yellow-600'>{dashboardStats.contacts.pending}</span>
                   </div>
                   <div className='flex justify-between text-xs'>
                     <span className='text-gray-500'>Répondus</span>
-                    <span className='font-medium text-green-600'>
-                      {dashboard.contacts.responded}
-                    </span>
+                    <span className='text-green-600'>{dashboardStats.contacts.responded}</span>
                   </div>
                   <div className='flex justify-between text-xs'>
                     <span className='text-gray-500'>Taux réponse</span>
-                    <span className='font-medium'>
-                      {formatPercentage(dashboard.contacts.responseRate)}
-                    </span>
+                    <span>{formatPercentage(dashboardStats.contacts.responseRate)}</span>
                   </div>
                   <div className='flex justify-between text-xs'>
                     <span className='text-gray-500'>Temps moyen</span>
-                    <span className='font-medium'>
-                      {dashboard.contacts.avgResponseTime}h
-                    </span>
+                    <span>{dashboardStats.contacts.avgResponseTime}h</span>
                   </div>
                 </div>
               </CardContent>
             </Card>
           </div>
 
-          {/* Reviews, Stock, Users by Role & Top Categories */}
+          {/* Reviews & Stock */}
           <div className='grid grid-cols-1 md:grid-cols-4 gap-6'>
             <Card>
               <CardHeader className='flex flex-row items-center justify-between space-y-0 pb-2'>
@@ -422,33 +388,27 @@ export default function AnalyticsPage() {
               </CardHeader>
               <CardContent>
                 <div className='text-2xl font-bold text-gray-900'>
-                  {dashboard.reviews.total}
+                  {dashboardStats.reviews.total}
                 </div>
                 <p className='text-sm text-gray-600'>Total avis</p>
                 <div className='mt-2 space-y-1'>
                   <div className='flex justify-between text-xs'>
                     <span className='text-gray-500'>Note moyenne</span>
-                    <span className='font-medium text-yellow-600'>
-                      {dashboard.reviews.averageRating.toFixed(1)}/5
+                    <span className='text-yellow-600'>
+                      {dashboardStats.reviews.averageRating.toFixed(1)}/5
                     </span>
                   </div>
                   <div className='flex justify-between text-xs'>
                     <span className='text-gray-500'>Récents</span>
-                    <span className='font-medium'>
-                      {dashboard.reviews.recentCount}
-                    </span>
+                    <span>{dashboardStats.reviews.recentCount}</span>
                   </div>
                   <div className='flex justify-between text-xs'>
                     <span className='text-gray-500'>5 étoiles</span>
-                    <span className='font-medium'>
-                      {dashboard.reviews.ratingDistribution[5] || 0}
-                    </span>
+                    <span>{dashboardStats.reviews.ratingDistribution[5] || 0}</span>
                   </div>
                   <div className='flex justify-between text-xs'>
                     <span className='text-gray-500'>4 étoiles</span>
-                    <span className='font-medium'>
-                      {dashboard.reviews.ratingDistribution[4] || 0}
-                    </span>
+                    <span>{dashboardStats.reviews.ratingDistribution[4] || 0}</span>
                   </div>
                 </div>
               </CardContent>
@@ -463,52 +423,21 @@ export default function AnalyticsPage() {
               </CardHeader>
               <CardContent>
                 <div className='text-2xl font-bold text-gray-900'>
-                  {formatPrice(dashboard.stock.totalValue)}
+                  {formatPrice(dashboardStats.stock.totalValue)}
                 </div>
                 <p className='text-sm text-gray-600'>Valeur totale</p>
                 <div className='mt-2 space-y-1'>
                   <div className='flex justify-between text-xs'>
                     <span className='text-gray-500'>Alertes</span>
-                    <span className='font-medium text-yellow-600'>
-                      {dashboard.stock.alertsCount}
-                    </span>
+                    <span className='text-yellow-600'>{dashboardStats.stock.alertsCount}</span>
                   </div>
                   <div className='flex justify-between text-xs'>
                     <span className='text-gray-500'>Critiques</span>
-                    <span className='font-medium text-red-600'>
-                      {dashboard.stock.criticalProducts}
-                    </span>
+                    <span className='text-red-600'>{dashboardStats.stock.criticalProducts}</span>
                   </div>
                   <div className='flex justify-between text-xs'>
-                    <span className='text-gray-500'>
-                      Mouvements aujourd'hui
-                    </span>
-                    <span className='font-medium'>
-                      {dashboard.stock.movementsToday}
-                    </span>
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
-
-            <Card>
-              <CardHeader className='flex flex-row items-center justify-between space-y-0 pb-2'>
-                <CardTitle className='text-sm font-medium text-gray-600'>
-                  Conversion
-                </CardTitle>
-                <TrendingUp className='h-4 w-4 text-gray-400' />
-              </CardHeader>
-              <CardContent>
-                <div className='text-2xl font-bold text-gray-900'>
-                  {formatPercentage(dashboard.orders.conversionRate)}
-                </div>
-                <p className='text-sm text-gray-600'>Taux conversion</p>
-                <div className='mt-2 space-y-1'>
-                  <div className='flex justify-between text-xs'>
-                    <span className='text-gray-500'>Taux login</span>
-                    <span className='font-medium'>
-                      {formatPercentage(dashboard.users.loginRate)}
-                    </span>
+                    <span className='text-gray-500'>Mouvements aujourd'hui</span>
+                    <span>{dashboardStats.stock.movementsToday}</span>
                   </div>
                 </div>
               </CardContent>
@@ -523,15 +452,15 @@ export default function AnalyticsPage() {
               </CardHeader>
               <CardContent>
                 <div className='text-2xl font-bold text-gray-900'>
-                  {Object.keys(dashboard.users.byRole).length}
+                  {Object.keys(dashboardStats.users.byRole).length}
                 </div>
                 <p className='text-sm text-gray-600'>Rôles actifs</p>
                 <div className='mt-2 space-y-1'>
-                  {Object.entries(dashboard.users.byRole).map(
+                  {Object.entries(dashboardStats.users.byRole).map(
                     ([role, count]) => (
                       <div key={role} className='flex justify-between text-xs'>
                         <span className='text-gray-500'>{role}</span>
-                        <span className='font-medium'>{count}</span>
+                        <span className='font-medium'>{count as number}</span>
                       </div>
                     )
                   )}
@@ -548,19 +477,16 @@ export default function AnalyticsPage() {
               </CardHeader>
               <CardContent>
                 <div className='text-2xl font-bold text-gray-900'>
-                  {Object.keys(dashboard.products.topCategories).length}
+                  {Object.keys(dashboardStats.products.topCategories).length}
                 </div>
                 <p className='text-sm text-gray-600'>Catégories actives</p>
                 <div className='mt-2 space-y-1'>
-                  {Object.entries(dashboard.products.topCategories)
+                  {Object.entries(dashboardStats.products.topCategories)
                     .slice(0, 3)
                     .map(([category, count]) => (
-                      <div
-                        key={category}
-                        className='flex justify-between text-xs'
-                      >
+                      <div key={category} className='flex justify-between text-xs'>
                         <span className='text-gray-500'>{category}</span>
-                        <span className='font-medium'>{count}</span>
+                        <span className='font-medium'>{count as number}</span>
                       </div>
                     ))}
                 </div>
@@ -582,21 +508,21 @@ export default function AnalyticsPage() {
             </div>
             <div className='flex items-center space-x-2'>
               <Badge
-                variant={selectedPeriod === '7' ? 'default' : 'secondary'}
+                variant={selectedPeriod === '7' ? 'default' : 'outline'}
                 className='cursor-pointer'
                 onClick={() => handlePeriodChange('7')}
               >
                 7 jours
               </Badge>
               <Badge
-                variant={selectedPeriod === '30' ? 'default' : 'secondary'}
+                variant={selectedPeriod === '30' ? 'default' : 'outline'}
                 className='cursor-pointer'
                 onClick={() => handlePeriodChange('30')}
               >
                 30 jours
               </Badge>
               <Badge
-                variant={selectedPeriod === '90' ? 'default' : 'secondary'}
+                variant={selectedPeriod === '90' ? 'default' : 'outline'}
                 className='cursor-pointer'
                 onClick={() => handlePeriodChange('90')}
               >
@@ -693,59 +619,57 @@ export default function AnalyticsPage() {
       </Card>
 
       {/* Manager Stats (Admin Only) */}
-      {isAdmin && (
-        <Card>
-          <CardHeader>
-            <CardTitle>Statistiques des Managers</CardTitle>
-            <CardDescription>
-              Performance des gestionnaires de la plateforme
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            {managerStats.length === 0 ? (
-              <div className='text-center text-gray-500 py-8'>
-                <Store className='h-12 w-12 mx-auto mb-4 text-gray-300' />
-                <p>Aucun manager disponible</p>
-              </div>
-            ) : (
-              <div className='space-y-3'>
-                {managerStats.map(manager => (
-                  <div
-                    key={manager.id}
-                    className='flex items-center justify-between p-3 bg-gray-50 rounded-lg'
-                  >
-                    <div className='flex items-center space-x-4'>
-                      <div className='w-10 h-10 bg-blue-100 rounded-full flex items-center justify-center'>
-                        <Store className='h-5 w-5 text-blue-600' />
-                      </div>
-                      <div>
-                        <p className='font-medium text-gray-900'>
-                          {manager.companyName}
-                        </p>
-                        <div className='flex items-center space-x-2 mt-1'>
-                          {manager.isVerified && (
-                            <CheckCircle className='h-3 w-3 text-green-500' />
-                          )}
-                          <span className='text-sm text-gray-500'>
-                            {manager.totalProducts} produits (
-                            {manager.activeProducts} actifs)
-                          </span>
-                        </div>
-                      </div>
+      <Card>
+        <CardHeader>
+          <CardTitle>Statistiques des Managers</CardTitle>
+          <CardDescription>
+            Performance des gestionnaires de la plateforme
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          {managerStats.length === 0 ? (
+            <div className='text-center text-gray-500 py-8'>
+              <Store className='h-12 w-12 mx-auto mb-4 text-gray-300' />
+              <p>Aucun manager disponible</p>
+            </div>
+          ) : (
+            <div className='space-y-3'>
+              {managerStats.map((manager) => (
+                <div
+                  key={manager.id}
+                  className='flex items-center justify-between p-3 bg-gray-50 rounded-lg'
+                >
+                  <div className='flex items-center space-x-4'>
+                    <div className='w-10 h-10 bg-blue-100 rounded-full flex items-center justify-center'>
+                      <Store className='h-5 w-5 text-blue-600' />
                     </div>
-                    <div className='text-right'>
-                      <div className='font-medium text-gray-900'>
-                        {formatPrice(manager.totalSales)}
+                    <div>
+                      <p className='font-medium text-gray-900'>
+                        {manager.companyName}
+                      </p>
+                      <div className='flex items-center space-x-2 mt-1'>
+                        {manager.isVerified && (
+                          <CheckCircle className='h-3 w-3 text-green-500' />
+                        )}
+                        <span className='text-sm text-gray-500'>
+                          {manager.totalProducts} produits (
+                          {manager.activeProducts} actifs)
+                        </span>
                       </div>
-                      <p className='text-xs text-gray-500'>Ventes totales</p>
                     </div>
                   </div>
-                ))}
-              </div>
-            )}
-          </CardContent>
-        </Card>
-      )}
+                  <div className='text-right'>
+                    <div className='font-medium text-gray-900'>
+                      {formatPrice(manager.totalSales)}
+                    </div>
+                    <p className='text-xs text-gray-500'>Ventes totales</p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </CardContent>
+      </Card>
     </div>
   );
 }

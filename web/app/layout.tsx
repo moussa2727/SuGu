@@ -1,7 +1,9 @@
+// app/layout.tsx
 import { ReactNode } from 'react';
-import { WebSocketProvider } from '@/src/contexts/WebSocketContext';
-import { AuthProvider } from '@/src/providers/AuthProvider';
+import { WsProvider } from '@/websocket';
+import { AuthProvider } from '@/providers/AuthProvider';
 import './globals.css';
+import { CartProvider } from '@/providers/CartProvider';
 
 interface RootLayoutProps {
   children: ReactNode;
@@ -27,9 +29,12 @@ export default function RootLayout({ children }: RootLayoutProps) {
   return (
     <html lang='fr'>
       <body>
-        <AuthProvider>
-          <WebSocketProvider>{children}</WebSocketProvider>
-        </AuthProvider>
+        <WsProvider>
+          <AuthProvider />
+          <CartProvider>
+            {children}
+          </CartProvider>
+        </WsProvider>
       </body>
     </html>
   );

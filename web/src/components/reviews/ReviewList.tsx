@@ -1,16 +1,17 @@
 'use client';
 
 import { Star, ThumbsUp, User, Calendar } from 'lucide-react';
-import { cn } from '@/src/lib/utils';
-import { ReviewResponse } from '@/src/types/reviews.types';
+import { cn } from '@/lib/utils';                          // ✅ Correction
+import { Review } from '@/types/review';                   // ✅ Correction
 
 interface ReviewListProps {
-  reviews: ReviewResponse[];
+  reviews: Review[];
   averageRating?: number;
   totalReviews?: number;
   distribution?: Record<number, number>;
   loading?: boolean;
   className?: string;
+  onLike?: (reviewId: string) => void;
 }
 
 export function ReviewList({
@@ -20,9 +21,11 @@ export function ReviewList({
   distribution,
   loading,
   className,
+  onLike,
 }: ReviewListProps) {
-  const formatDate = (date: string) => {
-    return new Date(date).toLocaleDateString('fr-FR', {
+  const formatDate = (date: string | Date) => {
+    const d = typeof date === 'string' ? new Date(date) : date;
+    return d.toLocaleDateString('fr-FR', {
       day: '2-digit',
       month: '2-digit',
       year: 'numeric',
@@ -154,9 +157,12 @@ export function ReviewList({
                       )}
                     </div>
                   </div>
-                  <p className='text-xs text-gray-400'>
-                    {formatDate(review.createdAt)}
-                  </p>
+                  <div className='flex items-center gap-2'>
+                    <Calendar className='h-3 w-3 text-gray-400' />
+                    <p className='text-xs text-gray-400'>
+                      {formatDate(review.createdAt)}
+                    </p>
+                  </div>
                 </div>
 
                 {review.title && (
@@ -172,9 +178,12 @@ export function ReviewList({
                 )}
 
                 <div className='flex items-center gap-4 mt-3'>
-                  <button className='flex items-center gap-1 text-sm text-gray-500 hover:text-gray-700'>
+                  <button
+                    onClick={() => onLike?.(review.id)}
+                    className='flex items-center gap-1 text-sm text-gray-500 hover:text-gray-700 transition-colors'
+                  >
                     <ThumbsUp className='h-4 w-4' />
-                    {review.likes}
+                    <span>{review.likeCount}</span>
                   </button>
                 </div>
               </div>

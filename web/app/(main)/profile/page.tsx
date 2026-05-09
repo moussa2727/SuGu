@@ -1,20 +1,22 @@
 'use client';
 
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { ShoppingBag, Heart, LogOut } from 'lucide-react';
 import { AlertTriangle } from 'lucide-react';
-import { AddressSection } from '@/src/components/profile/AddressSection';
-import { ProfileForm } from '@/src/components/profile/ProfileForm';
-import { Alert, AlertDescription } from '@/src/components/ui/alert';
-import { Button } from '@/src/components/ui/button';
-import { useProfileAsUser } from '@/src/hooks/useProfile';
-import { useAuthStoreHook } from '@/src/stores/authStore';
+import { AddressSection } from '@/components/profile/AddressSection';
+import { ProfileForm } from '@/components/profile/ProfileForm';
+import { Alert, AlertDescription } from '@/components/ui/alert';
+import { Button } from '@/components/ui/button';
+import { useAuth } from '@/hooks/useAuth';
+import { authService } from '@/services/auth.service';
+import { toast } from 'sonner';
 
 export default function ProfilePage() {
   const router = useRouter();
-  const { user, logout } = useAuthStoreHook();
-  const { updateProfile, isLoading, error } = useProfileAsUser();
+  const { user, logout, updateUser, isLoading: authLoading } = useAuth();
+  const [isLoading, setIsLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!user) {
@@ -22,23 +24,63 @@ export default function ProfilePage() {
     }
   }, [user, router]);
 
-  const handleProfileUpdate = async (data: {
-    firstName?: string;
-    lastName?: string;
-    email?: string;
-    phone?: string;
-    password?: string;
-  }) => {
-    const result = await updateProfile(data);
-    if (result.error) {
-      console.error('Error updating profile:', result.error);
-    } else {
-      alert('Profil mis à jour avec succès');
+const handleProfileUpdate = async (data: {
+  firstName?: string;
+  lastName?: string;
+  email?: string;
+  phone?: string;
+  password?: string;
+  oldPassword?: string;
+}) => {
+  setIsLoading(true);
+  setError(null);
+  
+  try {
+    // 1. Mise à jour des informations de base
+    const updateData: {
+      firstName?: string;
+      lastName?: string;
+      phone?: string;
+    } = {};
+    
+    if (data.firstName && data.firstName !== user?.firstName) {
+      updateData.firstName = data.firstName;
     }
-  };
-
-  const handleLogout = () => {
-    logout();
+    if (data.lastName && data.lastName !== user?.lastName) {
+      updateData.lastName = data.lastName;
+    }
+    if (data.phone && data.phone !== user?.phone) {
+      updateData.phone = data.phone;
+    }
+    
+    if (Object.keys(updateData).length > 0) {
+      const updatedUser = await authService.updateProfile(updateData);
+      updateUser(updatedUser);
+    }
+    
+    // 2. Changement de mot de passe si demandé
+    // Le backend attend seulement old_password et new_password
+    if (data.password && data.oldPassword) {
+      await authService.changePassword({
+        old_password: data.oldPassword,
+        new_password: data.password,
+        // confirmNewPassword est utilisé SEULEMENT par Zod côté frontend
+        // pour valider que les deux mots de passe correspondent
+      });
+      toast.success('Mot de passe mis à jour avec succès');
+    }
+    
+    toast.success('Profil mis à jour avec succès');
+  } catch (err) {
+    const errorMessage = err instanceof Error ? err.message : 'Erreur lors de la mise à jour';
+    setError(errorMessage);
+    toast.error(errorMessage);
+  } finally {
+    setIsLoading(false);
+  }
+};
+  const handleLogout = async () => {
+    await logout();
     router.push('/');
   };
 
@@ -98,7 +140,7 @@ export default function ProfilePage() {
           <ProfileForm
             user={user}
             onUpdate={handleProfileUpdate}
-            loading={isLoading}
+            loading={isLoading || authLoading}
           />
         </div>
 

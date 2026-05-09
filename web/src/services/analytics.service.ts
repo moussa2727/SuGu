@@ -1,133 +1,145 @@
-/**
- * Service de gestion des analytics/statistiques
- * Correspondance stricte avec les endpoints backend
- */
-import {
+// ============================================================================
+// SERVICE - ANALYTICS
+// ============================================================================
+// services/analytics.service.ts
+
+import { apiClient } from '@/lib/api-client';
+import type {
   DashboardStats,
-  SalesReport,
+  SalesReportItem,
   TopProduct,
   ManagerStats,
   ManagerDashboardStats,
-  SalesReportQuery,
-  TopProductsQuery,
-  ManagerDashboardQuery,
+  CommissionListResponse,
   RevenueCalculation,
-  ExportManagerDataRequest,
-  ExportManagerDataResponse,
-} from '@/src/types/analytics.types';
-import { ApiResponse } from '@/src/types/auth.types';
+  ManagerComparisonParams,
+  ManagerDashboardComparison,
+} from '@/types/analytics';
 
 class AnalyticsService {
-  private async httpRequest<T>(
-    endpoint: string,
-    options: RequestInit = {}
-  ): Promise<ApiResponse<T>> {
-    // Déléguer au authService pour bénéficier du refresh token mechanism
-    return this.httpRequest<T>(endpoint, options);
+  private static instance: AnalyticsService;
+
+  static getInstance(): AnalyticsService {
+    if (!AnalyticsService.instance) {
+      AnalyticsService.instance = new AnalyticsService();
+    }
+    return AnalyticsService.instance;
   }
 
-  // ============================================================================
-  // Dashboard Stats
-  // ============================================================================
+  // ==================== DASHBOARD GLOBAL (ADMIN) ====================
 
-  async getDashboardStats(): Promise<ApiResponse<DashboardStats>> {
-    return this.httpRequest<DashboardStats>('/analytics/dashboard');
+  async getDashboardStats(): Promise<DashboardStats> {
+    const response = await apiClient.get<DashboardStats>('/analytics/dashboard');
+    return response.data;
   }
 
-  // ============================================================================
-  // Sales Report
-  // ============================================================================
-
-  async getSalesReport(
-    query?: SalesReportQuery
-  ): Promise<ApiResponse<SalesReport[]>> {
-    const queryParams = query?.days ? `?days=${query.days}` : '';
-    return this.httpRequest<SalesReport[]>(`/analytics/sales${queryParams}`);
+  async getSalesReport(days: number = 30): Promise<SalesReportItem[]> {
+    const response = await apiClient.get<SalesReportItem[]>('/analytics/sales', {
+      params: { days },
+    });
+    return response.data;
   }
 
-  // ============================================================================
-  // Top Products
-  // ============================================================================
-
-  async getTopProducts(
-    query?: TopProductsQuery
-  ): Promise<ApiResponse<TopProduct[]>> {
-    const queryParams = query?.limit ? `?limit=${query.limit}` : '';
-    return this.httpRequest<TopProduct[]>(
-      `/analytics/top-products${queryParams}`
-    );
+  async getTopProducts(limit: number = 10): Promise<TopProduct[]> {
+    const response = await apiClient.get<TopProduct[]>('/analytics/top-products', {
+      params: { limit },
+    });
+    return response.data;
   }
 
-  // ============================================================================
-  // Manager Stats
-  // ============================================================================
-
-  async getManagerStats(): Promise<ApiResponse<ManagerStats[]>> {
-    return this.httpRequest<ManagerStats[]>('/analytics/managers');
+  async getManagerStats(): Promise<ManagerStats[]> {
+    const response = await apiClient.get<ManagerStats[]>('/analytics/managers');
+    return response.data;
   }
 
-  // ============================================================================
-  // Manager Dashboard
-  // ============================================================================
+  // ==================== MANAGER DASHBOARD ====================
 
   async getManagerDashboard(
     managerId: string,
-    query?: ManagerDashboardQuery
-  ): Promise<ApiResponse<ManagerDashboardStats>> {
-    const queryParams = query
-      ? new URLSearchParams(
-          Object.entries(query)
-            .filter(([, v]) => v !== undefined)
-            .map(([k, v]) => [k, String(v)])
-        ).toString()
-      : '';
-
-    return this.httpRequest<ManagerDashboardStats>(
-      `/analytics/manager/dashboard/${managerId}?${queryParams}`
+    from?: string,
+    to?: string
+  ): Promise<ManagerDashboardStats> {
+    const params: Record<string, unknown> = {};
+    if (from) params.from = from;
+    if (to) params.to = to;
+    
+    const response = await apiClient.get<ManagerDashboardStats>(
+      `/analytics/manager/dashboard/${managerId}`,
+      { params }
     );
+    return response.data;
   }
 
-  // ============================================================================
-  // Manager Revenue Calculation
-  // ============================================================================
-
-  async getRevenueCalculation(
+  async getManagerRevenueCalculation(
     managerId: string,
-    query?: ManagerDashboardQuery
-  ): Promise<ApiResponse<RevenueCalculation>> {
-    const queryParams = query
-      ? new URLSearchParams(
-          Object.entries(query)
-            .filter(([, v]) => v !== undefined)
-            .map(([k, v]) => [k, String(v)])
-        ).toString()
-      : '';
-
-    return this.httpRequest<RevenueCalculation>(
-      `/analytics/manager/revenue/${managerId}?${queryParams}`
+    from?: string,
+    to?: string
+  ): Promise<RevenueCalculation> {
+    const params: Record<string, unknown> = {};
+    if (from) params.from = from;
+    if (to) params.to = to;
+    
+    const response = await apiClient.get<RevenueCalculation>(
+      `/analytics/manager/revenue/${managerId}`,
+      { params }
     );
+    return response.data;
   }
 
-  // ============================================================================
-  // Export Manager Data
-  // ============================================================================
+  async getManagerDashboardComparison(params: ManagerComparisonParams): Promise<ManagerDashboardComparison> {
+    const { managerId, interval, from, to } = params;
+    const queryParams: Record<string, unknown> = {};
+    if (interval) queryParams.interval = interval;
+    if (from) queryParams.from = from;
+    if (to) queryParams.to = to;
+    
+    const response = await apiClient.get<ManagerDashboardComparison>(
+      `/analytics/manager/comparison/${managerId}`,
+      { params: queryParams }
+    );
+    return response.data;
+  }
+
+  // ==================== COMMISSIONS ====================
+
+  async getManagerCommissions(managerId: string, period?: string): Promise<CommissionListResponse> {
+    const params: Record<string, unknown> = {};
+    if (period) params.period = period;
+    
+    const response = await apiClient.get<CommissionListResponse>(
+      `/analytics/manager/commissions/${managerId}`,
+      { params }
+    );
+    return response.data;
+  }
+
+  async getAllCommissions(managerId?: string): Promise<CommissionListResponse> {
+    const params: Record<string, unknown> = {};
+    if (managerId) params.managerId = managerId;
+    
+    const response = await apiClient.get<CommissionListResponse>('/analytics/commissions', { params });
+    return response.data;
+  }
+
+  // ==================== EXPORT ====================
 
   async exportManagerData(
-    data: ExportManagerDataRequest
-  ): Promise<ApiResponse<ExportManagerDataResponse>> {
-    const queryParams = new URLSearchParams({
-      format: data.format,
-      ...(data.from && { from: data.from }),
-      ...(data.to && { to: data.to }),
-    }).toString();
-
-    return this.httpRequest<ExportManagerDataResponse>(
-      `/analytics/manager/export/${data.managerId}?${queryParams}`,
-      {
-        method: 'POST',
-      }
+    managerId: string,
+    format: 'PDF' | 'CSV',
+    from?: string,
+    to?: string
+  ): Promise<{ jobId: string }> {
+    const params: Record<string, unknown> = { format };
+    if (from) params.from = from;
+    if (to) params.to = to;
+    
+    const response = await apiClient.post<{ jobId: string }>(
+      `/analytics/manager/export/${managerId}`,
+      {},
+      { params }
     );
+    return response.data;
   }
 }
 
-export const analyticsService = new AnalyticsService();
+export const analyticsService = AnalyticsService.getInstance();

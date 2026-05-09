@@ -29,35 +29,6 @@ import {
 } from '@prisma/client';
 
 // ============================================================================
-// CART SERVICE
-//
-// Workflow respecté :
-//
-// Règle de visibilité complète appliquée partout :
-//   product.isActive === true
-//   product.isDeleted === false
-//   product.managerProfile.isActive === true
-//   product.managerProfile.companyIsActive === true
-//
-// Flags CartItem (priceChanged, isUnavailable, stockChanged) :
-//   - lus depuis la base dans toCartResponseDto — jamais figés à false
-//   - mis à jour par la propagation depuis ProductsService
-//
-// WebSocket :
-//   - Émis uniquement après mutation — jamais sur GET
-//   - Cible : user:{userId} uniquement — jamais admins
-//
-// Crons :
-//   - 02h00 : ACTIVE → ABANDONED si lastActivity > 24h
-//   - 03h00 : suppression définitive ABANDONED > 7 jours (anonymes) + EXPIRED > 7 jours
-//   - Hebdomadaire : ACTIVE CLIENT → EXPIRED si lastActivity > 30 jours
-//
-// Checkout :
-//   - Revalidation complète DANS la transaction (race condition safe)
-//   - Cart passe en status CONVERTED
-//   - StockMovement de type ORDER créé pour chaque article
-//   - isOutOfStock mis à jour si stock atteint 0
-// ============================================================================
 
 // Type interne complet pour les requêtes incluant les relations nécessaires
 type CartWithFullRelations = Prisma.CartGetPayload<{
@@ -769,6 +740,7 @@ export class CartService {
    * Workflow :
    * - Panier non vide
    * - Aucun isUnavailable ni stockChanged
+   * - Vérifier si une commande récente existe déjà (idempotence)
    * - Tout dans une transaction atomique
    * - Revalidation finale dans la transaction (race condition safe)
    * - Cart passe en CONVERTED
@@ -778,6 +750,26 @@ export class CartService {
   async convertToOrder(
     userId: string,
   ): Promise<{ orderId: string; orderNumber: string }> {
+    // Vérifier si une commande récente existe déjà (idempotence)
+    const existingOrder = await this.prisma.order.findFirst({
+      where: {
+        clientId: userId,
+        orderStatus: { in: [OrderStatus.PENDING, OrderStatus.PROCESSING] },
+        createdAt: { gte: new Date(Date.now() - 5 * 60 * 1000) }, // 5 minutes
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    if (existingOrder) {
+      this.logger.debug(
+        `Returning existing recent order ${existingOrder.orderNumber} for user ${userId}`,
+      );
+      return {
+        orderId: existingOrder.id,
+        orderNumber: existingOrder.orderNumber,
+      };
+    }
+
     // Revalider d'abord les articles hors transaction
     const cart = await this.revalidateCartItems(userId);
 
@@ -944,24 +936,6 @@ export class CartService {
     // Post-transaction asynchrone
     await this.invalidateCartCache(userId);
     await this.redisService.delPattern(`orders:${userId}*`);
-
-    // Email de confirmation
-    await this.queueService.addEmailJob({
-      to: [clientEmail],
-      subject: `Confirmation de commande #${result.orderNumber}`,
-      html: this.mail.renderOrderConfirmationHtml({
-        clientName: clientName || 'client',
-        orderNumber: result.orderNumber,
-        totalAmount: result.totalAmount,
-        orderUrl: `${process.env.FRONTEND_URL || ''}/orders/${result.orderId}`,
-        companyName: process.env.COMPANY_NAME || 'SuGu',
-      }),
-      metadata: {
-        type: 'ORDER_CONFIRMATION',
-        source: 'cart',
-        jobId: result.orderId,
-      },
-    });
 
     // WS cart:converted sur user:{userId}
     this.cartGateway.emitCartConverted({}, userId, {

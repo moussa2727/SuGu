@@ -2,12 +2,12 @@
 
 import { useState } from 'react';
 import { Star, Send, X } from 'lucide-react';
-import { Button } from '@/src/components/ui/button';
-import { Card } from '@/src/components/ui/card';
-import { Input } from '@/src/components/ui/input';
-import { Label } from '@/src/components/ui/label';
-import { Textarea } from '@/src/components/ui/textarea';
-import { cn } from '@/src/lib/utils';
+import { Button } from '@/components/ui/button';           // ✅ Correction
+import { Card } from '@/components/ui/card';               // ✅ Correction
+import { Input } from '@/components/ui/input';             // ✅ Correction
+import { Label } from '@/components/ui/label';             // ✅ Correction
+import { Textarea } from '@/components/ui/textarea';       // ✅ Correction
+import { cn } from '@/lib/utils';                          // ✅ Correction
 
 interface ReviewFormProps {
   productId: string;
@@ -40,7 +40,7 @@ export function ReviewForm({
   const [comment, setComment] = useState(existingReview?.comment || '');
   const [hoveredRating, setHoveredRating] = useState(0);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
 
     if (rating === 0) {
@@ -55,6 +55,18 @@ export function ReviewForm({
     });
   };
 
+  const handleRatingClick = (star: number) => {
+    setRating(star);
+  };
+
+  const handleTitleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    setTitle(e.target.value);
+  };
+
+  const handleCommentChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+    setComment(e.target.value);
+  };
+
   return (
     <Card className={cn('border-gray-100', className)}>
       <form onSubmit={handleSubmit} className='p-6 space-y-4'>
@@ -63,7 +75,7 @@ export function ReviewForm({
             {existingReview ? 'Modifier votre avis' : 'Donner votre avis'}
           </h3>
           {onCancel && (
-            <Button variant='ghost' size='icon' onClick={onCancel}>
+            <Button type='button' variant='ghost' size='icon' onClick={onCancel}>
               <X className='h-4 w-4' />
             </Button>
           )}
@@ -77,7 +89,7 @@ export function ReviewForm({
               <button
                 key={star}
                 type='button'
-                onClick={() => setRating(star)}
+                onClick={() => handleRatingClick(star)}
                 onMouseEnter={() => setHoveredRating(star)}
                 onMouseLeave={() => setHoveredRating(0)}
                 className='transition-transform hover:scale-110'
@@ -101,7 +113,7 @@ export function ReviewForm({
           <Input
             id='title'
             value={title}
-            onChange={e => setTitle(e.target.value)}
+            onChange={handleTitleChange}
             placeholder='Excellent produit'
             maxLength={150}
           />
@@ -113,7 +125,7 @@ export function ReviewForm({
           <Textarea
             id='comment'
             value={comment}
-            onChange={e => setComment(e.target.value)}
+            onChange={handleCommentChange}
             placeholder='Partagez votre expérience avec ce produit...'
             rows={4}
             maxLength={2000}

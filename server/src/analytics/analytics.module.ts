@@ -7,6 +7,7 @@ import { PrismaModule } from '@/database/prisma.module';
 import { JwtModule } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { CompanyModule } from '@/company/company.module';
+import { IdempotencyService } from '@/common/services/idempotency.service';
 
 @Module({
   imports: [
@@ -22,7 +23,7 @@ import { CompanyModule } from '@/company/company.module';
     CompanyModule,
   ],
   controllers: [AnalyticsController],
-  providers: [AnalyticsGateway, AnalyticsService],
+  providers: [AnalyticsGateway, AnalyticsService, IdempotencyService],
   exports: [AnalyticsService, AnalyticsGateway],
 })
 export class AnalyticsModule {}

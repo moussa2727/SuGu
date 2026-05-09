@@ -3,9 +3,8 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { Mail, Lock, AlertCircle } from 'lucide-react';
-import { useAuth } from '@/src/hooks/useAuth';
-import { LoginCredentials } from '@/src/types/auth.types';
-import { loginSchema } from '@/src/validators';
+import { useAuth } from '@/hooks/useAuth';
+import { loginSchema, LoginFormData } from '@/validators/auth.validator';
 import { Alert, AlertDescription } from '../ui/alert';
 import { Button } from '../ui/button';
 import {
@@ -18,6 +17,7 @@ import {
 import { Checkbox } from '../ui/checkbox';
 import { Input } from '../ui/input';
 import { Label } from '../ui/label';
+import type { z } from 'zod';
 
 interface LoginFormProps {
   onSuccess?: () => void;
@@ -26,28 +26,25 @@ interface LoginFormProps {
 
 export function LoginForm({ onSuccess, onError }: LoginFormProps) {
   const { login, isLoading, error, clearError } = useAuth();
-  const [formData, setFormData] = useState<LoginCredentials>({
+  const [formData, setFormData] = useState<LoginFormData>({
     email: '',
     password: '',
     remember_me: false,
   });
-
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
   const handleChange = (
-    field: keyof LoginCredentials,
+    field: keyof LoginFormData,
     value: string | boolean
   ) => {
-    setFormData(prev => ({
+    setFormData((prev) => ({
       ...prev,
       [field]: value,
     }));
 
-    // Effacer l'erreur du champ lorsque l'utilisateur tape
     if (fieldErrors[field]) {
-      setFieldErrors(prev => ({ ...prev, [field]: '' }));
+      setFieldErrors((prev) => ({ ...prev, [field]: '' }));
     }
-    // Effacer l'erreur globale
     if (error) {
       clearError();
     }
@@ -57,13 +54,12 @@ export function LoginForm({ onSuccess, onError }: LoginFormProps) {
     e.preventDefault();
 
     try {
-      // Validation avec Zod
       const validation = loginSchema.safeParse(formData);
 
       if (!validation.success) {
         const errors: Record<string, string> = {};
-        validation.error.issues.forEach(issue => {
-          const pathKey = String(issue.path[0]);
+        validation.error.issues.forEach((issue: z.ZodIssue) => {
+          const pathKey = issue.path[0]?.toString() || 'email';
           errors[pathKey] = issue.message;
         });
         setFieldErrors(errors);
@@ -86,7 +82,7 @@ export function LoginForm({ onSuccess, onError }: LoginFormProps) {
   };
 
   return (
-    <Card className='w-full shadow-xl' animated>
+    <Card className='w-full shadow-xl'>
       <CardHeader className='space-y-1 text-center'>
         <CardTitle className='text-2xl font-bold tracking-tight'>
           Connexion
@@ -100,12 +96,7 @@ export function LoginForm({ onSuccess, onError }: LoginFormProps) {
           {error && (
             <Alert variant='destructive'>
               <AlertCircle className='h-4 w-4' />
-              <AlertDescription>
-                {typeof error === 'string'
-                  ? error
-                  : (error as { message?: string })?.message ||
-                    'Une erreur est survenue'}
-              </AlertDescription>
+              <AlertDescription>{error}</AlertDescription>
             </Alert>
           )}
 
@@ -161,7 +152,7 @@ export function LoginForm({ onSuccess, onError }: LoginFormProps) {
             </Link>
           </div>
 
-          <Button type='submit' loading={isLoading} fullWidth size='lg'>
+          <Button type='submit' disabled={isLoading} className='w-full' size='lg'>
             {isLoading ? 'Connexion en cours...' : 'Se connecter'}
           </Button>
 

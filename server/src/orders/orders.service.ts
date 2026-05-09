@@ -11,22 +11,10 @@ import {
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { OrderStatus, PaymentStatus, Order, OrderItem } from '@prisma/client';
 
-type OrderWithIncludes = Order & {
-  client: { id: string; name: string };
-  items: (OrderItem & {
-    product: {
-      id: string;
-      name: string;
-      price: number;
-      managerProfileId: string;
-    };
-  })[];
-  history: any[];
-};
-
 import { AppEventsService } from '@/common/events/app-events.service';
 import { PrismaService } from '@/database/prisma.service';
 import { CurrentUser } from '@/interfaces/current-user.interface';
+import { QueueService } from '@/queue/queue.service';
 
 import {
   CommissionQueryDto,
@@ -49,9 +37,17 @@ const ALLOWED_TRANSITIONS: Partial<Record<OrderStatus, OrderStatus[]>> = {
   [OrderStatus.CANCELLED]: [],
 };
 
-// Full include used for every order fetch.
+// Full include used for every order fetch - CORRIGÉ
 const ORDER_INCLUDE = {
-  client: { select: { id: true, name: true } },
+  client: {
+    select: {
+      id: true,
+      firstName: true,
+      lastName: true,
+      email: true,
+      phone: true,
+    },
+  },
   items: {
     include: {
       product: {
@@ -67,6 +63,25 @@ const ORDER_INCLUDE = {
   history: true,
 } as const;
 
+type OrderWithIncludes = Order & {
+  client: {
+    id: string;
+    firstName: string;
+    lastName: string;
+    email: string;
+    phone: string;
+  } | null;
+  items: (OrderItem & {
+    product: {
+      id: string;
+      name: string;
+      price: number;
+      managerProfileId: string;
+    } | null;
+  })[];
+  history: any[];
+};
+
 @Injectable()
 export class OrdersService {
   private readonly logger = new Logger(OrdersService.name);
@@ -74,7 +89,15 @@ export class OrdersService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly appEvents: AppEventsService,
+    private readonly queueService: QueueService,
   ) {}
+
+  // ── Helper pour construire le nom complet ────────────────────────────────────
+
+  private getClientFullName(client: { firstName: string; lastName: string } | null): string {
+    if (!client) return '';
+    return `${client.firstName} ${client.lastName}`.trim();
+  }
 
   // ── Create ──────────────────────────────────────────────────────────────────
 
@@ -82,6 +105,18 @@ export class OrdersService {
     dto: CreateOrderDto,
     user: CurrentUser,
   ): Promise<OrderResponseDto> {
+    // Vérifier si une commande récente identique existe (idempotence)
+    const recentOrder = await this.prisma.order.findFirst({
+      where: {
+        clientId: user.id,
+        orderStatus: { in: [OrderStatus.PENDING, OrderStatus.CONFIRMED] },
+        createdAt: { gte: new Date(Date.now() - 5 * 60 * 1000) }, // 5 minutes
+      },
+      include: ORDER_INCLUDE,
+      orderBy: { createdAt: 'desc' },
+    });
+
+    // Récupérer tous les produits commandés
     const productIds = dto.items.map((i) => i.productId);
 
     const products = await this.prisma.product.findMany({
@@ -90,6 +125,8 @@ export class OrdersService {
         id: true,
         name: true,
         price: true,
+        discountPrice: true,
+        stockQuantity: true,
         managerProfileId: true,
         managerProfile: {
           select: { companyName: true, companySlug: true },
@@ -97,17 +134,48 @@ export class OrdersService {
       },
     });
 
+    // Vérifier que tous les produits existent et sont actifs
     if (products.length !== productIds.length) {
+      const foundIds = products.map((p) => p.id);
+      const missingIds = productIds.filter((id) => !foundIds.includes(id));
       throw new BadRequestException(
-        'One or more products are unavailable or do not exist.',
+        `One or more products are unavailable or do not exist: ${missingIds.join(', ')}`,
       );
     }
 
     const productMap = new Map(products.map((p) => [p.id, p]));
 
+    // Calculer le total du DTO pour comparaison avec commande récente
+    const dtoTotal = dto.items.reduce((sum, i) => {
+      const product = productMap.get(i.productId)!;
+      const unitPrice = product.discountPrice ?? product.price;
+      return sum + unitPrice * i.quantity;
+    }, 0) + (dto.shippingCost ?? 0) - (dto.discount ?? 0);
+
+    // Vérifier si une commande récente identique existe
+    if (recentOrder) {
+      const recentTotal = Number(recentOrder.totalAmount);
+      const sameItems = dto.items.length === recentOrder.items.length &&
+        dto.items.every(dtoItem =>
+          recentOrder.items.some(
+            recentItem =>
+              recentItem.productId === dtoItem.productId &&
+              recentItem.quantity === dtoItem.quantity
+          )
+        );
+
+      if (recentTotal === dtoTotal && sameItems) {
+        this.logger.debug(
+          `Returning existing recent order ${recentOrder.orderNumber} for user ${user.id}`
+        );
+        return this.mapToResponse(recentOrder);
+      }
+    }
+
+    // Construire les items de la commande
     const itemsData = dto.items.map((i) => {
       const product = productMap.get(i.productId)!;
-      const unitPrice = Number(product.price);
+      const unitPrice = product.discountPrice ?? product.price;
       return {
         productId: i.productId,
         productName: product.name,
@@ -120,32 +188,96 @@ export class OrdersService {
       };
     });
 
+    // Calculs financiers
     const subtotal = itemsData.reduce((sum, i) => sum + i.subtotal, 0);
     const shippingCost = dto.shippingCost ?? 0;
     const discount = dto.discount ?? 0;
     const totalAmount = subtotal + shippingCost - discount;
     const orderNumber = this.generateOrderNumber();
 
+    // Récupérer le managerProfileId pour les notifications (principal vendeur)
     const managerProfileId = products[0]?.managerProfileId ?? 'unknown';
 
-    const order: OrderWithIncludes = await this.prisma.order.create({
-      data: {
-        orderNumber,
-        clientId: user.id,
-        clientName: dto.clientName,
-        clientPhone: dto.clientPhone,
-        clientEmail: dto.clientEmail,
-        orderStatus: dto.orderStatus ?? OrderStatus.PENDING,
-        paymentStatus: dto.paymentStatus ?? PaymentStatus.PENDING,
-        subtotal,
-        shippingCost,
-        discount,
-        totalAmount,
-        items: { create: itemsData },
-      },
-      include: ORDER_INCLUDE,
+    // Créer la commande dans une transaction
+    const order: OrderWithIncludes = await this.prisma.$transaction(async (tx) => {
+      // Vérifier le stock avant création
+      for (const item of dto.items) {
+        const product = await tx.product.findUnique({
+          where: { id: item.productId },
+          select: { stockQuantity: true, name: true },
+        });
+        
+        if (!product) {
+          throw new BadRequestException(`Product ${item.productId} not found`);
+        }
+        
+        if (product.stockQuantity < item.quantity) {
+          throw new BadRequestException(
+            `Insufficient stock for "${product.name}". ` +
+            `Requested: ${item.quantity}, Available: ${product.stockQuantity}`
+          );
+        }
+      }
+
+      // Créer la commande
+      const newOrder = await tx.order.create({
+        data: {
+          orderNumber,
+          clientId: user.id,
+          clientName: dto.clientName ?? `${user.firstName} ${user.lastName}`.trim(),
+          clientPhone: dto.clientPhone ?? user.phone ?? '',
+          clientEmail: dto.clientEmail ?? user.email ?? '',
+          orderStatus: dto.orderStatus ?? OrderStatus.PENDING,
+          paymentStatus: dto.paymentStatus ?? PaymentStatus.PENDING,
+          subtotal,
+          shippingCost,
+          discount,
+          totalAmount,
+          items: { create: itemsData },
+        },
+        include: ORDER_INCLUDE,
+      });
+
+      // Décrémenter le stock
+      for (const item of dto.items) {
+        await tx.product.update({
+          where: { id: item.productId },
+          data: {
+            stockQuantity: { decrement: item.quantity },
+            totalSold: { increment: item.quantity },
+          },
+        });
+      }
+
+      // Mettre à jour isOutOfStock pour les produits concernés
+      for (const item of dto.items) {
+        const updatedProduct = await tx.product.findUnique({
+          where: { id: item.productId },
+          select: { stockQuantity: true },
+        });
+        
+        if (updatedProduct && updatedProduct.stockQuantity <= 0) {
+          await tx.product.update({
+            where: { id: item.productId },
+            data: { isOutOfStock: true },
+          });
+        }
+      }
+
+      // Créer l'historique de commande
+      await tx.orderHistory.create({
+        data: {
+          orderId: newOrder.id,
+          status: newOrder.orderStatus,
+          description: 'Commande créée',
+          changedBy: user.id,
+        },
+      });
+
+      return newOrder as OrderWithIncludes;
     });
 
+    // Émettre l'événement WebSocket
     this.appEvents.emitOrders({
       type: 'order:created',
       order: this.mapToResponse(order),
@@ -153,6 +285,12 @@ export class OrdersService {
       managerProfileId,
     });
 
+    // Planifier la génération de facture si paiement immédiat
+    if (dto.paymentStatus === PaymentStatus.PAID) {
+      await this.queueService.addInvoiceGenerationJob(order.id, user.id);
+    }
+
+    this.logger.log(`Order ${order.orderNumber} created by user ${user.id}`);
     return this.mapToResponse(order);
   }
 
@@ -252,7 +390,7 @@ export class OrdersService {
       include: ORDER_INCLUDE,
     });
 
-    const managerProfileId = order.items[0]?.managerProfileId ?? 'unknown';
+    const managerProfileId = order.items[0]?.product?.managerProfileId ?? 'unknown';
 
     if (dto.orderStatus === OrderStatus.CANCELLED) {
       this.appEvents.emitOrders({
@@ -286,7 +424,11 @@ export class OrdersService {
       where: { id, deletedAt: null },
       include: ORDER_INCLUDE,
     });
+    
     if (!order) throw new NotFoundException('Order not found.');
+
+    const oldPaymentStatus = order.paymentStatus;
+    this.logger.log(`Updating payment status: ${oldPaymentStatus} → ${dto.paymentStatus}`);
 
     const updated: OrderWithIncludes = await this.prisma.order.update({
       where: { id },
@@ -294,8 +436,7 @@ export class OrdersService {
       include: ORDER_INCLUDE,
     });
 
-    const managerProfileId =
-      (order.items[0] as any)?.product?.company?.managerProfileId ?? 'unknown';
+    const managerProfileId = order.items[0]?.product?.managerProfileId ?? 'unknown';
 
     this.appEvents.emitOrders({
       type: 'order:payment_updated',
@@ -304,6 +445,11 @@ export class OrdersService {
       clientId: order.clientId,
       managerProfileId,
     });
+
+    // Génération facture si paiement confirmé
+    if (dto.paymentStatus === PaymentStatus.PAID && !order.invoiceUrl) {
+      await this.queueService.addInvoiceGenerationJob(id, order.clientId);
+    }
 
     return this.mapToResponse(updated);
   }
@@ -410,9 +556,7 @@ export class OrdersService {
     });
 
     for (const order of expired) {
-      const managerProfileId =
-        (order.items[0] as any)?.product?.company?.managerProfileId ??
-        'unknown';
+      const managerProfileId = order.items[0]?.product?.managerProfileId ?? 'unknown';
 
       this.appEvents.emitOrders({
         type: 'order:cancelled',
@@ -491,13 +635,16 @@ export class OrdersService {
   }
 
   private mapToResponse(order: OrderWithIncludes): OrderResponseDto {
+    // Construire le nom complet du client
+    const clientFullName = this.getClientFullName(order.client);
+    
     return {
       id: order.id,
       orderNumber: order.orderNumber,
       clientId: order.clientId,
-      clientName: order.clientName,
-      clientPhone: order.clientPhone,
-      clientEmail: order.clientEmail,
+      clientName: clientFullName || order.clientName,
+      clientPhone: order.clientPhone || order.client?.phone || '',
+      clientEmail: order.clientEmail || order.client?.email || '',
       subtotal: Number(order.subtotal),
       shippingCost: Number(order.shippingCost),
       taxAmount: Number(order.taxAmount),
@@ -506,28 +653,17 @@ export class OrdersService {
       orderStatus: order.orderStatus,
       paymentStatus: order.paymentStatus,
       deliveryStatus: order.deliveryStatus ?? undefined,
-      items: (order.items ?? []).map(
-        (
-          item: OrderItem & {
-            product: {
-              id: string;
-              name: string;
-              price: number;
-              managerProfileId: string;
-            };
-          },
-        ) => ({
-          id: item.id,
-          productId: item.productId,
-          productName: item.product?.name ?? item.productName ?? '',
-          quantity: item.quantity,
-          unitPrice: Number(item.unitPrice),
-          subtotal: Number(item.subtotal),
-          managerProfileId: item.managerProfileId ?? undefined,
-          companyName: item.companyName ?? undefined,
-          companySlug: item.companySlug ?? undefined,
-        }),
-      ),
+      items: (order.items ?? []).map((item) => ({
+        id: item.id,
+        productId: item.productId,
+        productName: item.product?.name ?? item.productName ?? '',
+        quantity: item.quantity,
+        unitPrice: Number(item.unitPrice),
+        subtotal: Number(item.subtotal),
+        managerProfileId: item.managerProfileId ?? undefined,
+        companyName: item.companyName ?? undefined,
+        companySlug: item.companySlug ?? undefined,
+      })),
       history: order.history ?? [],
       createdAt: order.createdAt,
       updatedAt: order.updatedAt,

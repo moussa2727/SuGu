@@ -1,169 +1,205 @@
-/**
- * Service de gestion des entreprises
- * Correspondance stricte avec les endpoints backend
- */
-import { ApiResponse } from '@/src/types/auth.types';
-import {
-  CompanyResponse,
+// ============================================================================
+// SERVICE - COMPANY
+// ============================================================================
+// services/company.service.ts
+
+import { apiClient } from '@/lib/api-client';
+import type {
+  Company,
   CompanyListResponse,
   CompanyStats,
   CreateCompanyData,
   UpdateCompanyData,
   UpdateCompanyStatusData,
-  CompanyQuery,
-  StockAlertConfig,
-  UpdateStockAlertConfigData,
-  UploadLogoResponse,
-} from '@/src/types/company.types';
-import { authService } from './auth.service';
-
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL;
+  CompanyQueryParams,
+} from '@/types/company';
 
 class CompanyService {
-  private getAuthHeaders() {
-    const token = authService.getToken();
-    return {
-      'Content-Type': 'application/json',
-      ...(token && { Authorization: `Bearer ${token}` }),
-    };
+  private static instance: CompanyService;
+
+  static getInstance(): CompanyService {
+    if (!CompanyService.instance) {
+      CompanyService.instance = new CompanyService();
+    }
+    return CompanyService.instance;
   }
 
-  private async httpRequest<T>(
-    endpoint: string,
-    options: RequestInit = {}
-  ): Promise<ApiResponse<T>> {
-    const url = `${API_BASE_URL}${endpoint}`;
+  // ==================== MÉTHODE PRIVÉE POUR UPLOAD MULTIPART ====================
+  // L'apiClient ne supporte pas FormData, donc on utilise fetch directement
 
-    try {
-      const response = await fetch(url, {
-        credentials: 'include',
-        headers: this.getAuthHeaders(),
-        ...options,
+  private async uploadFile<T>(
+    url: string,
+    file: File,
+    additionalData?: Record<string, unknown>
+  ): Promise<T> {
+    const baseURL = process.env.NEXT_PUBLIC_API_URL;
+    const fullUrl = `${baseURL}${url}`;
+    
+    const formData = new FormData();
+    formData.append('file', file);
+    
+    if (additionalData) {
+      Object.entries(additionalData).forEach(([key, value]) => {
+        if (value !== undefined && value !== null) {
+          formData.append(key, String(value));
+        }
       });
+    }
 
-      const data = await response.json();
+    const response = await fetch(fullUrl, {
+      method: 'POST',
+      headers: {
+        // Ne pas mettre Content-Type car fetch le définit automatiquement avec le boundary
+      },
+      credentials: 'include',
+      body: formData,
+    });
 
-      if (!response.ok) {
-        return {
-          success: false,
-          error: {
-            message: data.message || data.error || `Erreur ${response.status}`,
-            code: response.status.toString(),
-            details: data,
-          },
-        };
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}));
+      throw new Error(error.message || `HTTP ${response.status}`);
+    }
+
+    return response.json();
+  }
+
+  // ==================== MANAGER ROUTES ====================
+
+  async createMyCompany(data: CreateCompanyData): Promise<Company> {
+    const response = await apiClient.post<Company>('/companies', data);
+    return response.data;
+  }
+
+  async getMyCompany(): Promise<Company> {
+    const response = await apiClient.get<Company>('/companies/my-company');
+    return response.data;
+  }
+
+  async getMyCompanyStats(): Promise<CompanyStats> {
+    const response = await apiClient.get<CompanyStats>('/companies/my-company/stats');
+    return response.data;
+  }
+
+  async updateMyCompany(data: UpdateCompanyData): Promise<Company> {
+    const response = await apiClient.patch<Company>('/companies/my-company', data);
+    return response.data;
+  }
+
+  async deactivateMyCompany(reason?: string): Promise<{ message: string; productsDeactivated: number }> {
+    const response = await apiClient.patch<{ message: string; productsDeactivated: number }>(
+      '/companies/my-company/deactivate',
+      { reason }
+    );
+    return response.data;
+  }
+
+  async uploadMyLogo(file: File): Promise<{ logoUrl: string; publicId: string }> {
+    return this.uploadFile<{ logoUrl: string; publicId: string }>(
+      '/companies/my-company/logo',
+      file
+    );
+  }
+
+  // ==================== PUBLIC ROUTES ====================
+
+  async findCompanyBySlug(slug: string): Promise<Company | null> {
+    try {
+      const response = await apiClient.get<Company>(`/companies/slug/${slug}`);
+      return response.data;
+    } catch {
+      return null;
+    }
+  }
+
+  // ==================== ADMIN ROUTES ====================
+
+  async getAllCompanies(params: CompanyQueryParams = {}): Promise<CompanyListResponse> {
+    const queryParams: Record<string, unknown> = {};
+    Object.entries(params).forEach(([key, value]) => {
+      if (value !== undefined && value !== null) {
+        queryParams[key] = value;
       }
-
+    });
+    
+    try {
+      // apiClient retourne déjà { data: T } grâce à son interceptor
+      const response = await apiClient.get<Company[]>('/companies', { params: queryParams });
+      
+      // response.data est le tableau d'entreprises (grâce à l'interceptor)
+      const companiesData = response.data || [];
+      
+      // Construire la structure attendue par le store
       return {
-        success: true,
-        data: data.data ?? data,
-        message: data.message,
+        data: companiesData,
+        meta: {
+          total: companiesData.length,
+          page: params.page || 1,
+          limit: params.limit || 10,
+          totalPages: Math.ceil(companiesData.length / (params.limit || 10))
+        }
       };
-    } catch (error) {
+    } catch (error: any) {
+      console.error('Erreur getAllCompanies:', error?.response?.status, error?.response?.data);
+      // Retourner un tableau vide plutôt que de propager l'erreur
       return {
-        success: false,
-        error: {
-          message: 'Erreur de connexion au serveur',
-          code: 'NETWORK_ERROR',
-          details: error instanceof Error ? error.message : String(error),
-        },
+        data: [],
+        meta: {
+          total: 0,
+          page: params.page || 1,
+          limit: params.limit || 10,
+          totalPages: 0
+        }
       };
     }
   }
 
-  // ============================================================================
-  // CRUD Operations
-  // ============================================================================
-
-  async createCompany(
-    data: CreateCompanyData
-  ): Promise<ApiResponse<CompanyResponse>> {
-    return this.httpRequest<CompanyResponse>('/companies', {
-      method: 'POST',
-      body: JSON.stringify(data),
-    });
+  async getCompanyById(id: string): Promise<Company> {
+    const response = await apiClient.get<Company>(`/companies/${id}`);
+    return response.data;
   }
 
-  async getAllCompanies(
-    query?: CompanyQuery
-  ): Promise<ApiResponse<CompanyResponse[]>> {
-    const queryParams = query
-      ? new URLSearchParams(
-          Object.entries(query)
-            .filter(([, v]) => v !== undefined)
-            .map(([k, v]) => [k, String(v)])
-        ).toString()
-      : '';
-
-    return this.httpRequest<CompanyResponse[]>(`/companies?${queryParams}`);
+  async getCompanyStats(id: string): Promise<CompanyStats> {
+    const response = await apiClient.get<CompanyStats>(`/companies/${id}/stats`);
+    return response.data;
   }
 
-  async getMyCompany(): Promise<ApiResponse<CompanyResponse>> {
-    return this.httpRequest<CompanyResponse>('/companies/my-company');
+  async updateCompany(id: string, data: UpdateCompanyData): Promise<Company> {
+    const response = await apiClient.patch<Company>(`/companies/${id}`, data);
+    return response.data;
   }
 
-  async getCompanyById(id: string): Promise<ApiResponse<CompanyResponse>> {
-    return this.httpRequest<CompanyResponse>(`/companies/${id}`);
+  async updateCompanyStatus(id: string, data: UpdateCompanyStatusData): Promise<Company> {
+    const response = await apiClient.patch<Company>(`/companies/${id}/status`, data);
+    return response.data;
   }
 
-  async updateCompany(
-    id: string,
-    data: UpdateCompanyData
-  ): Promise<ApiResponse<CompanyResponse>> {
-    return this.httpRequest<CompanyResponse>(`/companies/${id}`, {
-      method: 'PATCH',
-      body: JSON.stringify(data),
-    });
+  async activateCompany(id: string): Promise<{ message: string; productsReactivated: number }> {
+    const response = await apiClient.patch<{ message: string; productsReactivated: number }>(
+      `/companies/${id}/activate`,
+      {}
+    );
+    return response.data;
   }
 
-  async updateCompanyStatus(
-    id: string,
-    data: UpdateCompanyStatusData
-  ): Promise<ApiResponse<CompanyResponse>> {
-    return this.httpRequest<CompanyResponse>(`/companies/${id}/status`, {
-      method: 'PATCH',
-      body: JSON.stringify(data),
-    });
+  async deactivateCompany(id: string, reason?: string): Promise<{ message: string; productsDeactivated: number }> {
+    const response = await apiClient.patch<{ message: string; productsDeactivated: number }>(
+      `/companies/${id}/deactivate`,
+      { reason }
+    );
+    return response.data;
   }
 
-  async deleteCompany(id: string): Promise<ApiResponse<void>> {
-    return this.httpRequest<void>(`/companies/${id}`, {
-      method: 'DELETE',
-    });
+  async deleteCompany(id: string): Promise<{ message: string }> {
+    const response = await apiClient.delete<{ message: string }>(`/companies/${id}`);
+    return response.data;
   }
 
-  // ============================================================================
-  // Statistics
-  // ============================================================================
-
-  async getMyStats(): Promise<ApiResponse<CompanyStats>> {
-    return this.httpRequest<CompanyStats>('/companies/my-stats');
-  }
-
-  async getCompanyStats(id: string): Promise<ApiResponse<CompanyStats>> {
-    return this.httpRequest<CompanyStats>(`/companies/${id}/stats`);
-  }
-
-  // ============================================================================
-  // Logo Upload
-  // ============================================================================
-
-  async uploadLogo(
-    id: string,
-    file: File
-  ): Promise<ApiResponse<UploadLogoResponse>> {
-    const formData = new FormData();
-    formData.append('file', file);
-
-    return this.httpRequest<UploadLogoResponse>(`/companies/${id}/logo`, {
-      method: 'POST',
-      body: formData,
-      headers: {
-        // Ne pas définir Content-Type pour FormData
-        Authorization: `Bearer ${authService.getToken()}`,
-      },
-    });
+  async uploadCompanyLogo(id: string, file: File): Promise<{ logoUrl: string; publicId: string }> {
+    return this.uploadFile<{ logoUrl: string; publicId: string }>(
+      `/companies/${id}/logo`,
+      file
+    );
   }
 }
 
-export const companyService = new CompanyService();
+export const companyService = CompanyService.getInstance();

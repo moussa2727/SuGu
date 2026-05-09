@@ -1,10 +1,9 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import {
   Users,
   Search,
-  Filter,
   Plus,
   Edit,
   Trash2,
@@ -13,75 +12,129 @@ import {
   XCircle,
   Shield,
   UserCheck,
-  UserX,
   Clock,
   Eye,
 } from 'lucide-react';
-import { AdministratorsLoader } from '@/src/components/shared/admin/admin-loader';
-import { Badge } from '@/src/components/ui/badge';
-import { Button } from '@/src/components/ui/button';
+import { Button } from '@/components/ui/button';
 import {
   Card,
   CardContent,
-  CardHeader,
-  CardTitle,
-} from '@/src/components/ui/card';
-import { Input } from '@/src/components/ui/input';
-import { Label } from '@/src/components/ui/label';
+} from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from '@/src/components/ui/select';
-import { useUsers } from '@/src/hooks/useUsers';
-import { UserRole } from '@/src/types/auth.types';
+} from '@/components/ui/select';
+import { useUsers } from '@/hooks/useUsers';
+import { useAuth } from '@/hooks/useAuth';
+import type { User, UserRole, UserQueryParams } from '@/types/auth';
+
+// Loader simple
+function UsersLoader() {
+  return (
+    <div className="flex items-center justify-center min-h-[400px]">
+      <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600" />
+    </div>
+  );
+}
+
+// Modal de confirmation
+function ConfirmModal({
+  isOpen,
+  title,
+  message,
+  confirmLabel,
+  cancelLabel,
+  variant = 'danger',
+  onConfirm,
+  onCancel,
+}: {
+  isOpen: boolean;
+  title: string;
+  message: string;
+  confirmLabel: string;
+  cancelLabel: string;
+  variant?: 'danger' | 'warning' | 'info';
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  if (!isOpen) return null;
+
+  const variantClasses = {
+    danger: 'bg-red-600 hover:bg-red-700',
+    warning: 'bg-amber-600 hover:bg-amber-700',
+    info: 'bg-blue-600 hover:bg-blue-700',
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
+      <div className="bg-white rounded-xl shadow-xl max-w-md w-full mx-4 overflow-hidden">
+        <div className="p-6">
+          <h3 className="text-lg font-semibold text-gray-900">{title}</h3>
+          <p className="mt-2 text-sm text-gray-600">{message}</p>
+        </div>
+        <div className="flex justify-end gap-3 px-6 py-4 bg-gray-50">
+          <button onClick={onCancel} className="px-4 py-2 text-sm font-medium text-gray-700 hover:text-gray-900">
+            {cancelLabel}
+          </button>
+          <button onClick={onConfirm} className={`px-4 py-2 text-sm font-medium text-white rounded-lg ${variantClasses[variant]}`}>
+            {confirmLabel}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 export default function AdminUsersPage() {
+  const { user: currentUser, isLoading: authLoading } = useAuth();
+  const isAdmin = currentUser?.role === 'ADMIN';
+
   const {
     users,
-    isLoading,
-    isAdmin,
+    total,
+    page,
+    limit,
+    stats: userStats,
+    isLoading: usersLoading,
     fetchUsers,
-    getUser,
+    fetchUserById,
     createUser,
-    adminUpdateUser,
+    updateUser,
     deleteUser,
+    updateUserStatus,
     updateUserRole,
-    activateUser,
-    deactivateUser,
-    suspendUserTemporarily,
-    bulkActivate,
-    bulkDeactivate,
-    bulkDelete,
-    fetchStatistics,
+    suspendUser,
+    unsuspendUser,
+    fetchStats,
+    clearError,
   } = useUsers();
 
   const [searchTerm, setSearchTerm] = useState('');
-  const [filterRole, setFilterRole] = useState('all');
-  const [filterStatus, setFilterStatus] = useState('all');
-  const [selectedUsers, setSelectedUsers] = useState<string[]>([]);
-  const [statistics, setStatistics] = useState<any>(null);
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [filterRole, setFilterRole] = useState<string>('all');
+  const [filterStatus, setFilterStatus] = useState<string>('all');
   const [currentPage, setCurrentPage] = useState(1);
-  const PAGE_LIMIT = 10;
-
-  // Modal states
-  const [showCreateModal, setShowCreateModal] = useState(false);
-  const [showEditModal, setShowEditModal] = useState(false);
+  const [selectedUser, setSelectedUser] = useState<User | null>(null);
   const [showViewModal, setShowViewModal] = useState(false);
+  const [showEditModal, setShowEditModal] = useState(false);
+  const [showCreateModal, setShowCreateModal] = useState(false);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
-  const [showRoleModal, setShowRoleModal] = useState(false);
-  const [selectedUser, setSelectedUser] = useState<any>(null);
-
-  // Role change form data
-  const [roleFormData, setRoleFormData] = useState({
-    role: 'CLIENT' as UserRole,
-    reason: '',
+  const [showStatusModal, setShowStatusModal] = useState(false);
+  const [showSuspendModal, setShowSuspendModal] = useState(false);
+  const [suspendDuration, setSuspendDuration] = useState(24);
+  const [suspendReason, setSuspendReason] = useState('');
+  const [statusAction, setStatusAction] = useState<'activate' | 'deactivate'>('activate');
+  const [editFormData, setEditFormData] = useState({
+    firstName: '',
+    lastName: '',
+    phone: '',
   });
-
-  // Form data
-  const [formData, setFormData] = useState({
+  const [createFormData, setCreateFormData] = useState({
     firstName: '',
     lastName: '',
     email: '',
@@ -90,918 +143,500 @@ export default function AdminUsersPage() {
     role: 'CLIENT' as UserRole,
   });
 
+  const LIMIT = 10;
+
+  // Debounce search
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedSearch(searchTerm), 300);
+    return () => clearTimeout(timer);
+  }, [searchTerm]);
+
+  // Charger les utilisateurs
+  const loadUsers = useCallback(() => {
+    const params: UserQueryParams = {
+      page: currentPage,
+      limit: LIMIT,
+    };
+    if (debouncedSearch) params.search = debouncedSearch;
+    if (filterRole !== 'all') params.role = filterRole as UserRole;
+    if (filterStatus === 'active') params.isActive = true;
+    if (filterStatus === 'inactive') params.isActive = false;
+    fetchUsers(params);
+  }, [currentPage, debouncedSearch, filterRole, filterStatus, fetchUsers]);
+
   useEffect(() => {
     if (isAdmin) {
-      const query: any = { page: currentPage, limit: PAGE_LIMIT };
-      if (searchTerm) query.search = searchTerm;
-      if (filterRole !== 'all') query.role = filterRole;
-      if (filterStatus === 'active') query.isActive = true;
-      if (filterStatus === 'inactive') query.isActive = false;
-      fetchUsers(query);
-      loadStatistics();
+      loadUsers();
+      fetchStats(); // Appel direct, pas d'attente de résultat
     }
-  }, [isAdmin, currentPage, searchTerm, filterRole, filterStatus, fetchUsers]);
+  }, [isAdmin, loadUsers, fetchStats]);
 
-  const loadStatistics = async () => {
-    const result = await fetchStatistics();
-    if (result.data) {
-      setStatistics(result.data);
-    } else {
-      console.log('DEBUG: No statistics data available');
-    }
+  // Reset page when filters change
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [debouncedSearch, filterRole, filterStatus]);
+
+  const handleRefresh = () => {
+    clearError();
+    loadUsers();
+    fetchStats();
   };
 
-  const getRoleColor = (
-    role: UserRole
-  ): 'success' | 'info' | 'warning' | 'destructive' | 'secondary' => {
-    switch (role) {
-      case 'ADMIN':
-        return 'destructive';
-      case 'MANAGER':
-        return 'warning';
-      case 'CLIENT':
-        return 'success';
-      default:
-        return 'secondary';
-    }
-  };
-
-  const getRoleLabel = (role: UserRole) => {
-    const labels: Record<UserRole, string> = {
-      ADMIN: 'Admin',
-      MANAGER: 'Manager',
-      CLIENT: 'Client',
-    };
-    return labels[role] || role;
-  };
-
-  const getStatusColor = (
-    isActive: boolean,
-    canLogin: boolean
-  ): 'success' | 'info' | 'warning' | 'destructive' | 'secondary' => {
-    if (!isActive) return 'destructive';
-    if (!canLogin) return 'warning';
-    return 'success';
-  };
-
-  const getStatusLabel = (isActive: boolean, canLogin: boolean) => {
-    if (!isActive) return 'Inactif';
-    if (!canLogin) return 'Suspendu';
-    return 'Actif';
-  };
-
-  const handleSelectUser = (userId: string) => {
-    setSelectedUsers(prev =>
-      prev.includes(userId)
-        ? prev.filter(id => id !== userId)
-        : [...prev, userId]
-    );
-  };
-
-  const handleSelectAll = () => {
-    if (selectedUsers.length === users?.length) {
-      setSelectedUsers([]);
-    } else {
-      setSelectedUsers(users?.map(u => u.id) || []);
-    }
-  };
-
-  const handleBulkActivate = async () => {
-    if (selectedUsers.length === 0) return;
-    await bulkActivate(selectedUsers);
-    setSelectedUsers([]);
-    const query: any = { page: currentPage, limit: PAGE_LIMIT };
-    if (searchTerm) query.search = searchTerm;
-    if (filterRole !== 'all') query.role = filterRole;
-    if (filterStatus === 'active') query.isActive = true;
-    if (filterStatus === 'inactive') query.isActive = false;
-    fetchUsers(query);
-  };
-
-  const handleBulkDeactivate = async () => {
-    if (selectedUsers.length === 0) return;
-    await bulkDeactivate(selectedUsers);
-    setSelectedUsers([]);
-    const query: any = { page: currentPage, limit: PAGE_LIMIT };
-    if (searchTerm) query.search = searchTerm;
-    if (filterRole !== 'all') query.role = filterRole;
-    if (filterStatus === 'active') query.isActive = true;
-    if (filterStatus === 'inactive') query.isActive = false;
-    fetchUsers(query);
-  };
-
-  const handleBulkDelete = async () => {
-    if (selectedUsers.length === 0) return;
-    await bulkDelete(selectedUsers);
-    setSelectedUsers([]);
-    const query: any = { page: currentPage, limit: PAGE_LIMIT };
-    if (searchTerm) query.search = searchTerm;
-    if (filterRole !== 'all') query.role = filterRole;
-    if (filterStatus === 'active') query.isActive = true;
-    if (filterStatus === 'inactive') query.isActive = false;
-    fetchUsers(query);
-  };
-
-  const handleActivate = async (userId: string) => {
-    await activateUser(userId);
-    const query: any = { page: currentPage, limit: PAGE_LIMIT };
-    if (searchTerm) query.search = searchTerm;
-    if (filterRole !== 'all') query.role = filterRole;
-    if (filterStatus === 'active') query.isActive = true;
-    if (filterStatus === 'inactive') query.isActive = false;
-    fetchUsers(query);
-  };
-
-  const handleDeactivate = async (userId: string) => {
-    await deactivateUser(userId);
-    const query: any = { page: currentPage, limit: PAGE_LIMIT };
-    if (searchTerm) query.search = searchTerm;
-    if (filterRole !== 'all') query.role = filterRole;
-    if (filterStatus === 'active') query.isActive = true;
-    if (filterStatus === 'inactive') query.isActive = false;
-    fetchUsers(query);
-  };
-
-  const handleSuspend = async (userId: string) => {
-    const suspendUntil = new Date();
-    suspendUntil.setHours(suspendUntil.getHours() + 24);
-    await suspendUserTemporarily(userId, suspendUntil);
-    const query: any = { page: currentPage, limit: PAGE_LIMIT };
-    if (searchTerm) query.search = searchTerm;
-    if (filterRole !== 'all') query.role = filterRole;
-    if (filterStatus === 'active') query.isActive = true;
-    if (filterStatus === 'inactive') query.isActive = false;
-    fetchUsers(query);
-  };
-
-  const handleDelete = async (userId: string) => {
-    await deleteUser(userId);
-    const query: any = { page: currentPage, limit: PAGE_LIMIT };
-    if (searchTerm) query.search = searchTerm;
-    if (filterRole !== 'all') query.role = filterRole;
-    if (filterStatus === 'active') query.isActive = true;
-    if (filterStatus === 'inactive') query.isActive = false;
-    fetchUsers(query);
-  };
-
-  const handleView = async (userId: string) => {
-    const result = await getUser(userId);
-    if (result.data) {
-      setSelectedUser(result.data);
+  const handleViewUser = async (userId: string) => {
+    const user = await fetchUserById(userId);
+    if (user) {
+      setSelectedUser(user);
       setShowViewModal(true);
     }
   };
 
-  const handleCreate = async () => {
-    const result = await createUser(formData);
-    if (result.data) {
+  const handleEditUser = (user: User) => {
+    setSelectedUser(user);
+    setEditFormData({
+      firstName: user.firstName,
+      lastName: user.lastName,
+      phone: user.phone,
+    });
+    setShowEditModal(true);
+  };
+
+  const handleUpdateUser = async () => {
+    if (!selectedUser) return;
+    const result = await updateUser(selectedUser.id, editFormData);
+    if (result) {
+      setShowEditModal(false);
+      setSelectedUser(null);
+      loadUsers();
+      fetchStats();
+    }
+  };
+
+  const handleCreateUser = async () => {
+    const result = await createUser(createFormData);
+    if (result) {
       setShowCreateModal(false);
-      setFormData({
+      setCreateFormData({
         firstName: '',
         lastName: '',
         email: '',
         phone: '',
         password: '',
-        role: 'CLIENT' as UserRole,
+        role: 'CLIENT',
       });
-      fetchUsers({ page: currentPage, limit: PAGE_LIMIT });
+      loadUsers();
+      fetchStats();
     }
   };
 
-  const handleEdit = async () => {
+  const handleDeleteUser = async () => {
     if (!selectedUser) return;
-    const result = await adminUpdateUser(selectedUser.id, formData);
-    if (result.data) {
-      setShowEditModal(false);
-      setSelectedUser(null);
-      fetchUsers({ page: currentPage, limit: PAGE_LIMIT });
-    }
-  };
-
-  const openEditModal = (user: any) => {
-    setSelectedUser(user);
-    setFormData({
-      firstName: user.firstName,
-      lastName: user.lastName,
-      email: user.email,
-      phone: user.phone,
-      password: '',
-      role: user.role,
-    });
-    setShowEditModal(true);
-  };
-
-  const openDeleteModal = (user: any) => {
-    setSelectedUser(user);
-    setShowDeleteModal(true);
-  };
-
-  const confirmDelete = async () => {
-    if (selectedUser) {
-      await handleDelete(selectedUser.id);
+    if (selectedUser.id === currentUser?.id) {
+      alert("Vous ne pouvez pas supprimer votre propre compte administrateur.");
       setShowDeleteModal(false);
       setSelectedUser(null);
+      return;
     }
-  };
-
-  const openRoleModal = (user: any) => {
-    setSelectedUser(user);
-    setRoleFormData({
-      role: user.role,
-      reason: '',
-    });
-    setShowRoleModal(true);
-  };
-
-  const handleRoleChange = async () => {
-    if (!selectedUser) return;
-    const result = await updateUserRole(selectedUser.id, roleFormData);
-    if (result.data) {
-      setShowRoleModal(false);
+    const success = await deleteUser(selectedUser.id);
+    if (success) {
+      setShowDeleteModal(false);
       setSelectedUser(null);
-      setRoleFormData({ role: 'CLIENT' as UserRole, reason: '' });
-      const query: any = { page: currentPage, limit: PAGE_LIMIT };
-      if (searchTerm) query.search = searchTerm;
-      if (filterRole !== 'all') query.role = filterRole;
-      if (filterStatus === 'active') query.isActive = true;
-      if (filterStatus === 'inactive') query.isActive = false;
-      fetchUsers(query);
+      loadUsers();
+      fetchStats();
     }
   };
 
-  if (isLoading && !users) {
-    return <AdministratorsLoader />;
-  }
+  const handleStatusChange = async () => {
+    if (!selectedUser) return;
+    if (selectedUser.id === currentUser?.id) {
+      alert("Vous ne pouvez pas modifier le statut de votre propre compte administrateur.");
+      setShowStatusModal(false);
+      setSelectedUser(null);
+      return;
+    }
+    const isActive = statusAction === 'activate';
+    await updateUserStatus(selectedUser.id, { isActive });
+    setShowStatusModal(false);
+    setSelectedUser(null);
+    loadUsers();
+    fetchStats();
+  };
+
+  const handleSuspendUser = async () => {
+    if (!selectedUser) return;
+    if (selectedUser.id === currentUser?.id) {
+      alert("Vous ne pouvez pas suspendre votre propre compte administrateur.");
+      setShowSuspendModal(false);
+      setSelectedUser(null);
+      return;
+    }
+    const until = new Date();
+    until.setHours(until.getHours() + suspendDuration);
+    await suspendUser(selectedUser.id, until.toISOString(), suspendReason);
+    setShowSuspendModal(false);
+    setSelectedUser(null);
+    setSuspendDuration(24);
+    setSuspendReason('');
+    loadUsers();
+    fetchStats();
+  };
+
+  const handleUnsuspendUser = async (user: User) => {
+    if (user.id === currentUser?.id) {
+      alert("Vous ne pouvez pas modifier votre propre compte administrateur.");
+      return;
+    }
+    await unsuspendUser(user.id);
+    loadUsers();
+    fetchStats();
+  };
+
+  const handleRoleChange = async (userId: string, newRole: UserRole) => {
+    if (userId === currentUser?.id) {
+      alert("Vous ne pouvez pas modifier votre propre rôle.");
+      return;
+    }
+    await updateUserRole(userId, { role: newRole });
+    loadUsers();
+    fetchStats();
+  };
+
+  const getRoleBadgeClass = (role: UserRole): string => {
+    switch (role) {
+      case 'ADMIN': return 'bg-red-100 text-red-700';
+      case 'MANAGER': return 'bg-yellow-100 text-yellow-700';
+      case 'CLIENT': return 'bg-blue-100 text-blue-700';
+      default: return 'bg-gray-100 text-gray-700';
+    }
+  };
+
+  const getStatusBadgeClass = (isActive: boolean, logoutUntil?: string | null): string => {
+    if (!isActive) return 'bg-red-100 text-red-700';
+    if (logoutUntil && new Date(logoutUntil) > new Date()) return 'bg-amber-100 text-amber-700';
+    return 'bg-green-100 text-green-700';
+  };
+
+  const getStatusLabel = (isActive: boolean, logoutUntil?: string | null): string => {
+    if (!isActive) return 'Inactif';
+    if (logoutUntil && new Date(logoutUntil) > new Date()) return 'Suspendu';
+    return 'Actif';
+  };
+
+  const formatDate = (dateString: string | null | undefined) => {
+    if (!dateString) return 'N/A';
+    return new Date(dateString).toLocaleDateString('fr-FR', {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+    });
+  };
+
+  const totalPages = Math.ceil(total / LIMIT);
+  const isLoading = authLoading || (usersLoading && users.length === 0);
+
+  if (isLoading) return <UsersLoader />;
 
   if (!isAdmin) {
     return (
-      <div className='flex items-center justify-center h-96'>
-        <div className='text-center text-gray-500'>
-          <Shield className='h-12 w-12 mx-auto mb-4 text-gray-300' />
-          <p>Accès réservé aux administrateurs</p>
+      <div className="flex flex-col items-center justify-center min-h-[60vh] space-y-4">
+        <div className="bg-red-100 p-4 rounded-full">
+          <Shield className="h-16 w-16 text-red-600" />
         </div>
+        <h2 className="text-2xl font-bold text-gray-900">Accès Réservé</h2>
+        <p className="text-gray-600 text-center max-w-md">
+          Vous n'avez pas l'autorisation d'accéder à cette page.
+        </p>
       </div>
     );
   }
 
   return (
-    <div className='space-y-6'>
-      <div className='flex flex-col sm:flex-row sm:items-center sm:justify-between'>
+    <div className="space-y-6">
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className='text-2xl font-bold text-gray-900'>
-            Gestion des Utilisateurs
-          </h1>
-          <p className='text-gray-600'>
-            Gérez tous les utilisateurs de la plateforme
-          </p>
+          <h1 className="text-2xl font-bold text-gray-900">Gestion des Utilisateurs</h1>
+          <p className="text-gray-500 text-sm">Gérez tous les utilisateurs de la plateforme</p>
         </div>
-        <div className='mt-4 sm:mt-0 flex items-center space-x-3'>
-          <Button
-            variant='outline'
-            onClick={() => {
-              const query: any = { page: currentPage, limit: PAGE_LIMIT };
-              if (searchTerm) query.search = searchTerm;
-              if (filterRole !== 'all') query.role = filterRole;
-              if (filterStatus === 'active') query.isActive = true;
-              if (filterStatus === 'inactive') query.isActive = false;
-              fetchUsers(query);
-            }}
-          >
-            <RefreshCw className='h-4 w-4 mr-2' />
+        <div className="mt-4 sm:mt-0 flex items-center gap-3">
+          <Button variant="outline" onClick={handleRefresh} className="border-blue-200 hover:bg-blue-50">
+            <RefreshCw className="h-4 w-4 mr-2" />
             Actualiser
           </Button>
-          <Button onClick={() => setShowCreateModal(true)}>
-            <Plus className='h-4 w-4 mr-2' />
+          <Button onClick={() => setShowCreateModal(true)} className="bg-blue-600 hover:bg-blue-700">
+            <Plus className="h-4 w-4 mr-2" />
             Nouvel Utilisateur
           </Button>
         </div>
       </div>
 
       {/* Stats Cards */}
-      {statistics && (
-        <div className='grid grid-cols-1 md:grid-cols-4 gap-6'>
-          <Card>
-            <CardHeader className='flex flex-row items-center justify-between space-y-0 pb-2'>
-              <CardTitle className='text-sm font-medium text-gray-600'>
-                Total Utilisateurs
-              </CardTitle>
-              <Users className='h-4 w-4 text-gray-400' />
-            </CardHeader>
-            <CardContent>
-              <div className='text-2xl font-bold text-gray-900'>
-                {statistics.total}
-              </div>
-              <p className='text-sm text-gray-600'>Total</p>
-            </CardContent>
-          </Card>
-          <Card>
-            <CardHeader className='flex flex-row items-center justify-between space-y-0 pb-2'>
-              <CardTitle className='text-sm font-medium text-gray-600'>
-                Actifs
-              </CardTitle>
-              <CheckCircle className='h-4 w-4 text-gray-400' />
-            </CardHeader>
-            <CardContent>
-              <div className='text-2xl font-bold text-gray-900'>
-                {statistics.active}
-              </div>
-              <p className='text-sm text-gray-600'>En ligne</p>
-            </CardContent>
-          </Card>
-          <Card>
-            <CardHeader className='flex flex-row items-center justify-between space-y-0 pb-2'>
-              <CardTitle className='text-sm font-medium text-gray-600'>
-                Inactifs
-              </CardTitle>
-              <XCircle className='h-4 w-4 text-gray-400' />
-            </CardHeader>
-            <CardContent>
-              <div className='text-2xl font-bold text-gray-900'>
-                {statistics.inactive}
-              </div>
-              <p className='text-sm text-gray-600'>Désactivés</p>
-            </CardContent>
-          </Card>
-          <Card>
-            <CardHeader className='flex flex-row items-center justify-between space-y-0 pb-2'>
-              <CardTitle className='text-sm font-medium text-gray-600'>
-                Par Rôle
-              </CardTitle>
-              <Shield className='h-4 w-4 text-gray-400' />
-            </CardHeader>
-            <CardContent>
-              <div className='space-y-1'>
-                {Object.entries(statistics.byRole || {}).map(
-                  ([role, count]) => (
-                    <div key={role} className='flex justify-between text-xs'>
-                      <span className='text-gray-500'>{role}</span>
-                      <span className='font-medium'>{count as number}</span>
-                    </div>
-                  )
-                )}
-              </div>
-            </CardContent>
-          </Card>
+      {userStats && (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+          <StatCard title="Total" value={userStats.total} icon={Users} color="blue" />
+          <StatCard title="Actifs" value={userStats.active} icon={CheckCircle} color="green" />
+          <StatCard title="Inactifs" value={userStats.inactive} icon={XCircle} color="red" />
+          <StatCard title="Admins" value={userStats.admin} icon={Shield} color="red" />
+          <StatCard title="Managers" value={userStats.manager} icon={UserCheck} color="yellow" />
         </div>
       )}
 
-      {/* Bulk Actions */}
-      {selectedUsers.length > 0 && (
-        <Card>
-          <CardContent className='pt-6'>
-            <div className='flex items-center justify-between'>
-              <span className='text-sm text-gray-600'>
-                {selectedUsers.length} utilisateur(s) sélectionné(s)
-              </span>
-              <div className='flex items-center space-x-2'>
-                <Button
-                  variant='outline'
-                  size='sm'
-                  onClick={handleBulkActivate}
-                >
-                  <UserCheck className='h-4 w-4 mr-2' />
-                  Activer
-                </Button>
-                <Button
-                  variant='outline'
-                  size='sm'
-                  onClick={handleBulkDeactivate}
-                >
-                  <UserX className='h-4 w-4 mr-2' />
-                  Désactiver
-                </Button>
-                <Button
-                  variant='destructive'
-                  size='sm'
-                  onClick={handleBulkDelete}
-                >
-                  <Trash2 className='h-4 w-4 mr-2' />
-                  Supprimer
-                </Button>
-              </div>
+      {/* Filters */}
+      <Card className="border-blue-100 shadow-sm">
+        <CardContent className="p-4">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div className="relative">
+              <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-gray-400" />
+              <Input
+                placeholder="Rechercher..."
+                value={searchTerm}
+                onChange={e => setSearchTerm(e.target.value)}
+                className="pl-10 border-blue-200"
+              />
             </div>
-          </CardContent>
-        </Card>
-      )}
-
-      {/* Users List */}
-      <Card>
-        <CardHeader>
-          <div className='flex items-center justify-between'>
-            <CardTitle>Liste des Utilisateurs</CardTitle>
-            <div className='flex items-center space-x-2'>
-              <div className='relative'>
-                <Search className='absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-gray-400' />
-                <Input
-                  placeholder='Rechercher...'
-                  value={searchTerm}
-                  onChange={e => setSearchTerm(e.target.value)}
-                  className='pl-10 w-64'
-                />
-              </div>
-              <Select value={filterRole} onValueChange={setFilterRole}>
-                <SelectTrigger className='w-40'>
-                  <Filter className='h-4 w-4 mr-2' />
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value='all'>Tous les rôles</SelectItem>
-                  <SelectItem value='ADMIN'>Admins</SelectItem>
-                  <SelectItem value='MANAGER'>Managers</SelectItem>
-                  <SelectItem value='CLIENT'>Clients</SelectItem>
-                </SelectContent>
-              </Select>
-              <Select value={filterStatus} onValueChange={setFilterStatus}>
-                <SelectTrigger className='w-40'>
-                  <Filter className='h-4 w-4 mr-2' />
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value='all'>Tous les statuts</SelectItem>
-                  <SelectItem value='active'>Actifs</SelectItem>
-                  <SelectItem value='inactive'>Inactifs</SelectItem>
-                  <SelectItem value='suspended'>Suspendus</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
+            <Select value={filterRole} onValueChange={setFilterRole}>
+              <SelectTrigger><SelectValue placeholder="Filtrer par rôle" /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">Tous les rôles</SelectItem>
+                <SelectItem value="ADMIN">Administrateurs</SelectItem>
+                <SelectItem value="MANAGER">Managers</SelectItem>
+                <SelectItem value="CLIENT">Clients</SelectItem>
+              </SelectContent>
+            </Select>
+            <Select value={filterStatus} onValueChange={setFilterStatus}>
+              <SelectTrigger><SelectValue placeholder="Filtrer par statut" /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">Tous les statuts</SelectItem>
+                <SelectItem value="active">Actifs</SelectItem>
+                <SelectItem value="inactive">Inactifs</SelectItem>
+              </SelectContent>
+            </Select>
           </div>
-        </CardHeader>
-        <CardContent>
-          {users && users.length > 0 ? (
-            <div className='space-y-4'>
-              <div className='flex items-center space-x-2 mb-4'>
-                <input
-                  type='checkbox'
-                  checked={
-                    selectedUsers.length === users?.length && users?.length > 0
-                  }
-                  onChange={handleSelectAll}
-                  className='w-4 h-4'
-                />
-                <span className='text-sm text-gray-600'>Tout sélectionner</span>
-              </div>
-              {users.map(user => (
-                <div
-                  key={user.id}
-                  className='p-4 border rounded-lg hover:bg-gray-50 transition-colors'
-                >
-                  <div className='flex items-start justify-between'>
-                    <div className='flex items-start space-x-4 flex-1'>
-                      <input
-                        type='checkbox'
-                        checked={selectedUsers.includes(user.id)}
-                        onChange={() => handleSelectUser(user.id)}
-                        className='w-4 h-4 mt-1'
-                      />
-                      <div className='flex-1'>
-                        <div className='flex items-center space-x-3 mb-2'>
-                          <span className='font-medium text-gray-900'>
-                            {user.fullName}
-                          </span>
-                          <Badge variant={getRoleColor(user.role)} size='sm'>
-                            <Shield className='h-3 w-3 mr-1' />
-                            {getRoleLabel(user.role)}
-                          </Badge>
-                          <Badge
-                            variant={getStatusColor(
-                              user.isActive,
-                              user.canLogin
-                            )}
-                            size='sm'
-                          >
-                            {getStatusLabel(user.isActive, user.canLogin)}
-                          </Badge>
-                        </div>
-                        <p className='text-sm text-gray-600 mb-2'>
-                          {user.email}
-                        </p>
-                        <div className='flex items-center space-x-4 text-sm text-gray-500'>
-                          <span>Tel: {user.phone}</span>
-                          {user.lastLogin && (
-                            <span className='flex items-center'>
-                              <Clock className='h-3 w-3 mr-1' />
-                              {new Date(user.lastLogin).toLocaleDateString(
-                                'fr-FR'
-                              )}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-                    <div className='flex items-center space-x-2'>
-                      <Button
-                        variant='outline'
-                        size='sm'
-                        onClick={() => handleView(user.id)}
-                      >
-                        <Eye className='h-4 w-4' />
-                      </Button>
-                      <Button
-                        variant='outline'
-                        size='sm'
-                        onClick={() => openEditModal(user)}
-                      >
-                        <Edit className='h-4 w-4' />
-                      </Button>
-                      {user.role !== 'ADMIN' && (
-                        <Button
-                          variant='outline'
-                          size='sm'
-                          onClick={() => openRoleModal(user)}
-                        >
-                          <Shield className='h-4 w-4' />
-                        </Button>
-                      )}
-                      <Button
-                        variant='outline'
-                        size='sm'
-                        onClick={() => handleActivate(user.id)}
-                      >
-                        <UserCheck className='h-4 w-4' />
-                      </Button>
-                      <Button
-                        variant='outline'
-                        size='sm'
-                        onClick={() => handleDeactivate(user.id)}
-                      >
-                        <UserX className='h-4 w-4' />
-                      </Button>
-                      <Button
-                        variant='outline'
-                        size='sm'
-                        onClick={() => handleSuspend(user.id)}
-                      >
-                        <Clock className='h-4 w-4' />
-                      </Button>
-                      <Button
-                        variant='destructive'
-                        size='sm'
-                        onClick={() => openDeleteModal(user)}
-                      >
-                        <Trash2 className='h-4 w-4' />
-                      </Button>
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <div className='text-center text-gray-500 py-8'>
-              <Users className='h-12 w-12 mx-auto mb-4 text-gray-300' />
-              <p>Aucun utilisateur trouvé</p>
-            </div>
-          )}
         </CardContent>
       </Card>
 
-      {/* Create User Modal */}
-      {showCreateModal && (
-        <div className='fixed inset-0 backdrop-blur-sm bg-black/30 flex items-center justify-center z-50'>
-          <Card className='w-full max-w-md mx-4'>
-            <CardHeader>
-              <CardTitle>Créer un utilisateur</CardTitle>
-            </CardHeader>
-            <CardContent className='space-y-4'>
-              <div className='grid grid-cols-2 gap-4'>
-                <div className='space-y-2'>
-                  <Label>Prénom</Label>
-                  <Input
-                    value={formData.firstName}
-                    onChange={e =>
-                      setFormData({ ...formData, firstName: e.target.value })
-                    }
-                  />
-                </div>
-                <div className='space-y-2'>
-                  <Label>Nom</Label>
-                  <Input
-                    value={formData.lastName}
-                    onChange={e =>
-                      setFormData({ ...formData, lastName: e.target.value })
-                    }
-                  />
-                </div>
-              </div>
-              <div className='space-y-2'>
-                <Label>Email</Label>
-                <Input
-                  type='email'
-                  value={formData.email}
-                  onChange={e =>
-                    setFormData({ ...formData, email: e.target.value })
-                  }
-                />
-              </div>
-              <div className='space-y-2'>
-                <Label>Téléphone</Label>
-                <Input
-                  value={formData.phone}
-                  onChange={e =>
-                    setFormData({ ...formData, phone: e.target.value })
-                  }
-                />
-              </div>
-              <div className='space-y-2'>
-                <Label>Mot de passe</Label>
-                <Input
-                  type='password'
-                  value={formData.password}
-                  onChange={e =>
-                    setFormData({ ...formData, password: e.target.value })
-                  }
-                />
-              </div>
-              <div className='space-y-2'>
-                <Label>Rôle</Label>
-                <Select
-                  value={formData.role}
-                  onValueChange={(value: any) =>
-                    setFormData({ ...formData, role: value })
-                  }
-                >
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value='CLIENT'>Client</SelectItem>
-                    <SelectItem value='MANAGER'>Manager</SelectItem>
-                    <SelectItem value='ADMIN'>Admin</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className='flex justify-end space-x-2'>
-                <Button
-                  variant='outline'
-                  onClick={() => {
-                    setShowCreateModal(false);
-                    setFormData({
-                      firstName: '',
-                      lastName: '',
-                      email: '',
-                      phone: '',
-                      password: '',
-                      role: 'CLIENT' as UserRole,
-                    });
-                  }}
-                >
-                  Annuler
-                </Button>
-                <Button onClick={handleCreate}>Créer</Button>
-              </div>
-            </CardContent>
-          </Card>
-        </div>
-      )}
-
-      {/* Edit User Modal */}
-      {showEditModal && (
-        <div className='fixed inset-0 backdrop-blur-sm bg-black/30 flex items-center justify-center z-50'>
-          <Card className='w-full max-w-md mx-4'>
-            <CardHeader>
-              <CardTitle>Modifier l'utilisateur</CardTitle>
-            </CardHeader>
-            <CardContent className='space-y-4'>
-              <div className='grid grid-cols-2 gap-4'>
-                <div className='space-y-2'>
-                  <Label>Prénom</Label>
-                  <Input
-                    value={formData.firstName}
-                    onChange={e =>
-                      setFormData({ ...formData, firstName: e.target.value })
-                    }
-                  />
-                </div>
-                <div className='space-y-2'>
-                  <Label>Nom</Label>
-                  <Input
-                    value={formData.lastName}
-                    onChange={e =>
-                      setFormData({ ...formData, lastName: e.target.value })
-                    }
-                  />
-                </div>
-              </div>
-              <div className='space-y-2'>
-                <Label>Email</Label>
-                <Input
-                  type='email'
-                  value={formData.email}
-                  onChange={e =>
-                    setFormData({ ...formData, email: e.target.value })
-                  }
-                />
-              </div>
-              <div className='space-y-2'>
-                <Label>Téléphone</Label>
-                <Input
-                  value={formData.phone}
-                  onChange={e =>
-                    setFormData({ ...formData, phone: e.target.value })
-                  }
-                />
-              </div>
-              <div className='space-y-2'>
-                <Label>Nouveau mot de passe (optionnel)</Label>
-                <Input
-                  type='password'
-                  value={formData.password}
-                  onChange={e =>
-                    setFormData({ ...formData, password: e.target.value })
-                  }
-                  placeholder='Laisser vide pour ne pas changer'
-                />
-              </div>
-              <div className='space-y-2'>
-                <Label>Rôle</Label>
-                <Select
-                  value={formData.role}
-                  onValueChange={(value: any) =>
-                    setFormData({ ...formData, role: value })
-                  }
-                >
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value='CLIENT'>Client</SelectItem>
-                    <SelectItem value='MANAGER'>Manager</SelectItem>
-                    <SelectItem value='ADMIN'>Admin</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className='flex justify-end space-x-2'>
-                <Button
-                  variant='outline'
-                  onClick={() => {
-                    setShowEditModal(false);
-                    setSelectedUser(null);
-                  }}
-                >
-                  Annuler
-                </Button>
-                <Button onClick={handleEdit}>Enregistrer</Button>
-              </div>
-            </CardContent>
-          </Card>
-        </div>
-      )}
-
-      {/* View User Modal */}
-      {showViewModal && selectedUser && (
-        <div className='fixed inset-0 backdrop-blur-sm bg-black/30 flex items-center justify-center z-50'>
-          <Card className='w-full max-w-md mx-4'>
-            <CardHeader>
-              <CardTitle>Détails de l'utilisateur</CardTitle>
-            </CardHeader>
-            <CardContent className='space-y-4'>
-              <div className='grid grid-cols-2 gap-4'>
-                <div>
-                  <p className='text-sm text-gray-600'>Nom complet</p>
-                  <p className='font-medium'>{selectedUser.fullName}</p>
-                </div>
-                <div>
-                  <p className='text-sm text-gray-600'>Email</p>
-                  <p className='font-medium'>{selectedUser.email}</p>
-                </div>
-                <div>
-                  <p className='text-sm text-gray-600'>Téléphone</p>
-                  <p className='font-medium'>{selectedUser.phone}</p>
-                </div>
-                <div>
-                  <p className='text-sm text-gray-600'>Rôle</p>
-                  <Badge variant={getRoleColor(selectedUser.role)}>
-                    {getRoleLabel(selectedUser.role)}
-                  </Badge>
-                </div>
-                <div>
-                  <p className='text-sm text-gray-600'>Statut</p>
-                  <Badge
-                    variant={getStatusColor(
-                      selectedUser.isActive,
-                      selectedUser.canLogin
-                    )}
-                  >
-                    {getStatusLabel(
-                      selectedUser.isActive,
-                      selectedUser.canLogin
-                    )}
-                  </Badge>
-                </div>
-                <div>
-                  <p className='text-sm text-gray-600'>Dernière connexion</p>
-                  <p className='font-medium'>
-                    {selectedUser.lastLogin
-                      ? new Date(selectedUser.lastLogin).toLocaleDateString(
-                          'fr-FR'
-                        )
-                      : 'Jamais'}
-                  </p>
-                </div>
-              </div>
-              <div className='flex justify-end'>
-                <Button onClick={() => setShowViewModal(false)}>Fermer</Button>
-              </div>
-            </CardContent>
-          </Card>
-        </div>
-      )}
-
-      {/* Delete User Modal */}
-      {showDeleteModal && (
-        <div className='fixed inset-0 backdrop-blur-sm bg-black/30 flex items-center justify-center z-50'>
-          <Card className='w-full max-w-md mx-4'>
-            <CardHeader>
-              <CardTitle>Supprimer l'utilisateur</CardTitle>
-            </CardHeader>
-            <CardContent className='space-y-4'>
-              <p className='text-gray-600'>
-                Êtes-vous sûr de vouloir supprimer l'utilisateur{' '}
-                {selectedUser?.fullName} ?
-              </p>
-              <div className='flex justify-end space-x-2'>
-                <Button
-                  variant='outline'
-                  onClick={() => {
-                    setShowDeleteModal(false);
-                    setSelectedUser(null);
-                  }}
-                >
-                  Annuler
-                </Button>
-                <Button variant='destructive' onClick={confirmDelete}>
-                  Supprimer
-                </Button>
-              </div>
-            </CardContent>
-          </Card>
-        </div>
-      )}
-
-      {/* Role Change Modal */}
-      {showRoleModal && selectedUser && (
-        <div className='fixed inset-0 backdrop-blur-sm bg-black/30 flex items-center justify-center z-50'>
-          <Card className='w-full max-w-md mx-4'>
-            <CardHeader>
-              <CardTitle>Changer le rôle de {selectedUser.fullName}</CardTitle>
-            </CardHeader>
-            <CardContent className='space-y-4'>
-              <div>
-                <Label htmlFor='role'>Nouveau rôle</Label>
-                <Select
-                  value={roleFormData.role}
-                  onValueChange={value =>
-                    setRoleFormData({
-                      ...roleFormData,
-                      role: value as UserRole,
-                    })
-                  }
-                >
-                  <SelectTrigger>
-                    <SelectValue placeholder='Sélectionner un rôle' />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value='CLIENT'>Client</SelectItem>
-                    <SelectItem value='MANAGER'>Manager</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-              {roleFormData.role === 'CLIENT' && (
-                <div>
-                  <Label htmlFor='reason'>Raison de la rétrogradation *</Label>
-                  <Input
-                    id='reason'
-                    placeholder='Raison de la rétrogradation'
-                    value={roleFormData.reason}
-                    onChange={e =>
-                      setRoleFormData({
-                        ...roleFormData,
-                        reason: e.target.value,
-                      })
-                    }
-                  />
-                  <p className='text-xs text-gray-500 mt-1'>
-                    La rétrogradation désactivera tous les produits et
-                    supprimera les données du manager
-                  </p>
-                </div>
+      {/* Tableau */}
+      <Card className="border-blue-100 shadow-sm overflow-hidden">
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead className="bg-blue-50 border-b border-blue-100">
+              <tr>
+                <th className="px-4 py-3 text-left text-xs font-semibold text-gray-600">Utilisateur</th>
+                <th className="px-4 py-3 text-left text-xs font-semibold text-gray-600">Email</th>
+                <th className="px-4 py-3 text-left text-xs font-semibold text-gray-600">Téléphone</th>
+                <th className="px-4 py-3 text-left text-xs font-semibold text-gray-600">Rôle</th>
+                <th className="px-4 py-3 text-left text-xs font-semibold text-gray-600">Statut</th>
+                <th className="px-4 py-3 text-left text-xs font-semibold text-gray-600">Activité</th>
+                <th className="px-4 py-3 text-center text-xs font-semibold text-gray-600">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-gray-100">
+              {!users || users.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="px-4 py-8 text-center text-gray-500">
+                    <Users className="h-10 w-10 mx-auto mb-2 text-gray-300" />
+                    <p>Aucun utilisateur trouvé</p>
+                  </td>
+                </tr>
+              ) : (
+                users.map((user) => {
+                  const isCurrentUser = user.id === currentUser?.id;
+                  return (
+                    <tr key={user.id} className="hover:bg-blue-50/30">
+                      <td className="px-4 py-3">
+                        <div className="flex items-center gap-2">
+                          <div className="w-8 h-8 rounded-full bg-blue-100 flex items-center justify-center">
+                            <span className="text-xs font-medium text-blue-600">
+                              {user.firstName?.charAt(0)}{user.lastName?.charAt(0)}
+                            </span>
+                          </div>
+                          <span className="font-medium">{user.fullName}</span>
+                          {isCurrentUser && <span className="text-xs bg-blue-100 text-blue-700 px-1.5 py-0.5 rounded-full">Vous</span>}
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 text-gray-600">{user.email}</td>
+                      <td className="px-4 py-3 text-gray-600">{user.phone || 'N/A'}</td>
+                      <td className="px-4 py-3">
+                        <span className={`inline-flex items-center px-2 py-1 rounded-full text-xs font-medium ${getRoleBadgeClass(user.role)}`}>
+                          {user.role === 'ADMIN' ? 'Admin' : user.role === 'MANAGER' ? 'Manager' : 'Client'}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3">
+                        <span className={`inline-flex items-center px-2 py-1 rounded-full text-xs font-medium ${getStatusBadgeClass(user.isActive, user.logoutUntil)}`}>
+                          {getStatusLabel(user.isActive, user.logoutUntil)}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 text-gray-500 text-xs">{formatDate(user.lastLogin)}</td>
+                      <td className="px-4 py-3">
+                        <div className="flex items-center justify-center gap-1">
+                          <button onClick={() => handleViewUser(user.id)} className="p-1.5 rounded-lg text-blue-600 hover:bg-blue-100" title="Voir">
+                            <Eye className="h-4 w-4" />
+                          </button>
+                          {!isCurrentUser && (
+                            <>
+                              <button onClick={() => handleEditUser(user)} className="p-1.5 rounded-lg text-amber-600 hover:bg-amber-100" title="Modifier">
+                                <Edit className="h-4 w-4" />
+                              </button>
+                              {!user.isActive ? (
+                                <button onClick={() => { setSelectedUser(user); setStatusAction('activate'); setShowStatusModal(true); }} className="p-1.5 rounded-lg text-green-600 hover:bg-green-100" title="Activer">
+                                  <CheckCircle className="h-4 w-4" />
+                                </button>
+                              ) : user.logoutUntil && new Date(user.logoutUntil) > new Date() ? (
+                                <button onClick={() => handleUnsuspendUser(user)} className="p-1.5 rounded-lg text-green-600 hover:bg-green-100" title="Lever suspension">
+                                  <CheckCircle className="h-4 w-4" />
+                                </button>
+                              ) : (
+                                <>
+                                  <button onClick={() => { setSelectedUser(user); setStatusAction('deactivate'); setShowStatusModal(true); }} className="p-1.5 rounded-lg text-red-600 hover:bg-red-100" title="Désactiver">
+                                    <XCircle className="h-4 w-4" />
+                                  </button>
+                                  <button onClick={() => { setSelectedUser(user); setShowSuspendModal(true); }} className="p-1.5 rounded-lg text-amber-600 hover:bg-amber-100" title="Suspendre">
+                                    <Clock className="h-4 w-4" />
+                                  </button>
+                                </>
+                              )}
+                              <button onClick={() => { setSelectedUser(user); setShowDeleteModal(true); }} className="p-1.5 rounded-lg text-red-600 hover:bg-red-100" title="Supprimer">
+                                <Trash2 className="h-4 w-4" />
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
               )}
-              <div className='flex justify-end space-x-2'>
-                <Button
-                  variant='outline'
-                  onClick={() => {
-                    setShowRoleModal(false);
-                    setSelectedUser(null);
-                    setRoleFormData({ role: 'CLIENT' as UserRole, reason: '' });
-                  }}
-                >
-                  Annuler
-                </Button>
-                <Button onClick={handleRoleChange}>Confirmer</Button>
+            </tbody>
+          </table>
+        </div>
+      </Card>
+
+      {/* Pagination */}
+      {totalPages > 1 && (
+        <div className="flex items-center justify-between pt-4">
+          <p className="text-sm text-gray-500">Page {currentPage} sur {totalPages} - {total} utilisateur{total !== 1 ? 's' : ''}</p>
+          <div className="flex items-center gap-2">
+            <Button variant="outline" size="sm" onClick={() => setCurrentPage(p => Math.max(1, p - 1))} disabled={currentPage === 1}>Précédent</Button>
+            <Button variant="outline" size="sm" onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))} disabled={currentPage === totalPages}>Suivant</Button>
+          </div>
+        </div>
+      )}
+
+      {/* Modals - simplifiés */}
+      {showViewModal && selectedUser && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
+          <div className="bg-white rounded-xl shadow-xl max-w-md w-full mx-4">
+            <div className="p-4 border-b flex justify-between items-center">
+              <h2 className="text-lg font-semibold">Détails de l'utilisateur</h2>
+              <button onClick={() => setShowViewModal(false)}>✕</button>
+            </div>
+            <div className="p-4 space-y-3">
+              <div className="flex items-center gap-3 pb-3 border-b">
+                <div className="w-12 h-12 rounded-full bg-blue-100 flex items-center justify-center">
+                  <span className="text-lg font-semibold text-blue-600">{selectedUser.firstName?.charAt(0)}{selectedUser.lastName?.charAt(0)}</span>
+                </div>
+                <div><h3 className="font-semibold">{selectedUser.fullName}</h3><p className="text-sm text-gray-500">{selectedUser.email}</p></div>
               </div>
-            </CardContent>
-          </Card>
+              <div className="grid grid-cols-2 gap-3 text-sm">
+                <div><p className="text-gray-500">Prénom</p><p className="font-medium">{selectedUser.firstName}</p></div>
+                <div><p className="text-gray-500">Nom</p><p className="font-medium">{selectedUser.lastName}</p></div>
+                <div><p className="text-gray-500">Téléphone</p><p className="font-medium">{selectedUser.phone || 'N/A'}</p></div>
+                <div><p className="text-gray-500">Rôle</p><p className="font-medium">{selectedUser.role}</p></div>
+                <div><p className="text-gray-500">Statut</p><p className="font-medium">{getStatusLabel(selectedUser.isActive, selectedUser.logoutUntil)}</p></div>
+                <div><p className="text-gray-500">Inscription</p><p className="font-medium">{formatDate(selectedUser.createdAt)}</p></div>
+              </div>
+            </div>
+            <div className="p-4 bg-gray-50 flex justify-end"><Button onClick={() => setShowViewModal(false)}>Fermer</Button></div>
+          </div>
+        </div>
+      )}
+
+      {showEditModal && selectedUser && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
+          <div className="bg-white rounded-xl shadow-xl max-w-md w-full mx-4">
+            <div className="p-4 border-b"><h2 className="text-lg font-semibold">Modifier</h2></div>
+            <div className="p-4 space-y-3">
+              <div className="grid grid-cols-2 gap-3">
+                <div><Label>Prénom</Label><Input value={editFormData.firstName} onChange={e => setEditFormData({ ...editFormData, firstName: e.target.value })} /></div>
+                <div><Label>Nom</Label><Input value={editFormData.lastName} onChange={e => setEditFormData({ ...editFormData, lastName: e.target.value })} /></div>
+              </div>
+              <div><Label>Téléphone</Label><Input value={editFormData.phone} onChange={e => setEditFormData({ ...editFormData, phone: e.target.value })} /></div>
+            </div>
+            <div className="p-4 bg-gray-50 flex justify-end gap-2">
+              <Button variant="outline" onClick={() => setShowEditModal(false)}>Annuler</Button>
+              <Button onClick={handleUpdateUser} className="bg-blue-600">Enregistrer</Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showCreateModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
+          <div className="bg-white rounded-xl shadow-xl max-w-md w-full mx-4">
+            <div className="p-4 border-b"><h2 className="text-lg font-semibold">Créer</h2></div>
+            <div className="p-4 space-y-3">
+              <div className="grid grid-cols-2 gap-3">
+                <div><Label>Prénom *</Label><Input value={createFormData.firstName} onChange={e => setCreateFormData({ ...createFormData, firstName: e.target.value })} /></div>
+                <div><Label>Nom *</Label><Input value={createFormData.lastName} onChange={e => setCreateFormData({ ...createFormData, lastName: e.target.value })} /></div>
+              </div>
+              <div><Label>Email *</Label><Input type="email" value={createFormData.email} onChange={e => setCreateFormData({ ...createFormData, email: e.target.value })} /></div>
+              <div><Label>Téléphone *</Label><Input value={createFormData.phone} onChange={e => setCreateFormData({ ...createFormData, phone: e.target.value })} /></div>
+              <div><Label>Mot de passe *</Label><Input type="password" value={createFormData.password} onChange={e => setCreateFormData({ ...createFormData, password: e.target.value })} /></div>
+              <div><Label>Rôle</Label>
+                <Select value={createFormData.role} onValueChange={(v: UserRole) => setCreateFormData({ ...createFormData, role: v })}>
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent><SelectItem value="CLIENT">Client</SelectItem><SelectItem value="MANAGER">Manager</SelectItem></SelectContent>
+                </Select>
+              </div>
+            </div>
+            <div className="p-4 bg-gray-50 flex justify-end gap-2">
+              <Button variant="outline" onClick={() => setShowCreateModal(false)}>Annuler</Button>
+              <Button onClick={handleCreateUser} className="bg-blue-600">Créer</Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <ConfirmModal isOpen={showStatusModal} title={statusAction === 'activate' ? "Activer" : "Désactiver"} message={statusAction === 'activate' ? "Activer cet utilisateur ?" : "Désactiver cet utilisateur ?"} confirmLabel={statusAction === 'activate' ? "Activer" : "Désactiver"} cancelLabel="Annuler" variant={statusAction === 'activate' ? 'info' : 'danger'} onConfirm={handleStatusChange} onCancel={() => { setShowStatusModal(false); setSelectedUser(null); }} />
+
+      <ConfirmModal isOpen={showDeleteModal} title="Supprimer" message={`Supprimer ${selectedUser?.fullName} ?`} confirmLabel="Supprimer" cancelLabel="Annuler" variant="danger" onConfirm={handleDeleteUser} onCancel={() => { setShowDeleteModal(false); setSelectedUser(null); }} />
+
+      {showSuspendModal && selectedUser && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
+          <div className="bg-white rounded-xl shadow-xl max-w-md w-full mx-4">
+            <div className="p-4 border-b"><h2 className="text-lg font-semibold">Suspendre</h2></div>
+            <div className="p-4 space-y-3">
+              <div><Label>Durée</Label>
+                <Select value={suspendDuration.toString()} onValueChange={(v) => setSuspendDuration(parseInt(v))}>
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="12">12 heures</SelectItem><SelectItem value="24">24 heures</SelectItem>
+                    <SelectItem value="48">48 heures</SelectItem><SelectItem value="72">72 heures</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div><Label>Raison</Label><Input value={suspendReason} onChange={e => setSuspendReason(e.target.value)} placeholder="Raison..." /></div>
+            </div>
+            <div className="p-4 bg-gray-50 flex justify-end gap-2">
+              <Button variant="outline" onClick={() => { setShowSuspendModal(false); setSelectedUser(null); }}>Annuler</Button>
+              <Button onClick={handleSuspendUser} className="bg-amber-600">Suspendre</Button>
+            </div>
+          </div>
         </div>
       )}
     </div>
+  );
+}
+
+function StatCard({ title, value, icon: Icon, color }: { title: string; value: number; icon: React.ElementType; color: string }) {
+  const colors = { blue: 'bg-blue-50 text-blue-600', green: 'bg-green-50 text-green-600', red: 'bg-red-50 text-red-600', yellow: 'bg-yellow-50 text-yellow-600' };
+  return (
+    <Card className="border-blue-100 shadow-sm">
+      <CardContent className="p-4">
+        <div className="flex items-center justify-between">
+          <div><p className="text-sm text-gray-500">{title}</p><p className="text-2xl font-bold text-gray-900">{value}</p></div>
+          <div className={`p-2 rounded-lg ${colors[color as keyof typeof colors]}`}><Icon className="h-5 w-5" /></div>
+        </div>
+      </CardContent>
+    </Card>
   );
 }

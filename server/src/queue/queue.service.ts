@@ -30,6 +30,8 @@ export interface QueueStatistics {
 
 @Injectable()
 export class QueueService {
+ 
+
   private readonly logger = new Logger(QueueService.name);
 
   constructor(
@@ -562,6 +564,23 @@ export class QueueService {
     return job.id?.toString() || '';
   }
 
+  async addInvoiceGenerationJob(orderId: string, userId: string): Promise<string> {
+    const job = await this.criticalQueue.add('generate-invoice', {
+      orderId,
+      userId,
+      timestamp: new Date().toISOString(),
+    }, {
+      priority: 1, // Haute priorité
+      attempts: 3,
+      backoff: { type: 'exponential', delay: 5000 },
+      removeOnComplete: 50,
+      removeOnFail: 10,
+    });
+
+    this.logger.log(`Invoice generation job added for order ${orderId}`);
+    return job.id?.toString() || '';
+  }
+
   // ==================== UTILS ====================
 
   async getJobStatus(
@@ -668,4 +687,20 @@ export class QueueService {
     };
     return queues[name];
   }
+
+  async closeAllQueues(): Promise<void> {
+    await Promise.all([
+      this.emailQueue.close(),
+      this.notificationsQueue.close(),
+      this.analyticsQueue.close(),
+      this.reviewsQueue.close(),
+      this.backupQueue.close(),
+      this.reportQueue.close(),
+      this.dlqQueue.close(),
+      this.criticalQueue.close(),
+    ]);
+    this.logger.log('Toutes les queues fermées');
+  }
+
+
 }

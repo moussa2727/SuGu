@@ -1,9 +1,9 @@
 'use client';
 
 import { Suspense, useEffect, useState } from 'react';
-import { AuthRedirectGuard } from '@/src/components/auth/AuthRedirectGuard';
-import { AuthLoader } from '@/src/components/auth/auth-loader';
-import { cn } from '@/src/lib/utils';
+import { AuthRedirectGuard } from '@/components/auth/AuthRedirectGuard';
+import { AuthLoader } from '@/components/auth/auth-loader';
+import { cn } from '@/lib/utils';
 
 export default function AuthLayout({
   children,

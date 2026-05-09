@@ -1,12 +1,12 @@
 'use client';
 
 import { Package } from 'lucide-react';
-import { cn } from '@/src/lib/utils';
-import { ProductResponse } from '@/src/types/products.types';
+import { cn } from '@/lib/utils';
 import { ProductCard } from './ProductCard';
+import { Product } from '@/types/product';
 
 interface ProductGridProps {
-  products: ProductResponse[];
+  products: Product[];
   variant?: 'default' | 'compact' | 'horizontal';
   columns?: 1 | 2 | 3 | 4 | 5 | 6;
   showActions?: boolean;
@@ -15,9 +15,9 @@ interface ProductGridProps {
   loading?: boolean;
   emptyMessage?: string;
   favoriteIds?: string[];
-  onProductClick?: (product: ProductResponse) => void;
-  onAddToCart?: (product: ProductResponse, quantity: number) => void;
-  onToggleFavorite?: (product: ProductResponse) => void;
+  onProductClick?: (product: Product) => void;
+  onAddToCart?: (product: Product, quantity: number) => void;
+  onToggleFavorite?: (product: Product) => void;
 }
 
 export function ProductGrid({

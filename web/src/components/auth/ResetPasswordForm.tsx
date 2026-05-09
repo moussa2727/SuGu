@@ -4,19 +4,19 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { Lock, AlertCircle, ArrowLeft, CheckCircle2 } from 'lucide-react';
-import { Alert, AlertDescription } from '@/src/components/ui/alert';
-import { Button } from '@/src/components/ui/button';
+import { Alert, AlertDescription } from '@/components/ui/alert';
+import { Button } from '@/components/ui/button';
 import {
   Card,
   CardContent,
   CardHeader,
   CardTitle,
   CardDescription,
-} from '@/src/components/ui/card';
-import { Input } from '@/src/components/ui/input';
-import { useAuth } from '@/src/hooks/useAuth';
-import { ResetPasswordData } from '@/src/types/auth.types';
-import { resetPasswordSchema } from '@/src/validators';
+} from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
+import { useAuth } from '@/hooks/useAuth';
+import { resetPasswordSchema, ResetPasswordFormData } from '@/validators/auth.validator';
+import type { z } from 'zod';
 
 interface ResetPasswordFormProps {
   onSuccess?: () => void;
@@ -31,23 +31,22 @@ export function ResetPasswordForm({
   const searchParams = useSearchParams();
   const token = searchParams.get('token') || '';
 
-  const [formData, setFormData] = useState<ResetPasswordData>({
+  const [formData, setFormData] = useState<ResetPasswordFormData>({
     token,
     new_password: '',
     confirmNewPassword: '',
   });
-
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [isSuccess, setIsSuccess] = useState(false);
 
-  const handleChange = (field: keyof ResetPasswordData, value: string) => {
-    setFormData(prev => ({
+  const handleChange = (field: keyof ResetPasswordFormData, value: string) => {
+    setFormData((prev) => ({
       ...prev,
       [field]: value,
     }));
 
     if (fieldErrors[field]) {
-      setFieldErrors(prev => ({ ...prev, [field]: '' }));
+      setFieldErrors((prev) => ({ ...prev, [field]: '' }));
     }
     if (error) {
       clearError();
@@ -62,8 +61,8 @@ export function ResetPasswordForm({
 
       if (!validation.success) {
         const errors: Record<string, string> = {};
-        validation.error.issues.forEach(issue => {
-          const pathKey = String(issue.path[0]);
+        validation.error.issues.forEach((issue: z.ZodIssue) => {
+          const pathKey = issue.path[0]?.toString() || 'new_password';
           errors[pathKey] = issue.message;
         });
         setFieldErrors(errors);
@@ -90,7 +89,7 @@ export function ResetPasswordForm({
 
   if (!token) {
     return (
-      <Card className='w-full shadow-xl' animated>
+      <Card className='w-full shadow-xl'>
         <CardContent className='pt-6'>
           <div className='text-center'>
             <div className='mb-4'>
@@ -104,7 +103,7 @@ export function ResetPasswordForm({
             <p className='text-gray-600 mb-6'>
               Ce lien de réinitialisation est invalide ou a expiré.
             </p>
-            <Button asChild fullWidth>
+            <Button asChild className='w-full'>
               <Link href='/auth/mot-de-passe-oublie'>
                 Demander un nouveau lien
               </Link>
@@ -117,7 +116,7 @@ export function ResetPasswordForm({
 
   if (isSuccess) {
     return (
-      <Card className='w-full shadow-xl' animated>
+      <Card className='w-full shadow-xl'>
         <CardContent className='pt-6'>
           <div className='text-center'>
             <div className='mb-4'>
@@ -131,7 +130,7 @@ export function ResetPasswordForm({
             <p className='text-gray-600 mb-6'>
               Votre mot de passe a été réinitialisé avec succès.
             </p>
-            <Button asChild fullWidth>
+            <Button asChild className='w-full'>
               <Link href='/auth/connexion'>
                 <ArrowLeft className='mr-2 h-4 w-4' />
                 Se connecter
@@ -144,7 +143,7 @@ export function ResetPasswordForm({
   }
 
   return (
-    <Card className='w-full shadow-xl' animated>
+    <Card className='w-full shadow-xl'>
       <CardHeader className='space-y-1 text-center'>
         <CardTitle className='text-2xl font-bold tracking-tight'>
           Réinitialiser le mot de passe
@@ -186,7 +185,7 @@ export function ResetPasswordForm({
             required
           />
 
-          <Button type='submit' loading={isLoading} fullWidth size='lg'>
+          <Button type='submit' disabled={isLoading} className='w-full' size='lg'>
             {isLoading
               ? 'Réinitialisation...'
               : 'Réinitialiser le mot de passe'}

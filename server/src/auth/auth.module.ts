@@ -1,18 +1,17 @@
 // ============================================================================
 // AUTH MODULE - Configuration centrale de l'authentification
 // ============================================================================
-// Ordre: Repository (Users) -> Services -> Gateway -> Controller
-// Note: Réutilise UsersRepository sans duplication
-// ============================================================================
 
 import { Module } from '@nestjs/common';
 import { JwtModule } from '@nestjs/jwt';
+import { PassportModule } from '@nestjs/passport';
 import { ConfigService } from '@nestjs/config';
 
 // Modules externes
 import { PrismaModule } from '@/database/prisma.module';
 import { MailModule } from '@/mail/mail.module';
 import { CacheModule } from '@/cache/cache.module';
+import { UsersModule } from '@/users/users.module';
 
 // Controllers
 import { AuthController } from './auth.controller';
@@ -23,19 +22,25 @@ import { AuthGateway } from './auth.gateway';
 // Services
 import { AuthService } from './auth.service';
 
-// Réutilisation des repositories existants (pas de duplication)
-import { UsersRepository } from '@/users/users.repository';
-import { RefreshTokenRepository } from '@/tokens/refresh-token.repository';
-import { ResetTokenRepository } from '@/tokens/reset-token.repository';
-
 // Services existants
 import { AuditService } from '@/common/logger/audit.service';
+
+// Stratégies
+import { LocalStrategy } from './strategies/local.strategy';
+import { JwtStrategy } from './strategies/jwt.strategy';
+import { RefreshTokenStrategy } from './strategies/refresh-token.strategy';
+import { JwtWsStrategy } from './strategies/jwt-ws.strategy';
+
+// Guards
+import { JwtAuthGuard, RolesGuard } from '@/common/guards';
 
 @Module({
   imports: [
     PrismaModule,
     MailModule,
     CacheModule,
+    UsersModule,                                    
+    PassportModule.register({ defaultStrategy: 'jwt' }),
     JwtModule.registerAsync({
       inject: [ConfigService],
       useFactory: (configService: ConfigService) => ({
@@ -50,14 +55,24 @@ import { AuditService } from '@/common/logger/audit.service';
     AuthService,
     AuthGateway,
 
-    // Repositories (réutilisés depuis users)
-    UsersRepository,
-    RefreshTokenRepository,
-    ResetTokenRepository,
-
     // Services utilitaires
     AuditService,
+
+    // Stratégies
+    LocalStrategy,
+    JwtStrategy,
+    RefreshTokenStrategy,
+    JwtWsStrategy,
+
+    // Guards
+    JwtAuthGuard,
+    RolesGuard,
   ],
-  exports: [AuthService],
+  exports: [
+    AuthService,
+    PassportModule,
+    JwtAuthGuard,
+    RolesGuard,
+  ],
 })
 export class AuthModule {}

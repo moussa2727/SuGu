@@ -13,6 +13,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import * as bcrypt from 'bcrypt';
 import { User, UserRole, Prisma, AuditAction } from '@prisma/client';
+import { AppEventsService } from '@/common/events/app-events.service';
 
 // Repository
 import { UsersRepository } from './users.repository';
@@ -58,7 +59,7 @@ export class UsersService {
     private readonly cloudinaryService: CloudinaryService,
     private readonly mailService: MailService,
     private readonly auditService: AuditService,
-    private readonly companyGateway: CompanyGateway,
+    private readonly appEvents: AppEventsService,
   ) {}
 
   // ==========================================================================
@@ -890,11 +891,13 @@ export class UsersService {
     );
 
     // Émettre WebSocket
-    this.companyGateway.emitCompanyDeactivated(
-      managerUserId,
-      adminId,
-      reason || 'Désactivation manuelle',
-    );
+      this.appEvents.emitCompany({
+        type: 'company:deactivated',
+        companyId: managerProfile.id,
+        managerUserId: managerUserId,
+        deactivatedBy: adminId,
+        reason: reason,
+      });
 
     // Invalider les caches
     await this.redisService.delPattern('products:list:*');
@@ -949,11 +952,12 @@ export class UsersService {
     );
 
     // Émettre WebSocket
-    this.companyGateway.emitCompanyReactivated(
-      managerUserId,
-      adminId,
-      'Réactivation manuelle',
-    );
+    this.appEvents.emitCompany({
+      type: 'company:reactivated',
+      companyId: managerProfile.id,
+      managerUserId: managerUserId,
+      adminId: adminId,
+    });
 
     // Invalider les caches
     await this.redisService.delPattern('products:list:*');

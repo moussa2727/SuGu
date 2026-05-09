@@ -1,7 +1,7 @@
 'use client';
 
-import { cn } from '@/src/lib/utils';
-import { OrderStatus, PaymentStatus } from '@/src/types/orders.types';
+import { cn } from '@/lib/utils';
+import { OrderStatus, PaymentStatus } from '@/types/order';
 
 interface StatusBadgeProps {
   status: OrderStatus | PaymentStatus;
@@ -22,11 +22,6 @@ const orderStatusConfig: Record<
     bg: 'bg-blue-100',
     text: 'text-blue-800',
     label: 'Confirmée',
-  },
-  [OrderStatus.PROCESSING]: {
-    bg: 'bg-purple-100',
-    text: 'text-purple-800',
-    label: 'En préparation',
   },
   [OrderStatus.SHIPPED]: {
     bg: 'bg-teal-100',

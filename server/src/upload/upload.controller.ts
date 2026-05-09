@@ -47,7 +47,7 @@ export class UploadController {
     if (!file) throw new BadRequestException('Aucun fichier uploadé');
 
     const result = await this.cloudinaryService.uploadFile(file, {
-      folder: 'documents',
+      subFolder: 'documents/autres',
     });
 
     return {
@@ -91,7 +91,7 @@ export class UploadController {
     try {
       this.logger.log("Début de l'upload vers Cloudinary...");
       const result = await this.cloudinaryService.uploadFile(file, {
-        folder: 'uploads/SuGu/profiles',
+        subFolder: 'profiles',
         transformations: [
           { width: 400, height: 400, crop: 'fill', gravity: 'face' },
           { quality: 'auto' },

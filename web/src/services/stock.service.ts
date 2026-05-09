@@ -1,273 +1,163 @@
-/**
- * Service de gestion du stock
- * Correspondance stricte avec les endpoints backend
- */
-import { ApiResponse } from '@/src/types/auth.types';
-import {
-  StockMovementResponse,
-  StockMovementListResponse,
-  StockAlertResponse,
-  StockAlertListResponse,
+// services/stock.service.ts
+
+import { apiClient } from '@/lib/api-client';
+import type {
+  StockMovement,
   StockMovementData,
   StockAdjustmentData,
+  StockAlert,
+  StockAlertConfig,
   StockAlertConfigData,
+  StockStats,
+  RestockingSuggestion,
+  RollingInventoryResponse,
+  CriticalStockResponse,
+  AvailabilityCheck,
+  StockHistoryResponse,
+  StockAlertResponse,
   StockHistoryQuery,
   StockAlertQuery,
-  StockStats,
-  StockAvailability,
-  BatchStockCheck,
-} from '@/src/types/stock.types';
-import { authService } from './auth.service';
-
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL;
+} from '@/types/stock';
 
 class StockService {
-  private getAuthHeaders() {
-    const token = authService.getToken();
-    return {
-      'Content-Type': 'application/json',
-      ...(token && { Authorization: `Bearer ${token}` }),
-    };
-  }
+  private static instance: StockService;
 
-  private async httpRequest<T>(
-    endpoint: string,
-    options: RequestInit = {}
-  ): Promise<ApiResponse<T>> {
-    // L'API_BASE_URL contient déjà /api/v1, donc on ajoute juste l'endpoint
-    const url = `${API_BASE_URL}${endpoint}`;
-
-    try {
-      const response = await fetch(url, {
-        credentials: 'include',
-        headers: this.getAuthHeaders(),
-        ...options,
-      });
-
-      const data = await response.json();
-
-      if (!response.ok) {
-        return {
-          success: false,
-          error: {
-            message: data.message || data.error || `Erreur ${response.status}`,
-            code: response.status.toString(),
-            details: data,
-          },
-        };
-      }
-
-      return {
-        success: true,
-        data: data.data ?? data,
-        message: data.message,
-      };
-    } catch (error) {
-      return {
-        success: false,
-        error: {
-          message: 'Erreur de connexion au serveur',
-          code: 'NETWORK_ERROR',
-          details: error instanceof Error ? error.message : String(error),
-        },
-      };
+  static getInstance(): StockService {
+    if (!StockService.instance) {
+      StockService.instance = new StockService();
     }
+    return StockService.instance;
   }
 
-  // ============================================================================
-  // Stock Movements
-  // ============================================================================
+  // ==================== MOUVEMENTS DE STOCK ====================
 
-  async addStock(
-    productId: string,
-    data: StockMovementData
-  ): Promise<ApiResponse<StockMovementResponse>> {
-    return this.httpRequest<StockMovementResponse>(`/stock/add/${productId}`, {
-      method: 'POST',
-      body: JSON.stringify(data),
-    });
+  async addStock(productId: string, data: StockMovementData): Promise<{ product: unknown; movement: StockMovement; alert?: StockAlert }> {
+    const response = await apiClient.post<{ product: unknown; movement: StockMovement; alert?: StockAlert }>(
+      `/stock/add/${productId}`,
+      data
+    );
+    return response.data;
   }
 
-  async removeStock(
-    productId: string,
-    data: StockMovementData
-  ): Promise<ApiResponse<StockMovementResponse>> {
-    return this.httpRequest<StockMovementResponse>(
+  async removeStock(productId: string, data: StockMovementData): Promise<{ product: unknown; movement: StockMovement; alert?: StockAlert }> {
+    const response = await apiClient.post<{ product: unknown; movement: StockMovement; alert?: StockAlert }>(
       `/stock/remove/${productId}`,
-      {
-        method: 'POST',
-        body: JSON.stringify(data),
-      }
+      data
     );
+    return response.data;
   }
 
-  async adjustStock(
-    productId: string,
-    data: StockAdjustmentData
-  ): Promise<ApiResponse<StockMovementResponse>> {
-    return this.httpRequest<StockMovementResponse>(
+  async adjustStock(productId: string, data: StockAdjustmentData): Promise<{ product: unknown; movement: StockMovement; alert: StockAlert | null }> {
+    const response = await apiClient.put<{ product: unknown; movement: StockMovement; alert: StockAlert | null }>(
       `/stock/adjust/${productId}`,
-      {
-        method: 'PUT',
-        body: JSON.stringify(data),
-      }
+      data
     );
+    return response.data;
   }
 
-  // ============================================================================
-  // Stock History
-  // ============================================================================
+  // ==================== HISTORIQUE ====================
 
-  async getMovementHistory(
-    query?: StockHistoryQuery
-  ): Promise<ApiResponse<StockMovementListResponse>> {
-    const queryParams = query
-      ? new URLSearchParams(
-          Object.entries(query)
-            .filter(([, v]) => v !== undefined)
-            .map(([k, v]) => [k, String(v)])
-        ).toString()
-      : '';
-
-    return this.httpRequest<StockMovementListResponse>(
-      `/stock/history?${queryParams}`
-    );
+  async getMovementHistory(query?: StockHistoryQuery): Promise<StockHistoryResponse> {
+    const queryParams: Record<string, unknown> = {};
+    if (query) {
+      Object.entries(query).forEach(([key, value]) => {
+        if (value !== undefined && value !== null) {
+          queryParams[key] = value;
+        }
+      });
+    }
+    const response = await apiClient.get<StockHistoryResponse>('/stock/history', { params: queryParams });
+    return response.data;
   }
 
-  async getProductMovementHistory(
-    productId: string,
-    query?: Omit<StockHistoryQuery, 'productId'>
-  ): Promise<ApiResponse<StockMovementListResponse>> {
-    const queryParams = query
-      ? new URLSearchParams(
-          Object.entries(query)
-            .filter(([, v]) => v !== undefined)
-            .map(([k, v]) => [k, String(v)])
-        ).toString()
-      : '';
-
-    return this.httpRequest<StockMovementListResponse>(
-      `/stock/history/${productId}?${queryParams}`
-    );
+  async getProductHistory(productId: string, query?: Omit<StockHistoryQuery, 'productId'>): Promise<StockHistoryResponse> {
+    const queryParams: Record<string, unknown> = {};
+    if (query) {
+      Object.entries(query).forEach(([key, value]) => {
+        if (value !== undefined && value !== null) {
+          queryParams[key] = value;
+        }
+      });
+    }
+    const response = await apiClient.get<StockHistoryResponse>(`/stock/history/${productId}`, { params: queryParams });
+    return response.data;
   }
 
-  // ============================================================================
-  // Stock Alerts
-  // ============================================================================
+  // ==================== ALERTES ====================
 
-  async getStockAlerts(
-    query?: StockAlertQuery
-  ): Promise<ApiResponse<StockAlertListResponse>> {
-    const queryParams = query
-      ? new URLSearchParams(
-          Object.entries(query)
-            .filter(([, v]) => v !== undefined)
-            .map(([k, v]) => [k, String(v)])
-        ).toString()
-      : '';
-
-    return this.httpRequest<StockAlertListResponse>(
-      `/stock/alerts?${queryParams}`
-    );
+  async getStockAlerts(query?: StockAlertQuery): Promise<StockAlertResponse> {
+    const queryParams: Record<string, unknown> = {};
+    if (query) {
+      Object.entries(query).forEach(([key, value]) => {
+        if (value !== undefined && value !== null) {
+          queryParams[key] = value;
+        }
+      });
+    }
+    const response = await apiClient.get<StockAlertResponse>('/stock/alerts', { params: queryParams });
+    return response.data;
   }
 
-  async resolveAlert(
-    alertId: string
-  ): Promise<ApiResponse<StockAlertResponse>> {
-    return this.httpRequest<StockAlertResponse>(
-      `/stock/alerts/${alertId}/resolve`,
-      {
-        method: 'PUT',
-      }
-    );
+  async resolveAlert(alertId: string): Promise<StockAlert> {
+    const response = await apiClient.put<StockAlert>(`/stock/alerts/${alertId}/resolve`, {});
+    return response.data;
   }
 
-  async batchResolveAlerts(): Promise<ApiResponse<{ count: number }>> {
-    return this.httpRequest<{ count: number }>('/stock/alerts/batch-resolve', {
-      method: 'POST',
+  async batchResolveAlerts(): Promise<{ resolved: number }> {
+    const response = await apiClient.post<{ resolved: number }>('/stock/alerts/batch-resolve', {});
+    return response.data;
+  }
+
+  // ==================== CONFIGURATION ====================
+
+  async getAlertConfig(): Promise<StockAlertConfig> {
+    const response = await apiClient.get<StockAlertConfig>('/stock/alerts/config');
+    return response.data;
+  }
+
+  async updateAlertConfig(data: StockAlertConfigData): Promise<StockAlertConfig> {
+    const response = await apiClient.put<StockAlertConfig>('/stock/alerts/config', data);
+    return response.data;
+  }
+
+  // ==================== SUGGESTIONS & STATS ====================
+
+  async getRestockingSuggestions(): Promise<RestockingSuggestion[]> {
+    const response = await apiClient.get<RestockingSuggestion[]>('/stock/suggestions/restocking');
+    return response.data;
+  }
+
+  async getRollingInventory(category?: 'A' | 'B' | 'C', limit?: number): Promise<RollingInventoryResponse> {
+    const queryParams: Record<string, unknown> = {};
+    if (category) queryParams.category = category;
+    if (limit) queryParams.limit = limit;
+    const response = await apiClient.get<RollingInventoryResponse>('/stock/inventory/rolling', { params: queryParams });
+    return response.data;
+  }
+
+  async getCriticalStockView(): Promise<CriticalStockResponse> {
+    const response = await apiClient.get<CriticalStockResponse>('/stock/critical-view');
+    return response.data;
+  }
+
+  async getStockStats(): Promise<StockStats> {
+    const response = await apiClient.get<StockStats>('/stock/stats');
+    return response.data;
+  }
+
+  // ==================== DISPONIBILITÉ ====================
+
+  async checkAvailability(productId: string, quantity: number = 1): Promise<AvailabilityCheck> {
+    const response = await apiClient.get<AvailabilityCheck>(`/stock/availability/${productId}`, {
+      params: { quantity },
     });
+    return response.data;
   }
 
-  // ============================================================================
-  // Restocking Suggestions
-  // ============================================================================
-
-  async getRestockingSuggestions(): Promise<ApiResponse<any[]>> {
-    return this.httpRequest<any[]>('/stock/suggestions/restocking');
-  }
-
-  // ============================================================================
-  // Rolling Inventory
-  // ============================================================================
-
-  async getRollingInventoryList(
-    category?: 'A' | 'B' | 'C',
-    limit?: number
-  ): Promise<ApiResponse<any[]>> {
-    const queryParams = new URLSearchParams({
-      ...(category && { category }),
-      ...(limit && { limit: String(limit) }),
-    }).toString();
-    return this.httpRequest<any[]>(
-      `/stock/inventory/rolling${queryParams ? `?${queryParams}` : ''}`
-    );
-  }
-
-  // ============================================================================
-  // Critical Stock View
-  // ============================================================================
-
-  async getCriticalStockView(): Promise<ApiResponse<any[]>> {
-    return this.httpRequest<any[]>('/stock/critical-view');
-  }
-
-  // ============================================================================
-  // Alert Configuration (Manager)
-  // ============================================================================
-
-  async getAlertConfig(): Promise<ApiResponse<StockAlertConfigData>> {
-    return this.httpRequest<StockAlertConfigData>('/stock/alerts/config');
-  }
-
-  async updateAlertConfig(
-    data: StockAlertConfigData
-  ): Promise<ApiResponse<StockAlertConfigData>> {
-    return this.httpRequest<StockAlertConfigData>('/stock/alerts/config', {
-      method: 'PUT',
-      body: JSON.stringify(data),
-    });
-  }
-
-  // ============================================================================
-  // Stock Statistics
-  // ============================================================================
-
-  async getStockStats(): Promise<ApiResponse<StockStats>> {
-    return this.httpRequest<StockStats>('/stock/stats');
-  }
-
-  // ============================================================================
-  // Stock Availability Check
-  // ============================================================================
-
-  async checkStockAvailability(
-    productId: string,
-    quantity: number
-  ): Promise<ApiResponse<StockAvailability>> {
-    const params = quantity ? `?quantity=${quantity}` : '';
-    return this.httpRequest<StockAvailability>(
-      `/stock/availability/${productId}${params}`
-    );
-  }
-
-  async batchCheckStockAvailability(
-    checks: Array<{ productId: string; quantity: number }>
-  ): Promise<ApiResponse<BatchStockCheck>> {
-    return this.httpRequest<BatchStockCheck>('/stock/availability/batch', {
-      method: 'POST',
-      body: JSON.stringify({ checks }),
-    });
+  async batchCheckAvailability(checks: Array<{ productId: string; quantity: number }>): Promise<AvailabilityCheck[]> {
+    const response = await apiClient.post<AvailabilityCheck[]>('/stock/availability/batch', { checks });
+    return response.data;
   }
 }
 
-export const stockService = new StockService();
+export const stockService = StockService.getInstance();

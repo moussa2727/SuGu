@@ -6,8 +6,8 @@ import { Heart, ChevronLeft } from 'lucide-react';
 import { ProductGrid } from '@/src/components/products/ProductGrid';
 import { Button } from '@/src/components/ui/button';
 import { useFavorites } from '@/src/hooks/useFavorites';
-import { productsService } from '@/src/services/products.service';
-import { ProductResponse } from '@/src/types/products.types';
+import { productsService } from '@/src/services/product.service';
+import { ProductResponse } from '@/src/types/products';
 
 export default function FavoritesPage() {
   const router = useRouter();

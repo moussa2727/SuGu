@@ -2,12 +2,12 @@
 
 import { useState } from 'react';
 import { Building2, Globe, MapPin, Save } from 'lucide-react';
-import { Button } from '@/src/components/ui/button';
-import { Card } from '@/src/components/ui/card';
-import { Input } from '@/src/components/ui/input';
-import { Label } from '@/src/components/ui/label';
-import { Textarea } from '@/src/components/ui/textarea';
-import { cn } from '@/src/lib/utils';
+import { Button } from '@/components/ui/button';
+import { Card } from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Textarea } from '@/components/ui/textarea';
+import { cn } from '@/lib/utils';                          
 
 interface CompanyFormProps {
   company?: {
@@ -54,7 +54,7 @@ export function CompanyForm({
     siret: company?.siret || '',
   });
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
 
     if (!formData.companyName || formData.companyName.length < 2) {
@@ -85,6 +85,10 @@ export function CompanyForm({
     setFormData({ ...formData, companySlug: slug });
   };
 
+  const handleInputChange = (field: keyof typeof formData, value: string) => {
+    setFormData(prev => ({ ...prev, [field]: value }));
+  };
+
   return (
     <Card className={cn('border-gray-100', className)}>
       <form onSubmit={handleSubmit} className='p-6 space-y-6'>
@@ -101,9 +105,7 @@ export function CompanyForm({
             <Input
               id='companyName'
               value={formData.companyName}
-              onChange={e =>
-                setFormData({ ...formData, companyName: e.target.value })
-              }
+              onChange={(e) => handleInputChange('companyName', e.target.value)}
               placeholder='Ma Société'
               required
             />
@@ -114,9 +116,7 @@ export function CompanyForm({
               <Input
                 id='companySlug'
                 value={formData.companySlug}
-                onChange={e =>
-                  setFormData({ ...formData, companySlug: e.target.value })
-                }
+                onChange={(e) => handleInputChange('companySlug', e.target.value)}
                 placeholder='ma-societe'
               />
               <Button
@@ -136,9 +136,7 @@ export function CompanyForm({
           <Input
             id='logoUrl'
             value={formData.logoUrl}
-            onChange={e =>
-              setFormData({ ...formData, logoUrl: e.target.value })
-            }
+            onChange={(e) => handleInputChange('logoUrl', e.target.value)}
             placeholder='https://logo.png'
           />
         </div>
@@ -148,9 +146,7 @@ export function CompanyForm({
           <Textarea
             id='description'
             value={formData.description}
-            onChange={e =>
-              setFormData({ ...formData, description: e.target.value })
-            }
+            onChange={(e) => handleInputChange('description', e.target.value)}
             placeholder='Description de votre société...'
             rows={3}
           />
@@ -164,9 +160,7 @@ export function CompanyForm({
           <Input
             id='address'
             value={formData.address}
-            onChange={e =>
-              setFormData({ ...formData, address: e.target.value })
-            }
+            onChange={(e) => handleInputChange('address', e.target.value)}
             placeholder='123 Rue Example'
           />
         </div>
@@ -177,7 +171,7 @@ export function CompanyForm({
             <Input
               id='city'
               value={formData.city}
-              onChange={e => setFormData({ ...formData, city: e.target.value })}
+              onChange={(e) => handleInputChange('city', e.target.value)}
               placeholder='Casablanca'
             />
           </div>
@@ -186,9 +180,7 @@ export function CompanyForm({
             <Input
               id='country'
               value={formData.country}
-              onChange={e =>
-                setFormData({ ...formData, country: e.target.value })
-              }
+              onChange={(e) => handleInputChange('country', e.target.value)}
               placeholder='MA'
               maxLength={5}
             />
@@ -201,9 +193,7 @@ export function CompanyForm({
             <Input
               id='website'
               value={formData.website}
-              onChange={e =>
-                setFormData({ ...formData, website: e.target.value })
-              }
+              onChange={(e) => handleInputChange('website', e.target.value)}
               placeholder='https://masociete.ma'
             />
           </div>
@@ -212,9 +202,7 @@ export function CompanyForm({
             <Input
               id='siret'
               value={formData.siret}
-              onChange={e =>
-                setFormData({ ...formData, siret: e.target.value })
-              }
+              onChange={(e) => handleInputChange('siret', e.target.value)}
               placeholder='123456789'
               maxLength={20}
             />

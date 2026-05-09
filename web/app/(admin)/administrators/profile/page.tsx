@@ -7,56 +7,55 @@ import {
   Phone,
   Camera,
   Save,
-  Key,
-  Eye,
-  EyeOff,
   Shield,
-  CheckCircle,
   AlertCircle,
 } from 'lucide-react';
-import { Alert, AlertDescription } from '@/src/components/ui/alert';
-import { Badge } from '@/src/components/ui/badge';
-import { Button } from '@/src/components/ui/button';
+import { Alert, AlertDescription } from '@/components/ui/alert';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 import {
   Card,
   CardContent,
   CardDescription,
   CardHeader,
   CardTitle,
-} from '@/src/components/ui/card';
-import { Input } from '@/src/components/ui/input';
-import { Label } from '@/src/components/ui/label';
-import { useAuth } from '@/src/hooks/useAuth';
-import { useProfile } from '@/src/hooks/useProfile';
-import { useUsers } from '@/src/hooks/useUsers';
-import { updateProfileSchema } from '@/src/validators/users';
+} from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { useAuth } from '@/hooks/useAuth';
+import { useUsers } from '@/hooks/useUsers';
+import { updateProfileSchema } from '@/validators/user.validator';
 import { toast } from 'sonner';
+import { z } from 'zod';
+
+type UpdateProfileFormData = z.infer<typeof updateProfileSchema>;
+
+interface ProfileFormData extends UpdateProfileFormData {
+  email?: string;
+  confirmPassword?: string;
+}
 
 export default function ProfilePage() {
+  const { user, updateUser } = useAuth();
+  const { 
+    updateAdminProfile, 
+    isLoading: usersLoading, 
+    error: usersError,
+    clearError 
+  } = useUsers();
+
   const [isLoading, setIsLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [profileImage, setProfileImage] = useState<string | null>(null);
   const [imageFile, setImageFile] = useState<File | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
-  const { user } = useAuth();
-  const { uploadAvatar, isLoading: profileLoading } = useProfile();
-  const { updateAdminProfile } = useUsers();
-
-  const [profileData, setProfileData] = useState({
+  const [profileData, setProfileData] = useState<ProfileFormData>({
     firstName: '',
     lastName: '',
+    phone: '',
     email: '',
-    phone: '',
-    password: '',
-    confirmPassword: '',
-  });
-
-  const [errors, setErrors] = useState({
-    firstName: '',
-    lastName: '',
-    phone: '',
-    password: '',
     confirmPassword: '',
   });
 
@@ -65,43 +64,49 @@ export default function ProfilePage() {
       setProfileData({
         firstName: user.firstName || '',
         lastName: user.lastName || '',
-        email: user.email || '',
         phone: user.phone || '',
-        password: '',
+        email: user.email || '',
         confirmPassword: '',
       });
       setProfileImage(user.avatarUrl || null);
     }
   }, [user]);
 
-  const validateForm = () => {
-    const dataToValidate = {
-      firstName: profileData.firstName,
-      lastName: profileData.lastName,
-      phone: profileData.phone,
-      password: profileData.password || undefined,
-    };
-
-    const result = updateProfileSchema.safeParse(dataToValidate);
-
-    if (!result.success) {
-      const newErrors: any = {};
-      result.error.issues.forEach(issue => {
-        const path = issue.path[0] as string;
-        newErrors[path] = issue.message;
-      });
-      setErrors(newErrors);
+  const validateForm = (): boolean => {
+    try {
+      // Construire l'objet à valider avec seulement les champs du schéma
+      const dataToValidate: UpdateProfileFormData = {};
+      
+      if (profileData.firstName) dataToValidate.firstName = profileData.firstName;
+      if (profileData.lastName) dataToValidate.lastName = profileData.lastName;
+      if (profileData.phone) dataToValidate.phone = profileData.phone;
+      
+      updateProfileSchema.parse(dataToValidate);
+      
+      // Vérification manuelle de la confirmation du mot de passe
+      if (profileData.confirmPassword && profileData.confirmPassword !== profileData.confirmPassword) {
+        setFieldErrors(prev => ({
+          ...prev,
+          confirmPassword: 'Les mots de passe ne correspondent pas'
+        }));
+        return false;
+      }
+      
+      setFieldErrors({});
+      return true;
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        const errors: Record<string, string> = {};
+          error.issues.forEach((issue) => {
+            const path = issue.path[0] as string;
+            if (path) {
+              errors[path] = issue.message;
+            }
+          });
+        setFieldErrors(errors);
+      }
       return false;
     }
-
-    setErrors({
-      firstName: '',
-      lastName: '',
-      phone: '',
-      password: '',
-      confirmPassword: '',
-    });
-    return true;
   };
 
   const handleSaveProfile = async () => {
@@ -116,68 +121,86 @@ export default function ProfilePage() {
     }
 
     setIsLoading(true);
+    clearError();
+
     try {
-      // Upload image si nécessaire
-      if (imageFile) {
-        const uploadResult = await uploadAvatar(imageFile);
-        if (uploadResult.error) {
-          toast.error(uploadResult.error);
-          setIsLoading(false);
-          return;
-        }
+      // Préparer les données pour la mise à jour
+      const updateData: {
+        firstName?: string;
+        lastName?: string;
+        phone?: string;
+      } = {};
+
+      if (profileData.firstName && profileData.firstName !== user.firstName) {
+        updateData.firstName = profileData.firstName;
+      }
+      if (profileData.lastName && profileData.lastName !== user.lastName) {
+        updateData.lastName = profileData.lastName;
+      }
+      if (profileData.phone && profileData.phone !== user.phone) {
+        updateData.phone = profileData.phone;
       }
 
-      // Mise à jour du profil
-      const result = await updateAdminProfile({
-        firstName: profileData.firstName,
-        lastName: profileData.lastName,
-        phone: profileData.phone,
-        password: profileData.password || undefined,
-      });
-
-      if (result.error) {
-        toast.error(result.error);
+      // Si rien n'a changé
+      if (Object.keys(updateData).length === 0 && !imageFile) {
+        toast.info('Aucune modification à enregistrer');
+        setIsLoading(false);
         return;
       }
 
+      // Mise à jour du profil via le store
+      const result = await updateAdminProfile(updateData);
+
+      if (!result) {
+        toast.error(usersError || 'Erreur lors de la mise à jour');
+        setIsLoading(false);
+        return;
+      }
+
+      // Mettre à jour l'utilisateur localement
+      updateUser({
+        ...user,
+        firstName: updateData.firstName || user.firstName,
+        lastName: updateData.lastName || user.lastName,
+        phone: updateData.phone || user.phone,
+      });
+
       toast.success('Profil mis à jour avec succès');
 
-      // Réinitialiser les champs mot de passe
+      // Réinitialiser le champ de confirmation
       setProfileData(prev => ({
         ...prev,
-        password: '',
         confirmPassword: '',
       }));
-      setImageFile(null);
+      setFieldErrors({});
+      
+      if (imageFile) {
+        toast.info('La photo de profil sera mise à jour dans une version ultérieure');
+        setImageFile(null);
+      }
+      
     } catch (error) {
       console.error('Erreur lors de la mise à jour du profil:', error);
-      toast.error('Erreur lors de la mise à jour du profil');
+      toast.error(usersError || 'Erreur lors de la mise à jour du profil');
     } finally {
       setIsLoading(false);
     }
   };
 
-  const handleImageChange = async (
-    event: React.ChangeEvent<HTMLInputElement>
-  ) => {
+  const handleImageChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     if (file) {
-      // Validation du fichier
       if (file.size > 5 * 1024 * 1024) {
         toast.error("L'image ne doit pas dépasser 5MB");
         return;
       }
 
       if (!file.type.match(/image\/(jpeg|jpg|png|gif|webp)/)) {
-        toast.error(
-          "Format d'image non supporté. Utilisez JPG, PNG, GIF ou WEBP"
-        );
+        toast.error("Format d'image non supporté. Utilisez JPG, PNG, GIF ou WEBP");
         return;
       }
 
       setImageFile(file);
-
-      // Créer un preview immédiat
       const reader = new FileReader();
       reader.onload = e => {
         setProfileImage(e.target?.result as string);
@@ -187,8 +210,10 @@ export default function ProfilePage() {
   };
 
   const getInitials = () => {
-    return `${profileData.firstName.charAt(0)}${profileData.lastName.charAt(0)}`.toUpperCase();
+    return `${(profileData.firstName?.charAt(0) || 'U')}${(profileData.lastName?.charAt(0) || '')}`.toUpperCase();
   };
+
+  const isLoadingState = isLoading || usersLoading;
 
   return (
     <div className='min-h-screen p-4 md:p-6 lg:p-8'>
@@ -200,7 +225,7 @@ export default function ProfilePage() {
               Mon Profil
             </h1>
             <p className='text-gray-500 mt-1 text-sm md:text-base'>
-              Gérez vos informations personnelles et votre mot de passe
+              Gérez vos informations personnelles
             </p>
           </div>
           {user?.role === 'ADMIN' && (
@@ -211,9 +236,17 @@ export default function ProfilePage() {
           )}
         </div>
 
+        {/* Affichage des erreurs globales */}
+        {usersError && (
+          <Alert variant='destructive'>
+            <AlertCircle className='h-4 w-4' />
+            <AlertDescription>{usersError}</AlertDescription>
+          </Alert>
+        )}
+
         <div className='space-y-4 md:space-y-6'>
           {/* Photo de profil */}
-          <Card hoverable className='overflow-hidden'>
+          <Card className='overflow-hidden'>
             <CardHeader className='text-center pb-4'>
               <CardTitle className='text-lg'>Photo de profil</CardTitle>
               <CardDescription>
@@ -224,6 +257,7 @@ export default function ProfilePage() {
               <div className='relative group'>
                 <div className='relative w-32 h-32 md:w-40 md:h-40 rounded-full overflow-hidden bg-linear-to-br from-blue-500 to-purple-600 shadow-lg transition-all duration-300 group-hover:scale-105'>
                   {profileImage ? (
+                    // eslint-disable-next-line @next/next/no-img-element
                     <img
                       src={profileImage}
                       alt='Avatar'
@@ -247,7 +281,7 @@ export default function ProfilePage() {
                     accept='image/*'
                     className='hidden'
                     onChange={handleImageChange}
-                    disabled={profileLoading}
+                    disabled={isLoadingState}
                   />
                 </label>
               </div>
@@ -272,7 +306,7 @@ export default function ProfilePage() {
           {/* Formulaire */}
           <div className='space-y-4 md:space-y-6'>
             {/* Informations personnelles */}
-            <Card hoverable>
+            <Card>
               <CardHeader>
                 <CardTitle className='flex items-center gap-2 text-lg md:text-xl'>
                   <User className='h-5 w-5 text-blue-600' />
@@ -288,7 +322,7 @@ export default function ProfilePage() {
                     <Label htmlFor='firstName'>Prénom</Label>
                     <Input
                       id='firstName'
-                      value={profileData.firstName}
+                      value={profileData.firstName || ''}
                       onChange={e =>
                         setProfileData({
                           ...profileData,
@@ -297,8 +331,8 @@ export default function ProfilePage() {
                       }
                       placeholder='Votre prénom'
                       startIcon={<User className='h-4 w-4' />}
-                      error={!!errors.firstName}
-                      helperText={errors.firstName}
+                      error={!!fieldErrors.firstName}
+                      helperText={fieldErrors.firstName}
                       required
                     />
                   </div>
@@ -307,7 +341,7 @@ export default function ProfilePage() {
                     <Label htmlFor='lastName'>Nom</Label>
                     <Input
                       id='lastName'
-                      value={profileData.lastName}
+                      value={profileData.lastName || ''}
                       onChange={e =>
                         setProfileData({
                           ...profileData,
@@ -316,8 +350,8 @@ export default function ProfilePage() {
                       }
                       placeholder='Votre nom'
                       startIcon={<User className='h-4 w-4' />}
-                      error={!!errors.lastName}
-                      helperText={errors.lastName}
+                      error={!!fieldErrors.lastName}
+                      helperText={fieldErrors.lastName}
                       required
                     />
                   </div>
@@ -328,7 +362,7 @@ export default function ProfilePage() {
                   <Input
                     id='email'
                     type='email'
-                    value={profileData.email}
+                    value={profileData.email || ''}
                     disabled
                     startIcon={<Mail className='h-4 w-4' />}
                     className='bg-gray-50 cursor-not-allowed'
@@ -341,107 +375,16 @@ export default function ProfilePage() {
                   <Input
                     id='phone'
                     type='tel'
-                    value={profileData.phone}
+                    value={profileData.phone || ''}
                     onChange={e =>
                       setProfileData({ ...profileData, phone: e.target.value })
                     }
                     placeholder='+33 6 12 34 56 78'
                     startIcon={<Phone className='h-4 w-4' />}
-                    error={!!errors.phone}
-                    helperText={errors.phone || 'Format: +33 ou 06 ou 07'}
+                    error={!!fieldErrors.phone}
+                    helperText={fieldErrors.phone || 'Format: +33 ou 06 ou 07'}
                   />
                 </div>
-              </CardContent>
-            </Card>
-
-            {/* Changement de mot de passe */}
-            <Card hoverable>
-              <CardHeader>
-                <CardTitle className='flex items-center gap-2 text-lg md:text-xl'>
-                  <Key className='h-5 w-5 text-blue-600' />
-                  Sécurité
-                </CardTitle>
-                <CardDescription>
-                  Modifiez votre mot de passe (laissez vide pour ne pas changer)
-                </CardDescription>
-              </CardHeader>
-              <CardContent className='space-y-4'>
-                <div>
-                  <Label htmlFor='password'>Nouveau mot de passe</Label>
-                  <Input
-                    id='password'
-                    type={showPassword ? 'text' : 'password'}
-                    value={profileData.password}
-                    onChange={e =>
-                      setProfileData({
-                        ...profileData,
-                        password: e.target.value,
-                      })
-                    }
-                    placeholder='••••••••'
-                    startIcon={<Key className='h-4 w-4' />}
-                    endIcon={
-                      <button
-                        type='button'
-                        onClick={() => setShowPassword(!showPassword)}
-                        className='focus:outline-none'
-                      >
-                        {showPassword ? (
-                          <EyeOff className='h-4 w-4' />
-                        ) : (
-                          <Eye className='h-4 w-4' />
-                        )}
-                      </button>
-                    }
-                    error={!!errors.password}
-                    helperText={errors.password || 'Minimum 6 caractères'}
-                  />
-                </div>
-
-                <div>
-                  <Label htmlFor='confirmPassword'>
-                    Confirmer le mot de passe
-                  </Label>
-                  <Input
-                    id='confirmPassword'
-                    type={showConfirmPassword ? 'text' : 'password'}
-                    value={profileData.confirmPassword}
-                    onChange={e =>
-                      setProfileData({
-                        ...profileData,
-                        confirmPassword: e.target.value,
-                      })
-                    }
-                    placeholder='••••••••'
-                    startIcon={<CheckCircle className='h-4 w-4' />}
-                    endIcon={
-                      <button
-                        type='button'
-                        onClick={() =>
-                          setShowConfirmPassword(!showConfirmPassword)
-                        }
-                        className='focus:outline-none'
-                      >
-                        {showConfirmPassword ? (
-                          <EyeOff className='h-4 w-4' />
-                        ) : (
-                          <Eye className='h-4 w-4' />
-                        )}
-                      </button>
-                    }
-                    error={!!errors.confirmPassword}
-                    helperText={errors.confirmPassword}
-                  />
-                </div>
-
-                {profileData.password &&
-                  !errors.password &&
-                  !errors.confirmPassword && (
-                    <Alert variant='success' className='text-xs'>
-                      <CheckCircle className='h-3 w-3' />
-                      <AlertDescription>Mot de passe valide</AlertDescription>
-                    </Alert>
-                  )}
               </CardContent>
             </Card>
 
@@ -454,23 +397,17 @@ export default function ProfilePage() {
                     setProfileData({
                       firstName: user.firstName || '',
                       lastName: user.lastName || '',
-                      email: user.email || '',
                       phone: user.phone || '',
-                      password: '',
+                      email: user.email || '',
                       confirmPassword: '',
                     });
                     setProfileImage(user.avatarUrl || null);
                     setImageFile(null);
-                    setErrors({
-                      firstName: '',
-                      lastName: '',
-                      phone: '',
-                      password: '',
-                      confirmPassword: '',
-                    });
+                    setFieldErrors({});
+                    clearError();
                   }
                 }}
-                disabled={isLoading}
+                disabled={isLoadingState}
                 className='w-full sm:w-auto'
               >
                 Annuler
@@ -478,12 +415,20 @@ export default function ProfilePage() {
 
               <Button
                 onClick={handleSaveProfile}
-                loading={isLoading}
-                leftIcon={<Save className='h-4 w-4' />}
-                glow
+                disabled={isLoadingState}
                 className='w-full sm:w-auto'
               >
-                Enregistrer les modifications
+                {isLoadingState ? (
+                  <>
+                    <div className='h-4 w-4 mr-2 animate-spin rounded-full border-2 border-white border-t-transparent' />
+                    Enregistrement...
+                  </>
+                ) : (
+                  <>
+                    <Save className='h-4 w-4 mr-2' />
+                    Enregistrer les modifications
+                  </>
+                )}
               </Button>
             </div>
           </div>

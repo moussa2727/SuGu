@@ -2,22 +2,22 @@
 
 import { useState } from 'react';
 import Link from 'next/link';
-import { User, Mail, Phone, Lock, AlertCircle, FileText } from 'lucide-react';
-import { Alert, AlertDescription } from '@/src/components/ui/alert';
-import { Button } from '@/src/components/ui/button';
+import { User, Mail, Phone, Lock, AlertCircle } from 'lucide-react';
+import { Alert, AlertDescription } from '@/components/ui/alert';
+import { Button } from '@/components/ui/button';
 import {
   Card,
   CardContent,
   CardHeader,
   CardTitle,
   CardDescription,
-} from '@/src/components/ui/card';
-import { Checkbox } from '@/src/components/ui/checkbox';
-import { Input } from '@/src/components/ui/input';
-import { Label } from '@/src/components/ui/label';
-import { useAuth } from '@/src/hooks/useAuth';
-import { RegisterData } from '@/src/types/auth.types';
-import { registerSchema } from '@/src/validators';
+} from '@/components/ui/card';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { useAuth } from '@/hooks/useAuth';
+import { registerSchema, RegisterFormData } from '@/validators/auth.validator';
+import type { z } from 'zod';
 
 interface RegisterFormProps {
   onSuccess?: () => void;
@@ -26,7 +26,7 @@ interface RegisterFormProps {
 
 export function RegisterForm({ onSuccess, onError }: RegisterFormProps) {
   const { register, isLoading, error, clearError } = useAuth();
-  const [formData, setFormData] = useState<RegisterData>({
+  const [formData, setFormData] = useState<RegisterFormData>({
     firstName: '',
     lastName: '',
     email: '',
@@ -35,20 +35,17 @@ export function RegisterForm({ onSuccess, onError }: RegisterFormProps) {
     confirmPassword: '',
     acceptTerms: false,
   });
-
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
-  const handleChange = (field: keyof RegisterData, value: string | boolean) => {
-    setFormData(prev => ({
+  const handleChange = (field: keyof RegisterFormData, value: string | boolean) => {
+    setFormData((prev) => ({
       ...prev,
       [field]: value,
     }));
 
-    // Effacer l'erreur du champ lorsque l'utilisateur tape
     if (fieldErrors[field]) {
-      setFieldErrors(prev => ({ ...prev, [field]: '' }));
+      setFieldErrors((prev) => ({ ...prev, [field]: '' }));
     }
-    // Effacer l'erreur globale
     if (error) {
       clearError();
     }
@@ -58,36 +55,27 @@ export function RegisterForm({ onSuccess, onError }: RegisterFormProps) {
     e.preventDefault();
 
     try {
-      // Validation avec Zod
       const validation = registerSchema.safeParse(formData);
 
       if (!validation.success) {
-        console.log(
-          '[RegisterForm] Validation échouée:',
-          validation.error.issues
-        );
         const errors: Record<string, string> = {};
-        validation.error.issues.forEach(issue => {
-          const pathKey = String(issue.path[0]);
+        validation.error.issues.forEach((issue: z.ZodIssue) => {
+          const pathKey = issue.path[0]?.toString() || 'firstName';
           errors[pathKey] = issue.message;
         });
         setFieldErrors(errors);
         return;
       }
 
-      console.log('[RegisterForm] Validation réussie, appel register...');
       const result = await register(validation.data);
 
       if (result.error) {
-        console.log('[RegisterForm] Erreur register:', result.error);
         onError?.(result.error);
         return;
       }
 
-      console.log('[RegisterForm] Succès !');
       onSuccess?.();
     } catch (err) {
-      console.error('[RegisterForm] Exception:', err);
       const errorMessage =
         err instanceof Error ? err.message : "Erreur d'inscription";
       onError?.(errorMessage);
@@ -95,7 +83,7 @@ export function RegisterForm({ onSuccess, onError }: RegisterFormProps) {
   };
 
   return (
-    <Card className='w-full shadow-xl' animated>
+    <Card className='w-full shadow-xl'>
       <CardHeader className='space-y-1 text-center'>
         <CardTitle className='text-2xl font-bold tracking-tight'>
           Inscription
@@ -222,7 +210,7 @@ export function RegisterForm({ onSuccess, onError }: RegisterFormProps) {
             </div>
           </div>
 
-          <Button type='submit' loading={isLoading} fullWidth size='lg'>
+          <Button type='submit' disabled={isLoading} className='w-full' size='lg'>
             {isLoading ? 'Inscription en cours...' : "S'inscrire"}
           </Button>
 

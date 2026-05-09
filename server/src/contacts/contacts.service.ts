@@ -1,4 +1,4 @@
-// src/contacts/contacts.service.ts
+// contacts.service.ts
 import {
   Injectable,
   NotFoundException,
@@ -15,16 +15,25 @@ import {
 import { Contact, Prisma } from '@prisma/client';
 import { ConfigService } from '@nestjs/config';
 import { MailService } from '@/mail/mail.service';
+import { AppEventsService } from '@/common/events/app-events.service';
 
 @Injectable()
 export class ContactsService {
   private readonly logger = new Logger(ContactsService.name);
+  private readonly adminEmail: string;
 
   constructor(
     private contactsRepository: ContactsRepository,
     private configService: ConfigService,
     private mailService: MailService,
-  ) {}
+    private appEventsService: AppEventsService,
+  ) {
+    this.adminEmail = this.configService.get<string>('EMAIL_USER') || '';
+    
+    if (!this.adminEmail) {
+      this.logger.warn('EMAIL_USER non configuré dans les variables d\'environnement');
+    }
+  }
 
   async create(
     createContactDto: CreateContactDto,
@@ -92,7 +101,6 @@ export class ContactsService {
         isRead: false,
       });
 
-      // Confirmation à l'utilisateur via MailService
       await this.mailService.sendContactConfirmationEmail(
         contact.email,
         contact.firstName || '',
@@ -100,17 +108,25 @@ export class ContactsService {
         contact.message,
       );
 
-      // Notification à l'admin via MailService
-      await this.mailService.sendContactNotificationEmail(
-        this.configService.get<string>('EMAIL_USER') || '',
-        {
-          firstName: contact.firstName || '',
-          lastName: contact.lastName || '',
-          email: contact.email,
-          message: contact.message,
-          createdAt: contact.createdAt,
-        },
-      );
+      if (this.adminEmail) {
+        await this.mailService.sendContactNotificationEmail(
+          this.adminEmail,
+          {
+            firstName: contact.firstName || '',
+            lastName: contact.lastName || '',
+            email: contact.email,
+            message: contact.message,
+            createdAt: contact.createdAt,
+          },
+        );
+      }
+
+      const unreadCount = await this.getUnreadCount();
+      this.appEventsService.emitContacts({
+        type: 'contact:created',
+        contact: this.toResponseDto(contact),
+        unreadCount: unreadCount.count,
+      });
 
       this.logger.log('Message de contact créé');
 
@@ -161,13 +177,19 @@ export class ContactsService {
       isRead: true,
     });
 
-    // Send reply email via MailService
     await this.mailService.sendContactReplyEmail(
       contact.email,
       contact.firstName || '',
       contact.lastName || '',
       respondContactDto.response,
     );
+
+    this.appEventsService.emitContacts({
+      type: 'contact:responded',
+      contactId: id,
+      contact: this.toResponseDto(updatedContact),
+      repliedToEmail: contact.email,
+    });
 
     this.logger.log('Réponse envoyée pour le contact');
 
@@ -186,11 +208,26 @@ export class ContactsService {
       const updatedContact = await this.contactsRepository.update(id, {
         isRead,
       });
+      
+      const unreadCount = await this.getUnreadCount();
+      this.appEventsService.emitContacts({
+        type: 'contact:read',
+        contactId: id,
+        unreadCount: unreadCount.count,
+      });
+      
       this.logger.log(`Message marqué comme ${isRead ? 'lu' : 'non lu'}`);
       return this.toResponseDto(updatedContact);
     }
 
     const updatedContact = await this.contactsRepository.update(id, { isRead });
+
+    const unreadCount = await this.getUnreadCount();
+    this.appEventsService.emitContacts({
+      type: 'contact:read',
+      contactId: id,
+      unreadCount: unreadCount.count,
+    });
 
     this.logger.log(`Message marqué comme ${isRead ? 'lu' : 'non lu'}`);
 
@@ -199,6 +236,12 @@ export class ContactsService {
 
   async markAllAsRead(): Promise<{ count: number }> {
     const count = await this.contactsRepository.markAllAsRead();
+    
+    this.appEventsService.emitContacts({
+      type: 'contacts:all_read',
+      count: count,
+    });
+    
     this.logger.log('Tous les messages marqués comme lus');
     return { count };
   }
@@ -215,6 +258,14 @@ export class ContactsService {
     } else {
       await this.contactsRepository.softDelete(id);
     }
+
+    const unreadCount = await this.getUnreadCount();
+    this.appEventsService.emitContacts({
+      type: 'contact:deleted',
+      contactId: id,
+      permanent: permanent,
+      unreadCount: unreadCount.count,
+    });
 
     this.logger.log(`Contact supprimé (permanent: ${permanent})`);
   }
@@ -336,7 +387,7 @@ export class ContactsService {
     const pending = total - responded;
     const responseRate = total > 0 ? Math.round((responded / total) * 100) : 0;
 
-    return {
+    const statistics = {
       total,
       unread,
       responded,
@@ -346,14 +397,19 @@ export class ContactsService {
       thisWeek,
       thisMonth,
     };
+
+    this.appEventsService.emitContacts({
+      type: 'contacts:statistics_updated',
+      statistics: statistics,
+    });
+
+    return statistics;
   }
 
   async getUnreadCount(): Promise<{ count: number }> {
     const unreadContacts = await this.contactsRepository.findUnread();
     return { count: unreadContacts.length };
   }
-
-  // ==================== PRIVÉ ====================
 
   private toResponseDto(contact: Contact): ContactResponseDto {
     return {

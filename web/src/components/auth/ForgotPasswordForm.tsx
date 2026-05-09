@@ -3,19 +3,19 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { Mail, AlertCircle, CheckCircle2, ArrowLeft } from 'lucide-react';
-import { Alert, AlertDescription } from '@/src/components/ui/alert';
-import { Button } from '@/src/components/ui/button';
+import { Alert, AlertDescription } from '@/components/ui/alert';
+import { Button } from '@/components/ui/button';
 import {
   Card,
   CardContent,
   CardHeader,
   CardTitle,
   CardDescription,
-} from '@/src/components/ui/card';
-import { Input } from '@/src/components/ui/input';
-import { useAuth } from '@/src/hooks/useAuth';
-import { ForgotPasswordData } from '@/src/types/auth.types';
-import { forgotPasswordSchema } from '@/src/validators';
+} from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
+import { useAuth } from '@/hooks/useAuth';
+import { forgotPasswordSchema, ForgotPasswordFormData } from '@/validators/auth.validator';
+import type { z } from 'zod';
 
 interface ForgotPasswordFormProps {
   onSuccess?: () => void;
@@ -27,21 +27,20 @@ export function ForgotPasswordForm({
   onError,
 }: ForgotPasswordFormProps) {
   const { forgotPassword, isLoading, error, clearError } = useAuth();
-  const [formData, setFormData] = useState<ForgotPasswordData>({
+  const [formData, setFormData] = useState<ForgotPasswordFormData>({
     email: '',
   });
-
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [isSubmitted, setIsSubmitted] = useState(false);
 
-  const handleChange = (field: keyof ForgotPasswordData, value: string) => {
-    setFormData(prev => ({
+  const handleChange = (field: keyof ForgotPasswordFormData, value: string) => {
+    setFormData((prev) => ({
       ...prev,
       [field]: value,
     }));
 
     if (fieldErrors[field]) {
-      setFieldErrors(prev => ({ ...prev, [field]: '' }));
+      setFieldErrors((prev) => ({ ...prev, [field]: '' }));
     }
     if (error) {
       clearError();
@@ -56,8 +55,8 @@ export function ForgotPasswordForm({
 
       if (!validation.success) {
         const errors: Record<string, string> = {};
-        validation.error.issues.forEach(issue => {
-          const pathKey = String(issue.path[0]);
+        validation.error.issues.forEach((issue: z.ZodIssue) => {
+          const pathKey = issue.path[0]?.toString() || 'email';
           errors[pathKey] = issue.message;
         });
         setFieldErrors(errors);
@@ -82,7 +81,7 @@ export function ForgotPasswordForm({
 
   if (isSubmitted) {
     return (
-      <Card className='w-full shadow-xl' animated>
+      <Card className='w-full shadow-xl'>
         <CardContent className='pt-6'>
           <div className='text-center'>
             <div className='mb-4'>
@@ -98,7 +97,7 @@ export function ForgotPasswordForm({
               notre base de données, vous recevrez un email avec les
               instructions pour réinitialiser votre mot de passe.
             </p>
-            <Button asChild fullWidth>
+            <Button asChild className='w-full'>
               <Link href='/auth/connexion'>
                 <ArrowLeft className='mr-2 h-4 w-4' />
                 Retour à la connexion
@@ -111,7 +110,7 @@ export function ForgotPasswordForm({
   }
 
   return (
-    <Card className='w-full shadow-xl' animated>
+    <Card className='w-full shadow-xl'>
       <CardHeader className='space-y-1 text-center'>
         <CardTitle className='text-2xl font-bold tracking-tight'>
           Mot de passe oublié
@@ -142,7 +141,7 @@ export function ForgotPasswordForm({
             required
           />
 
-          <Button type='submit' loading={isLoading} fullWidth size='lg'>
+          <Button type='submit' disabled={isLoading} className='w-full' size='lg'>
             {isLoading
               ? 'Envoi en cours...'
               : 'Envoyer le lien de réinitialisation'}

@@ -1,3 +1,4 @@
+// queue.module.ts
 import { BullModule } from '@nestjs/bull';
 import { Module, Global } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -6,9 +7,10 @@ import { QueueController } from './queue.controller';
 import { EmailProcessor } from './processors/email.processor';
 import { CommonModule } from '@/common/common.module';
 import { CloudinaryModule } from '@/common/cloudinary/cloudinary.module';
-
 import { RedisConfig } from '@/config/redis.config';
 import { NotificationProcessor } from './processors/notification.processor';
+import { InvoiceProcessor } from './processors/invoice.processor';
+import { InvoiceModule } from '@/common/invoice/invoice.module'; // ✅ AJOUTER
 
 // Configuration BullMQ
 const BULL_QUEUE_ATTEMPTS = 5;
@@ -60,17 +62,19 @@ const BULL_MAX_STALLED_COUNT = 1;
       { name: 'reviews' },
       { name: 'backup' },
       { name: 'report' },
-      { name: 'dlq' }, // Dead Letter Queue
-      { name: 'critical' }, // High priority real-time
+      { name: 'dlq' },
+      { name: 'critical' },
     ),
     CommonModule,
     CloudinaryModule,
+    InvoiceModule,
   ],
   providers: [
     QueueService,
     QueueController,
     EmailProcessor,
     NotificationProcessor,
+    InvoiceProcessor,
   ],
   exports: [QueueService, BullModule],
 })

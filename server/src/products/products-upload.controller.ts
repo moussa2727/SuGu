@@ -103,7 +103,7 @@ export class ProductsUploadController {
     const shouldBePrimary = isPrimary === 'true' || isFirstImage;
 
     const result = await this.cloudinaryService.uploadFile(file, {
-      folder: 'uploads/SuGu/products',
+      subFolder: 'products/${productId}',
       transformations: [
         { width: 800, height: 800, crop: 'fill' },
         { quality: 'auto' },

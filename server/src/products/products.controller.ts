@@ -23,6 +23,7 @@ import {
   ApiResponse,
   ApiTags,
   ApiQuery,
+  ApiHeader,
 } from '@nestjs/swagger';
 import { JwtAuthGuard } from '@/common/guards/jwt-auth.guard';
 import { RolesGuard } from '@/common/guards/roles.guard';
@@ -45,28 +46,34 @@ import {
 } from './dto/product-response.dto';
 import { StockMovementDto } from './dto/stock-movement.dto';
 import { PriceUpdateDto } from './dto/price-update.dto';
+import { IdempotencyService } from '@/common/services/idempotency.service';
+import { IdempotencyKey } from '@/common/decorators/idempotency.decorator';
 
 @ApiTags('Products')
 @Controller('products')
 @UseGuards(JwtAuthGuard, RolesGuard)
 @ApiBearerAuth()
 export class ProductsController {
-  constructor(private readonly productsService: ProductsService) {}
+  constructor(
+    private readonly productsService: ProductsService,
+    private readonly idempotencyService: IdempotencyService,
+
+  ) {}
 
   // ==================== MANAGER: create / modify / delete ====================
 
   @Post()
   @Roles(UserRole.MANAGER)
-  @ApiOperation({ summary: 'Créer un nouveau produit (manager uniquement)' })
-  @ApiResponse({ status: 201, type: ProductResponseDto })
+  @ApiHeader({ name: 'idempotency-key', required: true })
   async create(
     @Body() createProductDto: CreateProductDto,
     @Request() req: { user: CurrentUser },
+    @IdempotencyKey() idempotencyKey: string,
   ): Promise<ProductResponseDto> {
-    return this.productsService.create(
-      createProductDto,
-      req.user.id,
-      req.user.role,
+    return this.idempotencyService.execute(
+      `create-product:${req.user.id}`,
+      idempotencyKey,
+      () => this.productsService.create(createProductDto, req.user.id, req.user.role),
     );
   }
 
@@ -249,38 +256,33 @@ export class ProductsController {
 
   @Post(':id/stock/manual')
   @Roles(UserRole.MANAGER)
-  @ApiOperation({ summary: 'Mise à jour manuelle du stock (ADD/REMOVE)' })
-  @ApiResponse({ status: 200, type: ProductResponseDto })
+  @ApiHeader({ name: 'idempotency-key', required: true })
   async updateStockManual(
     @Param('id') id: string,
     @Body() data: StockMovementDto,
     @Request() req: { user: CurrentUser },
+    @IdempotencyKey() idempotencyKey: string,
   ): Promise<ProductResponseDto> {
-    return this.productsService.updateStockManual(
-      id,
-      data.quantity,
-      data.type,
-      req.user.id,
-      data.reason,
-      data.reference,
+    return this.idempotencyService.execute(
+      `stock-movement:${id}:${data.type}:${data.quantity}`,
+      idempotencyKey,
+      () => this.productsService.updateStockManual(id, data.quantity, data.type, req.user.id, data.reason, data.reference),
     );
   }
 
-  @Post(':id/price')
+   @Post(':id/price')
   @Roles(UserRole.MANAGER)
-  @ApiOperation({ summary: 'Mettre à jour le prix avec historique' })
-  @ApiResponse({ status: 200, type: ProductResponseDto })
+  @ApiHeader({ name: 'idempotency-key', required: true })
   async updatePrice(
     @Param('id') id: string,
     @Body() data: PriceUpdateDto,
     @Request() req: { user: CurrentUser },
+    @IdempotencyKey() idempotencyKey: string,
   ): Promise<ProductResponseDto> {
-    return this.productsService.updatePrice(
-      id,
-      data.price,
-      data.discountPrice ?? null,
-      req.user.id,
-      data.reason,
+    return this.idempotencyService.execute(
+      `price-update:${id}:${data.price}`,
+      idempotencyKey,
+      () => this.productsService.updatePrice(id, data.price, data.discountPrice ?? null, req.user.id, data.reason),
     );
   }
 
@@ -305,21 +307,21 @@ export class ProductsController {
    * service used the param as a userId. Route now uses :managerProfileId and
    * the service accepts a managerProfileId directly.
    */
-  @Post('admin/deactivate-manager-products/:managerProfileId')
+ @Post('admin/deactivate-manager-products/:managerProfileId')
   @Roles(UserRole.ADMIN)
-  @ApiOperation({
-    summary: "Désactiver tous les produits d'un manager (par managerProfileId)",
-  })
-  @ApiResponse({ status: 200, type: ManagerDeactivationResultDto })
+  @ApiHeader({ name: 'idempotency-key', required: true })
   async deactivateManagerProducts(
     @Param('managerProfileId') managerProfileId: string,
     @Request() req: { user: CurrentUser },
+    @IdempotencyKey() idempotencyKey: string,
   ): Promise<ManagerDeactivationResultDto> {
-    return this.productsService.deactivateManagerProducts(
-      managerProfileId,
-      req.user.id,
+    return this.idempotencyService.execute(
+      `deactivate-manager-products:${managerProfileId}`,
+      idempotencyKey,
+      () => this.productsService.deactivateManagerProducts(managerProfileId, req.user.id),
     );
   }
+
 
   @Get('admin/low-stock-alerts')
   @Roles(UserRole.ADMIN)

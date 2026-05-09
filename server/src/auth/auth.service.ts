@@ -29,10 +29,10 @@ import { PrismaService } from '@/database/prisma.service';
 
 // Types
 import { CurrentUser } from '@/interfaces/current-user.interface';
-import { AuthConstants } from '@/common/constants/auth.constants';
 
 // DTOs
 import { RegisterDto } from './dto';
+import { AuthConstants } from '@/common/constants/auth.constants';
 
 interface LoginResponse {
   access_token: string;
@@ -56,6 +56,7 @@ interface LoginResponse {
     loginCount: number;
     createdAt: Date;
     updatedAt: Date;
+    managerProfileId?: string;
   };
 }
 
@@ -100,25 +101,30 @@ export class AuthService {
   }
 
   /**
-   * Génère les tokens JWT (access + refresh)
+   * Génère les tokens JWT (access + refresh) avec managerProfileId si nécessaire
    */
   private async generateTokens(
     userId: string,
     email: string,
     role: string,
+    managerProfileId?: string,
   ): Promise<TokenResult> {
-    const payload = { sub: userId, email, role };
+    const payload: any = { sub: userId, email, role };
+    
+    // ✅ Ajouter managerProfileId au payload si c'est un manager
+    if (managerProfileId) {
+      payload.managerProfileId = managerProfileId;
+    }
 
     const jwtSecret = this.configService.get<string>('JWT_SECRET');
-    const jwtRefreshSecret =
-      this.configService.get<string>('JWT_REFRESH_SECRET');
+    const jwtRefreshSecret = this.configService.get<string>('JWT_REFRESH_SECRET');
 
     if (!jwtSecret || !jwtRefreshSecret) {
       this.logger.error('JWT secrets non configurés');
       throw new Error('Configuration JWT manquante');
     }
 
-    const session_id = `sess_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
+    const session_id = `sess_${crypto.randomUUID()}`;
 
     const [access_token, refresh_token] = await Promise.all([
       this.jwtService.signAsync(payload, {
@@ -197,7 +203,17 @@ export class AuthService {
     rememberMe: boolean = false,
     request?: { ip?: string; userAgent?: string },
   ): Promise<LoginResponse> {
-    const tokens = await this.generateTokens(user.id, user.email, user.role);
+    // ✅ Récupérer le managerProfileId si l'utilisateur est MANAGER
+    let managerProfileId: string | undefined = undefined;
+    if (user.role === UserRole.MANAGER) {
+      const managerProfile = await this.prisma.managerProfile.findUnique({
+        where: { userId: user.id },
+        select: { id: true },
+      });
+      managerProfileId = managerProfile?.id;
+    }
+
+    const tokens = await this.generateTokens(user.id, user.email, user.role, managerProfileId);
 
     const expiresAt = new Date(
       Date.now() +
@@ -273,6 +289,7 @@ export class AuthService {
         loginCount: updatedUser.loginCount,
         createdAt: updatedUser.createdAt,
         updatedAt: updatedUser.updatedAt,
+        managerProfileId: managerProfileId,
       },
     };
   }
@@ -358,7 +375,17 @@ export class AuthService {
     const user = await this.usersRepository.findById(userId);
     if (!user) throw new UnauthorizedException('Utilisateur non trouvé');
 
-    const tokens = await this.generateTokens(userId, user.email, user.role);
+    // ✅ Récupérer le managerProfileId si l'utilisateur est MANAGER
+    let managerProfileId: string | undefined = undefined;
+    if (user.role === UserRole.MANAGER) {
+      const managerProfile = await this.prisma.managerProfile.findUnique({
+        where: { userId: user.id },
+        select: { id: true },
+      });
+      managerProfileId = managerProfile?.id;
+    }
+
+    const tokens = await this.generateTokens(userId, user.email, user.role, managerProfileId);
     const rememberMe = tokenDoc.rememberMe;
 
     const expiresAt = new Date(
@@ -442,7 +469,6 @@ export class AuthService {
   async logoutAll(
     adminUserId: string,
   ): Promise<{ message: string; sessionsTerminated: number }> {
-    // Vérifier si la fonctionnalité est activée via .env
     const isLogoutAllEnabled =
       this.configService.get<string>('LOGOUT_ALL_ENABLED') !== 'false';
 
@@ -452,13 +478,11 @@ export class AuthService {
       );
     }
 
-    // Récupérer l'admin
     const admin = await this.usersRepository.findById(adminUserId);
     if (!admin || admin.role !== UserRole.ADMIN) {
       throw new ForbiddenException('Action réservée aux administrateurs');
     }
 
-    // Récupérer tous les autres utilisateurs (EXCLURE les autres admins)
     const otherUsers = await this.prisma.user.findMany({
       where: {
         id: { not: adminUserId },
@@ -477,7 +501,6 @@ export class AuthService {
       };
     }
 
-    // 1. Désactiver tous les refresh tokens
     await this.prisma.refreshToken.updateMany({
       where: {
         userId: { in: userIds },
@@ -490,7 +513,6 @@ export class AuthService {
       },
     });
 
-    // 2. Désactiver toutes les sessions
     const sessionsCount = await this.prisma.session.updateMany({
       where: {
         userId: { in: userIds },
@@ -503,7 +525,6 @@ export class AuthService {
       },
     });
 
-    // 3. Définir logoutUntil à 24h
     const logoutUntilDate = new Date();
     logoutUntilDate.setHours(logoutUntilDate.getHours() + 24);
 
@@ -512,7 +533,6 @@ export class AuthService {
       data: { logoutUntil: logoutUntilDate },
     });
 
-    // 4. Invalider les caches Redis
     for (const userId of userIds) {
       await this.redisSessionService.invalidateAllUserSessions(
         userId,
@@ -573,9 +593,7 @@ export class AuthService {
     }
 
     const hashedPassword = await bcrypt.hash(newPassword, 12);
-    await this.usersRepository.update(resetToken.userId, {
-      password: hashedPassword,
-    });
+    await this.usersRepository.updatePassword(resetToken.userId, hashedPassword);
     await this.resetTokenRepository.markAsUsed(resetToken.id);
 
     const user = await this.usersRepository.findById(resetToken.userId);

@@ -1,3 +1,4 @@
+
 export const SessionConstants = {
   // Durées
   ACCESS_TOKEN_EXPIRY: 15 * 60 * 1000, // 15 minutes

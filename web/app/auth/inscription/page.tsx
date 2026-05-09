@@ -1,7 +1,7 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
-import { RegisterForm } from '@/src/components/auth/RegisterForm';
+import { RegisterForm } from '@/components/auth/RegisterForm';
 
 export default function Inscription() {
   const router = useRouter();

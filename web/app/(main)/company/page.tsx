@@ -1,60 +1,83 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { useRouter } from 'next/navigation';
-import { Building2 } from 'lucide-react';
-import { AlertCircle } from 'lucide-react';
-import { CompanyForm } from '@/src/components/company/CompanyForm';
-import { Alert, AlertDescription } from '@/src/components/ui/alert';
-import { Button } from '@/src/components/ui/button';
-import { useCompany } from '@/src/hooks/useCompany';
-import { useAuthStoreHook } from '@/src/stores/authStore';
+import { useRouter, usePathname } from 'next/navigation'; // Ajoutez usePathname
+import { Building2, AlertCircle } from 'lucide-react';
+import { CompanyForm } from '@/components/company/CompanyForm';
+import { Alert, AlertDescription } from '@/components/ui/alert';
+import { Button } from '@/components/ui/button';
+import { useCompany } from '@/hooks/useCompany';
+import { useAuth } from '@/hooks/useAuth';
 
 export default function CompanyPage() {
   const router = useRouter();
-  const { user } = useAuthStoreHook();
-  const { fetchMyCompany, createCompany, isLoading, error, clearError } =
-    useCompany();
+  const pathname = usePathname(); // Pour debug
+  const { user, isLoading: authLoading } = useAuth();
+  const { 
+    myCompany, 
+    createMyCompany,
+    isLoading: companyLoading, 
+    error, 
+    clearError,
+    fetchMyCompany // Ajoutez cette méthode
+  } = useCompany();
 
   const [company, setCompany] = useState<any>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [checked, setChecked] = useState(false);
 
   useEffect(() => {
-    if (!user) {
+    // Debug : log pour voir ce qui se passe
+    console.log('User role:', user?.role);
+    console.log('Current path:', pathname);
+    
+    if (!authLoading && !user) {
       router.push('/auth/connexion');
       return;
     }
 
-    if (user.role !== 'MANAGER') {
+    if (!authLoading && user && user.role !== 'MANAGER') {
+      // Seul cas où on redirige hors de /company
       router.push('/');
       return;
     }
 
-    const fetchCompanyData = async () => {
-      const companyRes = await fetchMyCompany();
-      if (companyRes.data) {
-        setCompany(companyRes.data);
-      }
-    };
-
-    fetchCompanyData();
-  }, [user, router, fetchMyCompany]);
+    // Si c'est un manager, on charge sa société
+    if (user?.role === 'MANAGER' && !checked) {
+      const loadCompany = async () => {
+        const companyData = await fetchMyCompany();
+        if (companyData) {
+          setCompany(companyData);
+        }
+        setChecked(true);
+      };
+      loadCompany();
+    }
+  }, [user, authLoading, router, pathname, fetchMyCompany, checked]);
 
   const handleCreateCompany = async (data: any) => {
     setIsSubmitting(true);
     clearError();
 
-    const result = await createCompany(data);
+    const result = await createMyCompany(data);
 
     setIsSubmitting(false);
 
-    if (result.error) {
-      console.error('Error creating company:', result.error);
-      alert(result.error);
-    } else {
-      setCompany(result.data);
+    if (result) {
+      setCompany(result);
+      // Optionnel : rediriger si vous voulez
+      // router.push('/manager/analytics');
     }
   };
+
+  // Attendre le chargement de l'auth
+  if (authLoading || !checked) {
+    return (
+      <div className='min-h-screen bg-gray-50 flex items-center justify-center'>
+        <div className='animate-pulse'>Chargement...</div>
+      </div>
+    );
+  }
 
   if (!user) {
     return null;
@@ -79,7 +102,6 @@ export default function CompanyPage() {
   return (
     <div className='min-h-screen bg-gray-50'>
       <div className='max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-8'>
-        {/* Header */}
         <div className='mb-8'>
           <h1 className='text-2xl font-bold text-gray-900'>Ma société</h1>
           <p className='text-sm text-gray-500'>
@@ -87,7 +109,6 @@ export default function CompanyPage() {
           </p>
         </div>
 
-        {/* Error Alert */}
         {error && (
           <Alert variant='destructive' className='mb-6'>
             <AlertCircle className='h-4 w-4' />
@@ -95,14 +116,17 @@ export default function CompanyPage() {
           </Alert>
         )}
 
-        {/* No Company - Create Form */}
-        {!company && !isLoading ? (
+        {!company && !companyLoading && (
           <CompanyForm onSubmit={handleCreateCompany} loading={isSubmitting} />
-        ) : isLoading && !company ? (
+        )}
+        
+        {companyLoading && !company && (
           <div className='animate-pulse space-y-4'>
             <div className='h-64 bg-gray-200 rounded-xl' />
           </div>
-        ) : (
+        )}
+
+        {company && (
           <div className='text-center py-16'>
             <Building2 className='h-16 w-16 mx-auto text-gray-300 mb-4' />
             <h2 className='text-xl font-semibold text-gray-900 mb-2'>
@@ -111,6 +135,9 @@ export default function CompanyPage() {
             <p className='text-gray-500 mb-4'>
               Votre société {company.companyName} est déjà enregistrée.
             </p>
+            <Button onClick={() => router.push('/manager/analytics')}>
+              Accéder au tableau de bord
+            </Button>
           </div>
         )}
       </div>

@@ -4,6 +4,7 @@ import { ValidationPipe, VersioningType, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { IoAdapter } from '@nestjs/platform-socket.io';
 import { Reflector } from '@nestjs/core';
+import './tracing';
 
 import helmet from 'helmet';
 import compression from 'compression';
@@ -11,11 +12,12 @@ import cookieParser from 'cookie-parser';
 import { json, urlencoded } from 'express';
 
 import { AppModule } from './app.module';
+import { QueueService } from './queue/queue.service';
 
 async function bootstrap() {
   const logger = new Logger('Bootstrap');
 
-  // ── 1. Create application ────────────────────────────────────────────────
+  // ──  Create application ────────────────────────────────────────────────
 
   const app = await NestFactory.create<NestExpressApplication>(AppModule, {
     bufferLogs: false,
@@ -23,22 +25,22 @@ async function bootstrap() {
 
   const config = app.get(ConfigService);
 
-  // ── 2. Trust proxy ───────────────────────────────────────────────────────
+  // ──  Trust proxy ───────────────────────────────────────────────────────
   // Required behind reverse proxies so rate-limiting and logging use
   // the real client IP, not the proxy IP.
   app.set('trust proxy', 1);
 
-  // ── 3. Body size limits ──────────────────────────────────────────────────
+  // ──  Body size limits ──────────────────────────────────────────────────
   // Multipart (images) is handled by multer and bypasses these limits.
   app.use(json({ limit: '2mb' }));
   app.use(urlencoded({ extended: true, limit: '5mb' }));
 
-  // ── 4. Cookie-parser ─────────────────────────────────────────────────────
+  // ──  Cookie-parser ─────────────────────────────────────────────────────
   // Signed cookies use COOKIE_SECRET so tampering is detectable server-side.
   const cookieSecret = config.getOrThrow<string>('COOKIE_SECRET');
   app.use(cookieParser(cookieSecret));
 
-  // ── 5. Compression ───────────────────────────────────────────────────────
+  // ── Compression ───────────────────────────────────────────────────────
   // Compress all text responses (JSON, HTML, Swagger). Skip already-
   // compressed binary content (images, uploads).
   app.use(
@@ -56,7 +58,7 @@ async function bootstrap() {
     }),
   );
 
-  // ── 6. Helmet — security headers ─────────────────────────────────────────
+  // ── Helmet — security headers ─────────────────────────────────────────
 
   const isProd = config.get<string>('NODE_ENV') === 'production';
 
@@ -89,7 +91,7 @@ async function bootstrap() {
     }),
   );
 
-  // ── 7. CORS — STRICT: FRONTEND_URL only ──────────────────────────────────
+  // ── CORS — STRICT: FRONTEND_URL only ──────────────────────────────────
   //
   // Only the front-end origin may make cross-origin requests to this API.
   // Cloudinary and Google SMTP are server→external calls and have zero
@@ -119,8 +121,10 @@ async function bootstrap() {
     allowedHeaders: [
       'Content-Type',
       'Authorization',
-      'x-session-id', // anonymous cart session header
+      'x-session-id',
       'x-request-id',
+      'idempotency-key',
+      'x-idempotency-key', 
     ],
     exposedHeaders: ['x-request-id', 'x-ratelimit-remaining'],
     credentials: true, // required for httpOnly cookie auth
@@ -134,10 +138,10 @@ async function bootstrap() {
     },
   });
 
-  // ── 8. WebSocket adapter ─────────────────────────────────────────────────
+  // ──  WebSocket adapter ─────────────────────────────────────────────────
   app.useWebSocketAdapter(new IoAdapter(app));
 
-  // ── 9. Global validation pipe ─────────────────────────────────────────────
+  // ──  Global validation pipe ─────────────────────────────────────────────
   // whitelist         → strips properties not declared in the DTO class
   // forbidNonWhitelisted → throws 400 instead of silently stripping
   // transform         → auto-cast query strings to correct types (@Type)
@@ -152,7 +156,7 @@ async function bootstrap() {
     }),
   );
 
-  // ── 10. Global rate-limiting guard ────────────────────────────────────────
+  // ──  Global rate-limiting guard ────────────────────────────────────────
   // ThrottlerModule is configured in AppModule.
   // This wires the global guard so every route is protected by default.
   // Individual controllers can override with @Throttle() / @SkipThrottle().
@@ -163,20 +167,27 @@ async function bootstrap() {
   //   { provide: APP_GUARD, useClass: ThrottlerGuard }
   void reflector; // referenced to avoid unused-var lint warning
 
-  // ── 11. API versioning ───────────────────────────────────────────────────
+  // ──  API versioning ───────────────────────────────────────────────────
   app.enableVersioning({ type: VersioningType.URI });
 
-  // ── 12. Global prefix ────────────────────────────────────────────────────
+  // ──  Global prefix ────────────────────────────────────────────────────
   app.setGlobalPrefix('api/v2/', {
     exclude: ['/', '/health', '/api/docs', '/docs'],
   });
 
-  // ── 14. Graceful shutdown ─────────────────────────────────────────────────
+  // ──  Graceful shutdown ─────────────────────────────────────────────────
   // NestJS will call onModuleDestroy() on all providers before exiting,
   // giving Prisma, Redis and in-flight requests time to finish.
-  app.enableShutdownHooks();
-
-  // ── 15. Listen ───────────────────────────────────────────────────────────
+   // Attendre la fin des jobs avant shutdown
+   app.enableShutdownHooks();
+  
+   // Pour BullMQ spécifiquement
+   process.on('SIGTERM', async () => {
+     const queueService = app.get(QueueService);
+     await queueService.closeAllQueues(); // ← à implémenter
+     await app.close();
+   });
+  // ──  Listen ───────────────────────────────────────────────────────────
   const rawPort = process.env['PORT'];
   if (!rawPort) throw new Error('PORT environment variable is required');
 
@@ -189,6 +200,7 @@ async function bootstrap() {
 
   logger.log(`Application running on port ${port}`);
   logger.log(`Environment: ${config.get<string>('NODE_ENV') ?? 'development'}`);
+  logger.log(`Application running on URI: http://localhost:${port}`);
   logger.log(`CORS origin frontend uri: ${frontendUrl}`);
   if (!isProd) {
     logger.log(`Development mode enabled`);

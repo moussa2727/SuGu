@@ -136,7 +136,6 @@ export class AuthController {
   ) {
     this.logger.log('POST /auth/refresh');
 
-    // Accès sécurisé aux cookies sans any
     const cookieHeader = req.headers.cookie;
     const refreshTokenFromCookie = cookieHeader
       ? cookieHeader
@@ -251,7 +250,6 @@ export class AuthController {
 
     const result = await this.authService.logoutAll(user.id);
 
-    // L'admin reste connecté, pas de clearCookie
     return result;
   }
 }

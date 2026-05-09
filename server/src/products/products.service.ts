@@ -70,7 +70,6 @@ export class ProductsService {
   }
 
   // ==================== CRÉATION ====================
-
   async create(
     createProductDto: CreateProductDto,
     userId: string,
@@ -93,6 +92,22 @@ export class ProductsService {
     }
     if (!managerProfile.companyIsActive) {
       throw new ForbiddenException('Votre entreprise est désactivée');
+    }
+
+    // Vérification d'idempotence : produit récent identique
+    const recentProduct = await this.prisma.product.findFirst({
+      where: {
+        name: createProductDto.name,
+        managerProfileId: managerProfile.id,
+        createdAt: { gte: new Date(Date.now() - 30 * 1000) }, // 30 secondes
+        isDeleted: false,
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    if (recentProduct && recentProduct.price === createProductDto.price) {
+      this.logger.debug(`Returning existing recent product ${recentProduct.id}`);
+      return this.mapToProductResponse(recentProduct);
     }
 
     if (createProductDto.categoryId) {
@@ -132,9 +147,6 @@ export class ProductsService {
     const discountPrice = createProductDto.discount?.discount
       ? createProductDto.price * (1 - createProductDto.discount.discount / 100)
       : null;
-    // [P7] Workflow step 5: stockQuantity initialised to 0.
-    // If caller supplies > 0, the stock movement audit trail is maintained
-    // by creating an IMPORT movement record after product creation.
     const stockQuantity = 0;
     const isOutOfStock = true;
 

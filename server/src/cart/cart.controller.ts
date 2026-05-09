@@ -20,37 +20,18 @@ import {
 import { CurrentUser } from '@/common/decorators/current-user.decorator';
 import { Public } from '@/common/decorators/public.decorator';
 import { JwtAuthGuard } from '@/common/guards/jwt-auth.guard';
+import { IdempotencyKey } from '@/common/decorators/idempotency.decorator';
+import { IdempotencyService } from '@/common/services/idempotency.service';
 import { CartService } from './cart.service';
 import { AddToCartDto, UpdateCartItemDto, CartResponseDto } from './dto';
-
-// ============================================================================
-// CART CONTROLLER
-// ============================================================================
-// ORDRE DES ROUTES (CRITIQUE) :
-//   1. Routes statiques publiques (anonymes) : GET /anonymous, POST /anonymous/add
-//   2. Routes statiques authentifiées : GET /, POST /add, DELETE /clear, POST /checkout
-//   3. Routes dynamiques authentifiées : PATCH /item/:id, DELETE /item/:id
-// ============================================================================
-//
-// RÈGLES D'ACCÈS :
-//   - Routes avec @Public() : Accessibles sans authentification (sessionId requis)
-//   - Routes sans @Public() : Protégées par JwtAuthGuard (userId requis)
-//
-// PANIER ANONYME :
-//   - Utilise x-session-id header (UUID généré côté client, stocké en cookie httpOnly)
-//   - Persisté en base avec userId = null
-//   - Fusion automatique avec panier CLIENT à la connexion (via CartService.mergeCarts)
-//
-// PANIER AUTHENTIFIÉ :
-//   - Un seul panier ACTIVE par userId
-//   - Cache Redis (TTL 600s) invalidé à chaque mutation
-//   - WebSocket cart:updated émis sur user:{userId} uniquement
-// ============================================================================
 
 @ApiTags('Cart')
 @Controller('cart')
 export class CartController {
-  constructor(private readonly cartService: CartService) {}
+  constructor(
+    private readonly cartService: CartService,
+    private readonly idempotencyService: IdempotencyService,
+  ) {}
 
   // ==========================================================================
   // SECTION 1: ROUTES PUBLIQUES (PANIER ANONYME)
@@ -101,6 +82,11 @@ export class CartController {
     description: 'Identifiant unique de session (UUID généré côté client)',
     required: true,
   })
+  @ApiHeader({
+    name: 'idempotency-key',
+    description: 'Clé d\'idempotence (UUID) pour éviter les doublons',
+    required: true,
+  })
   @ApiResponse({
     status: 200,
     description: 'Produit ajouté au panier anonyme',
@@ -115,11 +101,16 @@ export class CartController {
   async addToAnonymousCart(
     @Headers('x-session-id') sessionId: string,
     @Body() dto: AddToCartDto,
+    @IdempotencyKey() idempotencyKey: string,
   ): Promise<CartResponseDto> {
     if (!sessionId) {
       throw new BadRequestException('x-session-id header requis');
     }
-    return this.cartService.addToAnonymousCart(sessionId, dto);
+    return this.idempotencyService.execute(
+      'add-to-anonymous-cart',
+      idempotencyKey,
+      () => this.cartService.addToAnonymousCart(sessionId, dto),
+    );
   }
 
   @Public()
@@ -223,6 +214,11 @@ export class CartController {
   @Post('add')
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()
+  @ApiHeader({
+    name: 'idempotency-key',
+    description: 'Clé d\'idempotence (UUID) pour éviter les doublons',
+    required: true,
+  })
   @ApiOperation({ summary: 'Ajouter un produit au panier authentifié' })
   @ApiResponse({
     status: 200,
@@ -237,8 +233,13 @@ export class CartController {
   async addToCart(
     @Body() dto: AddToCartDto,
     @CurrentUser() user: { id: string },
+    @IdempotencyKey() idempotencyKey: string,
   ): Promise<CartResponseDto> {
-    return this.cartService.addToCart(user.id, dto);
+    return this.idempotencyService.execute(
+      'add-to-cart',
+      idempotencyKey,
+      () => this.cartService.addToCart(user.id, dto),
+    );
   }
 
   @Patch('item/:id')
@@ -295,13 +296,23 @@ export class CartController {
   @Post('checkout')
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()
+  @ApiHeader({
+    name: 'idempotency-key',
+    description: 'Clé d\'idempotence (UUID) pour éviter les doublons de commande',
+    required: true,
+  })
   @ApiOperation({ summary: 'Convertir le panier en commande' })
   @ApiResponse({ status: 201, description: 'Commande créée avec succès' })
   @ApiResponse({ status: 400, description: 'Panier vide ou stock insuffisant' })
   async convertToOrder(
     @CurrentUser() user: { id: string },
+    @IdempotencyKey() idempotencyKey: string,
   ): Promise<{ orderId: string; orderNumber: string }> {
-    return this.cartService.convertToOrder(user.id);
+    return this.idempotencyService.execute(
+      'checkout',
+      idempotencyKey,
+      () => this.cartService.convertToOrder(user.id),
+    );
   }
 
   // ==========================================================================
@@ -314,16 +325,21 @@ export class CartController {
   @Post('merge')
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()
+  @ApiHeader({
+    name: 'x-session-id',
+    description: 'Session ID du panier anonyme à fusionner',
+    required: true,
+  })
+  @ApiHeader({
+    name: 'idempotency-key',
+    description: 'Clé d\'idempotence (UUID) pour éviter les doubles fusions',
+    required: true,
+  })
   @ApiOperation({
     summary:
       'Fusionner le panier anonyme avec le panier authentifié (post-login)',
     description:
       'Appelé automatiquement après connexion. Fusionne le panier de session avec le panier utilisateur.',
-  })
-  @ApiHeader({
-    name: 'x-session-id',
-    description: 'Session ID du panier anonyme à fusionner',
-    required: true,
   })
   @ApiResponse({
     status: 200,
@@ -332,13 +348,18 @@ export class CartController {
   async mergeCarts(
     @Headers('x-session-id') sessionId: string,
     @CurrentUser() user: { id: string },
+    @IdempotencyKey() idempotencyKey: string,
   ): Promise<{ cart: CartResponseDto; mergedCount: number }> {
     if (!sessionId) {
       throw new BadRequestException(
         'x-session-id header requis pour la fusion',
       );
     }
-    return this.cartService.mergeCarts(sessionId, user.id);
+    return this.idempotencyService.execute(
+      'merge-carts',
+      idempotencyKey,
+      () => this.cartService.mergeCarts(sessionId, user.id),
+    );
   }
 
   // ==========================================================================

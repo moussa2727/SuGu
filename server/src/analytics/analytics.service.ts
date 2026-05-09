@@ -3,6 +3,7 @@ import {
   Logger,
   ForbiddenException,
   NotFoundException,
+  BadRequestException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '@/database/prisma.service';
@@ -177,23 +178,27 @@ export class AnalyticsService {
     private readonly configService: ConfigService,
   ) {}
 
-  /**
-   * Valider le périmètre : un MANAGER ne peut accéder qu'à ses propres données
-   * Cette validation est obligatoire pour respecter le workflow analytics strict
-   */
-  private validateManagerPerimetre(
-    requestedManagerId: string,
-    user: CurrentUser,
-  ): void {
-    if (
-      user.role === UserRole.MANAGER &&
-      user.managerProfileId !== requestedManagerId
-    ) {
+
+/**
+ * Valider le périmètre : un MANAGER ne peut accéder qu'à ses propres données
+ * Comparer avec managerProfileId, pas avec l'ID utilisateur
+ */
+private validateManagerPerimetre(
+  requestedManagerId: string,
+  user: CurrentUser,
+): void {
+  if (user.role === UserRole.MANAGER) {
+    // ✅ Correction : comparer avec managerProfileId, pas avec user.id
+    if (user.managerProfileId !== requestedManagerId) {
+      this.logger.warn(
+        `Manager ${user.id} (profile: ${user.managerProfileId}) a tenté d'accéder aux données du manager ${requestedManagerId}`,
+      );
       throw new ForbiddenException(
         "Vous ne pouvez accéder qu'à vos propres données analytiques",
       );
     }
   }
+}
 
   /**
    * Obtenir les statistiques du tableau de bord avec cache optimisé
@@ -711,39 +716,40 @@ export class AnalyticsService {
   }
 
   // ==================== MANAGER DASHBOARD ====================
+// analytics.service.ts - getManagerDashboard
 
-  /**
-   * Obtenir le dashboard complet pour un manager
-   * Filtre exclusivement sur les données du manager avec validation de périmètre
-   */
-  async getManagerDashboard(
-    managerId: string,
-    user: CurrentUser,
-    period?: { from: Date; to: Date },
-  ): Promise<ManagerDashboardStats> {
-    // Valider que l'utilisateur courant a le droit d'accéder à ces données
-    this.validateManagerPerimetre(managerId, user);
+async getManagerDashboard(
+  managerId: string,
+  user: CurrentUser,
+  period?: { from: Date; to: Date },
+): Promise<ManagerDashboardStats> {
+  // Valider que l'utilisateur courant a le droit d'accéder à ces données
+  this.validateManagerPerimetre(managerId, user);
 
-    const manager = await this.prisma.managerProfile.findUnique({
-      where: { id: managerId },
-    });
-
-    if (!manager) {
-      throw new ForbiddenException('Manager non trouvé');
-    }
-
-    const cacheKey = `manager_dashboard_${managerId}_${period?.from?.getTime() || 'all'}`;
-    const cached = await this.redis.get<ManagerDashboardStats>(cacheKey);
-    if (cached) {
-      return cached;
-    }
-
-    const stats = await this.calculateManagerStats(managerId, period);
-    await this.redis.set(cacheKey, stats, 900);
-
-    return stats;
+  // ✅ Ajouter une vérification que managerId n'est pas undefined/null
+  if (!managerId) {
+    throw new BadRequestException('managerId est requis');
   }
 
+  const manager = await this.prisma.managerProfile.findUnique({
+    where: { id: managerId },  // ✅ Maintenant managerId est défini
+  });
+
+  if (!manager) {
+    throw new ForbiddenException('Manager non trouvé');
+  }
+
+  const cacheKey = `manager_dashboard_${managerId}_${period?.from?.getTime() || 'all'}`;
+  const cached = await this.redis.get<ManagerDashboardStats>(cacheKey);
+  if (cached) {
+    return cached;
+  }
+
+  const stats = await this.calculateManagerStats(managerId, period);
+  await this.redis.set(cacheKey, stats, 900);
+
+  return stats;
+}
   /**
    * Calculer les statistiques du manager avec filtres appropriés
    */
@@ -1028,321 +1034,330 @@ export class AnalyticsService {
   }
 
   /**
-   * Récupérer les commissions spécifiques d'un manager avec classement et commissions en attente
-   * @param managerId - ID du manager
-   * @param period - Période (day, week, month, year, all)
-   */
-  async getManagerCommissions(managerId: string, period: string = 'month') {
-    // 1. Vérifier que le manager existe
-    const manager = await this.prisma.managerProfile.findUnique({
-      where: { userId: managerId },
-      include: {
-        user: {
-          select: {
-            id: true,
-            email: true,
-            firstName: true,
-            lastName: true,
-          },
+ * Récupérer les commissions spécifiques d'un manager avec classement et commissions en attente
+ * @param managerId - ID du profil manager (managerProfileId)
+ * @param period - Période (day, week, month, year, all)
+ */
+async getManagerCommissions(managerId: string, period: string = 'month') {
+  // ✅ Vérifier que managerId est valide
+  if (!managerId) {
+    throw new BadRequestException('managerId est requis');
+  }
+
+  // 1. Vérifier que le manager existe via son ID de profil
+  const manager = await this.prisma.managerProfile.findUnique({
+    where: { id: managerId },
+    include: {
+      user: {
+        select: {
+          id: true,
+          email: true,
+          firstName: true,
+          lastName: true,
         },
       },
-    });
+    },
+  });
 
-    if (!manager) {
-      throw new NotFoundException('Manager non trouvé');
-    }
+  if (!manager) {
+    throw new NotFoundException(`Manager avec l'ID ${managerId} non trouvé`);
+  }
 
-    // 2. Définir la plage de dates selon la période
-    const dateRange = this.getDateRangeForPeriod(period);
+  // 2. Définir la plage de dates selon la période
+  const dateRange = this.getDateRangeForPeriod(period);
 
-    // 3. Récupérer les produits du manager
-    const products = await this.prisma.product.findMany({
-      where: {
-        managerProfileId: manager.id,
-        isDeleted: false,
-      },
-      select: {
-        id: true,
-      },
-    });
+  // 3. Récupérer les produits du manager
+  const products = await this.prisma.product.findMany({
+    where: {
+      managerProfileId: manager.id,
+      isDeleted: false,
+    },
+    select: {
+      id: true,
+    },
+  });
 
-    const productIds = products.map((p) => p.id);
+  const productIds = products.map((p) => p.id);
 
-    if (productIds.length === 0) {
-      return {
-        managerId: manager.userId,
-        managerName:
-          `${manager.user.firstName} ${manager.user.lastName}`.trim(),
-        companyName: manager.companyName,
-        commissionRate: manager.commissionRate || 10,
-        period: period,
-        totalSales: 0,
-        totalCommission: 0,
-        totalOrders: 0,
-        averageCommissionPerOrder: 0,
-        pendingCommissions: 0,
-        ranking: {
-          rank: 0,
-          totalManagers: 0,
-          percentile: 0,
-        },
-        currency: 'EUR',
-        calculatedAt: new Date(),
-      };
-    }
-
-    // 4. Récupérer les commandes livrées (pour les commissions acquises)
-    const deliveredOrderItems = await this.prisma.orderItem.findMany({
-      where: {
-        productId: { in: productIds },
-        order: {
-          createdAt: dateRange,
-          orderStatus: 'DELIVERED',
-        },
-      },
-      include: {
-        order: true,
-        product: true,
-      },
-    });
-
-    // 5. Récupérer les commandes en attente de paiement (commissions en attente)
-    const pendingOrderItems = await this.prisma.orderItem.findMany({
-      where: {
-        productId: { in: productIds },
-        order: {
-          createdAt: dateRange,
-          orderStatus: { in: ['PENDING', 'PROCESSING', 'SHIPPED'] },
-        },
-      },
-      include: {
-        order: true,
-        product: true,
-      },
-    });
-
-    // 6. Grouper par commande pour les commissions acquises
-    type DeliveredItem = (typeof deliveredOrderItems)[number];
-    const deliveredOrdersMap = new Map<string, DeliveredItem[]>();
-    let totalSales = 0;
-    let totalCommission = 0;
-    const commissionRate = manager.commissionRate || 10;
-
-    for (const item of deliveredOrderItems) {
-      const orderId = item.orderId;
-
-      if (!deliveredOrdersMap.has(orderId)) {
-        deliveredOrdersMap.set(orderId, []);
-      }
-
-      deliveredOrdersMap.get(orderId)!.push(item);
-    }
-
-    for (const items of deliveredOrdersMap.values()) {
-      let orderTotal = 0;
-
-      for (const item of items) {
-        orderTotal += item.unitPrice * item.quantity;
-      }
-
-      const orderCommission = (orderTotal * commissionRate) / 100;
-      totalSales += orderTotal;
-      totalCommission += orderCommission;
-    }
-
-    // 7. Calculer les commissions en attente
-    type PendingItem = (typeof pendingOrderItems)[number];
-    const pendingOrdersMap = new Map<string, PendingItem[]>();
-    let pendingSales = 0;
-    let pendingCommissions = 0;
-
-    for (const item of pendingOrderItems) {
-      const orderId = item.orderId;
-
-      if (!pendingOrdersMap.has(orderId)) {
-        pendingOrdersMap.set(orderId, []);
-      }
-
-      pendingOrdersMap.get(orderId)!.push(item);
-    }
-
-    for (const items of pendingOrdersMap.values()) {
-      let orderTotal = 0;
-
-      for (const item of items) {
-        orderTotal += item.unitPrice * item.quantity;
-      }
-
-      const orderCommission = (orderTotal * commissionRate) / 100;
-      pendingSales += orderTotal;
-      pendingCommissions += orderCommission;
-    }
-
-    // 8. Calculer le classement du manager
-    const ranking = await this.getManagerRanking(manager.id, period);
-
-    // 9. Retourner les résultats
+  if (productIds.length === 0) {
     return {
       managerId: manager.userId,
       managerName: `${manager.user.firstName} ${manager.user.lastName}`.trim(),
       companyName: manager.companyName,
-      commissionRate: commissionRate,
+      commissionRate: manager.commissionRate || 10,
       period: period,
-      // Commissions acquises (commandes livrées)
-      totalSales: Math.round(totalSales * 100) / 100,
-      totalCommission: Math.round(totalCommission * 100) / 100,
-      totalOrders: deliveredOrdersMap.size,
-      averageCommissionPerOrder:
-        deliveredOrdersMap.size > 0
-          ? Math.round((totalCommission / deliveredOrdersMap.size) * 100) / 100
-          : 0,
-      // Commissions en attente (commandes en cours)
-      pendingOrders: pendingOrdersMap.size,
-      pendingSales: Math.round(pendingSales * 100) / 100,
-      pendingCommissions: Math.round(pendingCommissions * 100) / 100,
-      // Classement
-      ranking: ranking,
+      totalSales: 0,
+      totalCommission: 0,
+      totalOrders: 0,
+      averageCommissionPerOrder: 0,
+      pendingOrders: 0,
+      pendingSales: 0,
+      pendingCommissions: 0,
+      ranking: {
+        rank: 0,
+        totalManagers: 0,
+        percentile: 0,
+        topPerformers: [],
+      },
       currency: 'EUR',
       calculatedAt: new Date(),
     };
   }
 
-  /**
-   * Obtenir la plage de dates selon la période
-   */
-  private getDateRangeForPeriod(period: string): { gte: Date; lte?: Date } {
-    const now = new Date();
-    const start = new Date();
+  // 4. Récupérer les commandes livrées (pour les commissions acquises)
+  const deliveredOrderItems = await this.prisma.orderItem.findMany({
+    where: {
+      productId: { in: productIds },
+      order: {
+        createdAt: dateRange,
+        orderStatus: 'DELIVERED',
+        paymentStatus: 'PAID',
+      },
+    },
+    include: {
+      order: true,
+      product: true,
+    },
+  });
 
-    switch (period) {
-      case 'day':
-        start.setHours(0, 0, 0, 0);
-        return { gte: start };
-      case 'week':
-        start.setDate(now.getDate() - 7);
-        return { gte: start };
-      case 'month':
-        start.setMonth(now.getMonth() - 1);
-        return { gte: start };
-      case 'year':
-        start.setFullYear(now.getFullYear() - 1);
-        return { gte: start };
-      case 'all':
-      default:
-        return { gte: new Date(0) };
+  // 5. Récupérer les commandes en attente de paiement (commissions en attente)
+  const pendingOrderItems = await this.prisma.orderItem.findMany({
+    where: {
+      productId: { in: productIds },
+      order: {
+        createdAt: dateRange,
+        orderStatus: { in: ['PENDING', 'CONFIRMED', 'PROCESSING', 'SHIPPED'] },
+      },
+    },
+    include: {
+      order: true,
+      product: true,
+    },
+  });
+
+  // 6. Grouper par commande pour les commissions acquises
+  type DeliveredItem = (typeof deliveredOrderItems)[number];
+  const deliveredOrdersMap = new Map<string, DeliveredItem[]>();
+  let totalSales = 0;
+  let totalCommission = 0;
+  const commissionRate = manager.commissionRate || 10;
+
+  for (const item of deliveredOrderItems) {
+    const orderId = item.orderId;
+
+    if (!deliveredOrdersMap.has(orderId)) {
+      deliveredOrdersMap.set(orderId, []);
     }
+
+    deliveredOrdersMap.get(orderId)!.push(item);
   }
 
-  /**
-   * Obtenir le classement du manager parmi tous les managers
-   */
-  private async getManagerRanking(
-    managerId: string,
-    period: string,
-  ): Promise<{
-    rank: number;
-    totalManagers: number;
-    percentile: number;
-    topPerformers: Array<{ name: string; commission: number }>;
-  }> {
-    const dateRange = this.getDateRangeForPeriod(period);
+  for (const items of deliveredOrdersMap.values()) {
+    let orderTotal = 0;
 
-    // Récupérer tous les managers avec leurs profils
-    const allManagers = await this.prisma.managerProfile.findMany({
+    for (const item of items) {
+      orderTotal += item.unitPrice * item.quantity;
+    }
+
+    const orderCommission = (orderTotal * commissionRate) / 100;
+    totalSales += orderTotal;
+    totalCommission += orderCommission;
+  }
+
+  // 7. Calculer les commissions en attente
+  type PendingItem = (typeof pendingOrderItems)[number];
+  const pendingOrdersMap = new Map<string, PendingItem[]>();
+  let pendingSales = 0;
+  let pendingCommissions = 0;
+
+  for (const item of pendingOrderItems) {
+    const orderId = item.orderId;
+
+    if (!pendingOrdersMap.has(orderId)) {
+      pendingOrdersMap.set(orderId, []);
+    }
+
+    pendingOrdersMap.get(orderId)!.push(item);
+  }
+
+  for (const items of pendingOrdersMap.values()) {
+    let orderTotal = 0;
+
+    for (const item of items) {
+      orderTotal += item.unitPrice * item.quantity;
+    }
+
+    const orderCommission = (orderTotal * commissionRate) / 100;
+    pendingSales += orderTotal;
+    pendingCommissions += orderCommission;
+  }
+
+  // 8. Calculer le classement du manager
+  const ranking = await this.getManagerRanking(manager.id, period);
+
+  // 9. Retourner les résultats
+  return {
+    managerId: manager.userId,
+    managerName: `${manager.user.firstName} ${manager.user.lastName}`.trim(),
+    companyName: manager.companyName,
+    commissionRate: commissionRate,
+    period: period,
+    // Commissions acquises (commandes livrées)
+    totalSales: Math.round(totalSales * 100) / 100,
+    totalCommission: Math.round(totalCommission * 100) / 100,
+    totalOrders: deliveredOrdersMap.size,
+    averageCommissionPerOrder:
+      deliveredOrdersMap.size > 0
+        ? Math.round((totalCommission / deliveredOrdersMap.size) * 100) / 100
+        : 0,
+    // Commissions en attente (commandes en cours)
+    pendingOrders: pendingOrdersMap.size,
+    pendingSales: Math.round(pendingSales * 100) / 100,
+    pendingCommissions: Math.round(pendingCommissions * 100) / 100,
+    // Classement
+    ranking: ranking,
+    currency: 'EUR',
+    calculatedAt: new Date(),
+  };
+}
+ 
+  /**
+ * Obtenir la plage de dates selon la période
+ */
+private getDateRangeForPeriod(period: string): { gte: Date; lte?: Date } {
+  const now = new Date();
+  const start = new Date();
+
+  switch (period) {
+    case 'day':
+      start.setHours(0, 0, 0, 0);
+      return { gte: start };
+    case 'week':
+      start.setDate(now.getDate() - 7);
+      return { gte: start };
+    case 'month':
+      start.setMonth(now.getMonth() - 1);
+      return { gte: start };
+    case 'year':
+      start.setFullYear(now.getFullYear() - 1);
+      return { gte: start };
+    case 'all':
+    default:
+      return { gte: new Date(0) };
+  }
+}
+
+ 
+/**
+ * Obtenir le classement du manager parmi tous les managers
+ */
+private async getManagerRanking(
+  managerProfileId: string,
+  period: string,
+): Promise<{
+  rank: number;
+  totalManagers: number;
+  percentile: number;
+  topPerformers: Array<{ name: string; commission: number }>;
+}> {
+  const dateRange = this.getDateRangeForPeriod(period);
+
+  // Récupérer tous les managers avec leurs profils
+  const allManagers = await this.prisma.managerProfile.findMany({
+    include: {
+      user: {
+        select: {
+          firstName: true,
+          lastName: true,
+          email: true,
+        },
+      },
+      products: {
+        where: { isDeleted: false },
+        select: { id: true },
+      },
+    },
+  });
+
+  // Calculer les commissions pour chaque manager
+  const managerCommissions = [];
+
+  for (const mgr of allManagers) {
+    const productIds = mgr.products.map((p) => p.id);
+
+    if (productIds.length === 0) {
+      managerCommissions.push({
+        managerId: mgr.id,
+        managerName: `${mgr.user.firstName} ${mgr.user.lastName}`.trim(),
+        commission: 0,
+      });
+      continue;
+    }
+
+    const orderItems = await this.prisma.orderItem.findMany({
+      where: {
+        productId: { in: productIds },
+        order: {
+          createdAt: dateRange,
+          orderStatus: 'DELIVERED',
+          paymentStatus: 'PAID',
+        },
+      },
       include: {
-        user: {
-          select: {
-            firstName: true,
-            lastName: true,
-            email: true,
-          },
-        },
-        products: {
-          where: { isDeleted: false },
-          select: { id: true },
-        },
+        order: true,
       },
     });
 
-    // Calculer les commissions pour chaque manager
-    const managerCommissions = [];
-
-    for (const mgr of allManagers) {
-      const productIds = mgr.products.map((p) => p.id);
-
-      if (productIds.length === 0) {
-        managerCommissions.push({
-          managerId: mgr.userId,
-          managerName: `${mgr.user.firstName} ${mgr.user.lastName}`.trim(),
-          commission: 0,
-        });
-        continue;
+    // Grouper par commande
+    type OrderItemEntry = (typeof orderItems)[number];
+    const ordersMap = new Map<string, OrderItemEntry[]>();
+    for (const item of orderItems) {
+      if (!ordersMap.has(item.orderId)) {
+        ordersMap.set(item.orderId, []);
       }
-
-      const orderItems = await this.prisma.orderItem.findMany({
-        where: {
-          productId: { in: productIds },
-          order: {
-            createdAt: dateRange,
-            orderStatus: 'DELIVERED',
-          },
-        },
-        include: {
-          order: true,
-        },
-      });
-
-      // Grouper par commande
-      type OrderItemEntry = (typeof orderItems)[number];
-      const ordersMap = new Map<string, OrderItemEntry[]>();
-      for (const item of orderItems) {
-        if (!ordersMap.has(item.orderId)) {
-          ordersMap.set(item.orderId, []);
-        }
-        ordersMap.get(item.orderId)!.push(item);
-      }
-
-      let totalSales = 0;
-      for (const items of ordersMap.values()) {
-        let orderTotal = 0;
-        for (const item of items) {
-          orderTotal += item.quantity * item.unitPrice;
-        }
-        totalSales += orderTotal;
-      }
-
-      const commission = (totalSales * (mgr.commissionRate || 10)) / 100;
-
-      managerCommissions.push({
-        managerId: mgr.userId,
-        managerName: `${mgr.user.firstName} ${mgr.user.lastName}`.trim(),
-        commission: commission,
-      });
+      ordersMap.get(item.orderId)!.push(item);
     }
 
-    // Trier par commission décroissante
-    managerCommissions.sort((a, b) => b.commission - a.commission);
+    let totalSales = 0;
+    for (const items of ordersMap.values()) {
+      let orderTotal = 0;
+      for (const item of items) {
+        orderTotal += item.quantity * item.unitPrice;
+      }
+      totalSales += orderTotal;
+    }
 
-    // Trouver le rang du manager actuel
-    const rank =
-      managerCommissions.findIndex((m) => m.managerId === managerId) + 1;
-    const totalManagers = managerCommissions.length;
-    const percentile =
-      totalManagers > 0 ? ((totalManagers - rank) / totalManagers) * 100 : 0;
+    const commission = (totalSales * (mgr.commissionRate || 10)) / 100;
 
-    // Top 5 performers
-    const topPerformers = managerCommissions.slice(0, 5).map((m) => ({
-      name: m.managerName,
-      commission: Math.round(m.commission * 100) / 100,
-    }));
-
-    return {
-      rank: rank,
-      totalManagers: totalManagers,
-      percentile: Math.round(percentile * 100) / 100,
-      topPerformers: topPerformers,
-    };
+    managerCommissions.push({
+      managerId: mgr.id,
+      managerName: `${mgr.user.firstName} ${mgr.user.lastName}`.trim(),
+      commission: commission,
+    });
   }
+
+  // Trier par commission décroissante
+  managerCommissions.sort((a, b) => b.commission - a.commission);
+
+  // Trouver le rang du manager actuel
+  const rank = managerCommissions.findIndex((m) => m.managerId === managerProfileId) + 1;
+  const totalManagers = managerCommissions.length;
+  const percentile = totalManagers > 0 ? ((totalManagers - rank) / totalManagers) * 100 : 0;
+
+  // Top 5 performers
+  const topPerformers = managerCommissions.slice(0, 5).map((m) => ({
+    name: m.managerName,
+    commission: Math.round(m.commission * 100) / 100,
+  }));
+
+  return {
+    rank: rank,
+    totalManagers: totalManagers,
+    percentile: Math.round(percentile * 100) / 100,
+    topPerformers: topPerformers,
+  };
+}
+
 
   /**
    * Calculer les métriques de revenus pour un manager
@@ -1418,8 +1433,6 @@ export class AnalyticsService {
   /**
    * Récupérer toutes les commissions (Admin)
    */
-  // Dans getAllCommissions, remplacer la partie problématique :
-
   async getAllCommissions(
     managerId?: string,
     user?: CurrentUser,
@@ -1482,9 +1495,11 @@ export class AnalyticsService {
 
     return { commissions: formattedCommissions, summary };
   }
+
   /**
    * Exporter les données du manager (PDF/CSV)
    * Valide que l'utilisateur courant a le droit d'exporter ces données
+   * Version avec idempotence : vérifie si un job identique a été créé récemment
    */
   async exportManagerData(
     managerId: string,
@@ -1503,6 +1518,15 @@ export class AnalyticsService {
       throw new ForbiddenException('Manager non trouvé');
     }
 
+    // Vérifier si un job d'export identique a été créé récemment (idempotence)
+    const recentJobKey = `export_job_recent:${managerId}:${format}:${period?.from?.getTime() ?? 'all'}:${period?.to?.getTime() ?? 'all'}`;
+    const existingJobId = await this.redis.get<string>(recentJobKey);
+
+    if (existingJobId) {
+      this.logger.log(`Returning existing recent export job ${existingJobId} for manager ${managerId}`);
+      return existingJobId;
+    }
+
     const jobId = await this.queueService.addJob(
       'EXPORT_MANAGER_DATA',
       {
@@ -1517,6 +1541,9 @@ export class AnalyticsService {
         delay: 1000,
       },
     );
+
+    // Mettre en cache l'ID du job pour 60 secondes (évite les doublons)
+    await this.redis.set(recentJobKey, jobId, 60);
 
     this.logger.log(`Job d'export créé pour le manager ${managerId}: ${jobId}`);
     return jobId;
@@ -1889,6 +1916,7 @@ export class AnalyticsService {
     return result;
   }
 
+  
   // ─── Méthodes privées ─────────────────────────────────────────
 
   /**

@@ -4,6 +4,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   Logger,
   NotFoundException,
@@ -38,29 +39,75 @@ export class ReviewsService {
   ) {}
 
   // ── Create ───────────────────────────────────────────────────────────────────
+  async create(dto: CreateReviewDto, user: CurrentUser): Promise<ReviewResponseDto> {
+    // 1. Vérifier que l'utilisateur est actif
+    const activeUser = await this.prisma.user.findFirst({
+      where: { id: user.id, isActive: true, isDeleted: false },
+    });
+    if (!activeUser) {
+      throw new ForbiddenException('Compte inactif, vous ne pouvez pas laisser d\'avis');
+    }
 
-  async create(
-    dto: CreateReviewDto,
-    user: CurrentUser,
-  ): Promise<ReviewResponseDto> {
+    // Vérification idempotente : avis récent identique
+    const recentReview = await this.prisma.review.findFirst({
+      where: {
+        userId: user.id,
+        productId: dto.productId,
+        createdAt: { gte: new Date(Date.now() - 10 * 1000) }, // 10 secondes
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    if (recentReview && recentReview.rating === dto.rating) {
+      this.logger.debug(`Returning existing recent review ${recentReview.id}`);
+      return this.mapToResponse(recentReview);
+    }
+
+    // 2. Vérifier que le produit existe et est actif
     const product = await this.prisma.product.findFirst({
-      where: { id: dto.productId, isActive: true, deletedAt: null },
+      where: { id: dto.productId, isActive: true, isDeleted: false },
       select: {
         id: true,
-        company: { select: { managerProfileId: true } },
+        name: true,
+        managerProfileId: true,
+        managerProfile: { 
+          select: { id: true }
+        }
       },
     });
-    if (!product) throw new NotFoundException('Product not found.');
+    
+    if (!product) throw new NotFoundException('Produit non trouvé');
 
+    // 3. Vérifier que l'utilisateur a acheté et reçu le produit
+    const hasPurchased = await this.prisma.orderItem.findFirst({
+      where: {
+        productId: dto.productId,
+        order: {
+          clientId: user.id,
+          orderStatus: 'DELIVERED',
+          paymentStatus: 'PAID',
+          deletedAt: null,
+        },
+      },
+    });
+
+    if (!hasPurchased) {
+      throw new ForbiddenException(
+        'Vous ne pouvez laisser un avis que sur un produit que vous avez acheté et reçu.'
+      );
+    }
+
+    // 4. Vérifier qu'il n'a pas déjà laissé d'avis
     const existing = await this.prisma.review.findUnique({
       where: {
         userId_productId: { userId: user.id, productId: dto.productId },
       },
     });
     if (existing) {
-      throw new ConflictException('You have already reviewed this product.');
+      throw new ConflictException('Vous avez déjà laissé un avis sur ce produit.');
     }
 
+    // 5. Créer l'avis
     const review = await this.prisma.$transaction(async (tx) => {
       const created = await tx.review.create({
         data: {
@@ -69,25 +116,31 @@ export class ReviewsService {
           rating: dto.rating,
           title: dto.title,
           comment: dto.comment,
+          isVisible: true,
+          isVerified: true,  // Avis vérifié car achat confirmé
         },
         include: { user: { select: { firstName: true, lastName: true } } },
       });
 
       await this.updateProductRatingTx(tx, dto.productId);
-
       return created;
     });
 
+    // 6. Invalider le cache
     await this.invalidateReviewsCache(dto.productId);
-    this.updateCompanyRatingAsync(product.company);
+    
+    const managerProfileId = product.managerProfileId;
+    if (managerProfileId) {
+      this.updateCompanyRatingAsync(managerProfileId);
+    }
 
+    // 8. Émettre l'événement WebSocket
     const response = this.mapToResponse(review);
-
     this.appEvents.emitReviews({
       type: 'review:created',
       review: response,
       productId: dto.productId,
-      managerProfileId: product.company,
+      managerProfileId: managerProfileId || 'unknown',
     });
 
     return response;

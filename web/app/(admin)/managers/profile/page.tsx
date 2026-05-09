@@ -2,33 +2,32 @@
 
 import { useState, useEffect } from 'react';
 import {
-  User,
   Mail,
   Phone,
-  MapPin,
   Save,
   Lock,
   Shield,
   CheckCircle,
   AlertCircle,
 } from 'lucide-react';
-import { AdministratorsLoader } from '@/src/components/shared/admin/admin-loader';
-import { Button } from '@/src/components/ui/button';
+import { AdministratorsLoader } from '@/components/shared/admin/admin-loader';
+import { Button } from '@/components/ui/button';
+import type { ZodIssue } from 'zod';
 import {
   Card,
   CardContent,
   CardDescription,
   CardHeader,
   CardTitle,
-} from '@/src/components/ui/card';
-import { Input } from '@/src/components/ui/input';
-import { Label } from '@/src/components/ui/label';
-import { useUsers } from '@/src/hooks/useUsers';
-import { useAuthStore } from '@/src/stores/authStore';
-import { updateProfileSchema } from '@/src/validators/users';
+} from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { useUsers } from '@/hooks/useUsers';
+import { useAuth } from '@/hooks/useAuth';
+import { updateProfileSchema } from '@/validators/user.validator';
 
 export default function ManagerProfilePage() {
-  const { user } = useAuthStore();
+  const { user, isAuthenticated, updateUser } = useAuth();
   const { updateAdminProfile, isLoading } = useUsers();
 
   const [isEditing, setIsEditing] = useState(false);
@@ -57,7 +56,7 @@ export default function ManagerProfilePage() {
 
     if (!result.success) {
       const newErrors: Record<string, string> = {};
-      result.error.issues.forEach(issue => {
+      result.error.issues.forEach((issue: ZodIssue) => {
         const path = issue.path[0] as string;
         newErrors[path] = issue.message;
       });
@@ -65,8 +64,17 @@ export default function ManagerProfilePage() {
       return;
     }
 
-    const apiResult = await updateAdminProfile(formData);
-    if (apiResult.data) {
+    const resultData = await updateAdminProfile(formData);
+    if (resultData) {
+      // Mettre à jour le store auth
+      if (updateUser && resultData) {
+        updateUser({
+          ...user!,
+          firstName: resultData.firstName,
+          lastName: resultData.lastName,
+          phone: resultData.phone,
+        });
+      }
       setIsEditing(false);
       setErrors({});
     }
@@ -94,17 +102,7 @@ export default function ManagerProfilePage() {
         <CardHeader>
           <CardTitle>Informations Personnelles</CardTitle>
           <CardDescription>
-            {user.isActive ? (
-              <span className='flex items-center text-green-600'>
-                <CheckCircle className='h-4 w-4 mr-2' />
-                Compte actif
-              </span>
-            ) : (
-              <span className='flex items-center text-yellow-600'>
-                <AlertCircle className='h-4 w-4 mr-2' />
-                Compte inactif
-              </span>
-            )}
+            Rôle: <span className="font-medium text-indigo-600">MANAGER</span>
           </CardDescription>
         </CardHeader>
         <CardContent className='space-y-6'>
@@ -114,7 +112,7 @@ export default function ManagerProfilePage() {
               <Input
                 id='firstName'
                 value={formData.firstName}
-                onChange={e =>
+                onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
                   setFormData({ ...formData, firstName: e.target.value })
                 }
                 disabled={!isEditing}
@@ -128,7 +126,7 @@ export default function ManagerProfilePage() {
               <Input
                 id='lastName'
                 value={formData.lastName}
-                onChange={e =>
+                onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
                   setFormData({ ...formData, lastName: e.target.value })
                 }
                 disabled={!isEditing}
@@ -143,14 +141,16 @@ export default function ManagerProfilePage() {
                 <Mail className='absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-gray-400' />
                 <Input
                   id='email'
+                  type="email"
                   value={formData.email}
-                  onChange={e =>
+                  onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
                     setFormData({ ...formData, email: e.target.value })
                   }
-                  disabled={!isEditing}
-                  className='pl-10'
+                  disabled={true} // Email non modifiable
+                  className='pl-10 bg-gray-50'
                 />
               </div>
+              <p className='text-xs text-gray-500'>L'email ne peut pas être modifié</p>
               {errors.email && (
                 <p className='text-sm text-red-500'>{errors.email}</p>
               )}
@@ -162,7 +162,7 @@ export default function ManagerProfilePage() {
                 <Input
                   id='phone'
                   value={formData.phone}
-                  onChange={e =>
+                  onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
                     setFormData({ ...formData, phone: e.target.value })
                   }
                   disabled={!isEditing}
@@ -207,10 +207,56 @@ export default function ManagerProfilePage() {
                   : 'Jamais'}
               </p>
             </div>
-            <Button variant='outline'>
+            <Button 
+              variant='outline'
+              onClick={() => {
+                // Rediriger vers la page de changement de mot de passe
+                window.location.href = '/managers/profile/change-password';
+              }}
+            >
               <Shield className='h-4 w-4 mr-2' />
               Changer le mot de passe
             </Button>
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* Statut du compte */}
+      <Card>
+        <CardHeader>
+          <CardTitle>Statut du Compte</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <div className="flex items-center justify-between p-4 bg-gray-50 rounded-lg">
+            <div>
+              <p className="font-medium text-gray-900">Statut actuel</p>
+              <p className="text-sm text-gray-600">
+                {user.isActive ? (
+                  <span className="flex items-center text-green-600 mt-1">
+                    <CheckCircle className="h-4 w-4 mr-1" />
+                    Compte actif
+                  </span>
+                ) : (
+                  <span className="flex items-center text-red-600 mt-1">
+                    <AlertCircle className="h-4 w-4 mr-1" />
+                    Compte inactif
+                  </span>
+                )}
+              </p>
+            </div>
+            {user.isTemporarilyLoggedOut && user.logoutUntil && (
+              <div className="text-right">
+                <p className="text-sm text-amber-600">
+                  Compte suspendu jusqu'au {
+                    new Date(user.logoutUntil).toLocaleDateString('fr-FR', {
+                      day: 'numeric',
+                      month: 'long',
+                      year: 'numeric'
+                    })
+                  }
+                </p>
+              </div>
+            )}
           </div>
         </CardContent>
       </Card>

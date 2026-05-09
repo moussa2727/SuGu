@@ -7,7 +7,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import * as nodemailer from 'nodemailer';
 import { Transporter } from 'nodemailer';
-import { testEmailTemplate } from '@/mail/templates/shared';
+import { testEmailTemplate } from '@/common/templates/shared';
 
 export interface EmailOptions {
   to: string | string[];
@@ -53,45 +53,29 @@ export class EmailConfig implements OnApplicationBootstrap, OnModuleDestroy {
   readonly fromName: string;
   private emailSentTimestamps: Date[] = [];
 
-  // Configuration SMTP
-  private readonly emailHost: string;
-  private readonly emailPort: number;
-  private readonly emailUser: string;
-  private readonly emailPass: string;
-  private readonly emailSecure: boolean;
+  // Configuration SMTP - Valeurs par défaut (seront écrasées par les variables d'env)
+  private emailHost: string = 'smtp.gmail.com';
+  private emailPort: number = 587;
+  private emailUser: string = '';
+  private emailPass: string = '';
+  private emailSecure: boolean = false;
+  private emailFrom: string = '';
 
   constructor(private configService: ConfigService) {
-    // Récupération des variables d'environnement (préfixe EMAIL_)
-    this.emailHost =
-      process.env.EMAIL_HOST ||
-      this.configService.get<string>('EMAIL_HOST') ||
-      'smtp.gmail.com';
-    this.emailPort = parseInt(
-      process.env.EMAIL_PORT ||
-        this.configService.get<string>('EMAIL_PORT') ||
-        '587',
-    );
-    this.emailUser =
-      process.env.EMAIL_USER ||
-      this.configService.get<string>('EMAIL_USER') ||
-      '';
-    this.emailPass =
-      process.env.EMAIL_PASS ||
-      this.configService.get<string>('EMAIL_PASS') ||
-      '';
-    this.emailSecure =
-      process.env.EMAIL_SECURE === 'true' ||
-      this.configService.get<string>('EMAIL_SECURE') === 'true';
-
-    // Email expéditeur
-    this.fromEmail =
-      process.env.EMAIL_FROM ||
-      this.configService.get<string>('EMAIL_FROM') ||
-      this.emailUser;
-    this.fromName =
-      process.env.EMAIL_FROM_NAME ||
-      this.configService.get<string>('EMAIL_FROM_NAME') ||
-      'SuGu';
+    // Lire exclusivement depuis les variables d'environnement
+    this.emailUser = this.configService.get<string>('EMAIL_USER') || '';
+    this.emailPass = this.configService.get<string>('EMAIL_PASS') || '';
+    this.emailFrom = this.configService.get<string>('EMAIL_FROM') || this.emailUser;
+    this.fromName = this.configService.get<string>('EMAIL_FROM_NAME') || 'SuGu';
+    
+    // Configuration SMTP (valeurs par défaut, peuvent être surchargées si fournies)
+    this.emailHost = this.configService.get<string>('EMAIL_HOST') || 'smtp.gmail.com';
+    this.emailPort = this.configService.get<number>('EMAIL_PORT') || 587;
+    this.emailSecure = this.configService.get<boolean>('EMAIL_SECURE') || false;
+    
+    this.fromEmail = this.emailFrom;
+    
+    this.logger.log(`Configuration EMAIL chargée - HOST: ${this.emailHost}, USER: ${this.maskEmail(this.emailUser)}`);
   }
 
   async onApplicationBootstrap() {
@@ -135,57 +119,68 @@ export class EmailConfig implements OnApplicationBootstrap, OnModuleDestroy {
   }
 
   private async initialize(): Promise<void> {
-    // Vérification des variables requises
+    // Vérification des variables requises (EMAIL_USER et EMAIL_PASS)
     if (!this.emailUser || !this.emailPass) {
       this.logger.error(
-        'Variables EMAIL manquantes : EMAIL_USER et EMAIL_PASS doivent être définies',
+        'Variables EMAIL manquantes : EMAIL_USER et EMAIL_PASS doivent être définis',
       );
       this.isAvailable = false;
       return;
     }
 
     try {
-      // Création du transporteur SMTP
-      this.transporter = nodemailer.createTransport({
-        host: this.emailHost,
-        port: this.emailPort,
-        secure: this.emailSecure, // true pour 465, false pour 587
-        auth: {
-          user: this.emailUser,
-          pass: this.emailPass,
-        },
-        // Configuration supplémentaire pour Gmail
-        tls: {
-          rejectUnauthorized: false, // Utile en développement
-        },
-        connectionTimeout: 10000,
-        greetingTimeout: 10000,
-        socketTimeout: 30000,
-      });
+  this.logger.log(`Tentative de connexion SMTP: ${this.emailHost}:${this.emailPort}`);
+  
+  // Configuration adaptée selon le port
+  const transporterConfig: any = {
+    host: this.emailHost,
+    port: this.emailPort,
+    auth: {
+      user: this.emailUser,
+      pass: this.emailPass,
+    },
+    connectionTimeout: 30000,
+    greetingTimeout: 30000,
+    socketTimeout: 30000,
+  };
 
-      // Vérifier la connexion
-      await this.transporter.verify();
+  // Configuration SSL/TLS selon le port
+  if (this.emailPort === 465) {
+    transporterConfig.secure = true;
+    transporterConfig.tls = {
+      rejectUnauthorized: false,
+    };
+  } else {
+    transporterConfig.secure = false;
+    transporterConfig.tls = {
+      rejectUnauthorized: false,
+      ciphers: 'TLSv1.2',
+    };
+    transporterConfig.requireTLS = true;
+  }
 
-      this.isAvailable = true;
-      // Log avec email masqué
-      this.logger.log(
-        `Service EMAIL opérationnel (${this.maskEmail(this.emailUser)})`,
-      );
-      this.logger.log(` SMTP HOST: ${this.emailHost}:${this.emailPort}`);
-    } catch (error) {
+  this.transporter = nodemailer.createTransport(transporterConfig);
+
+  // Vérifier la connexion
+  await this.transporter.verify();
+
+  this.isAvailable = true;
+  this.logger.log(`✅ Service EMAIL opérationnel (${this.maskEmail(this.emailUser)}) sur ${this.emailHost}:${this.emailPort}`);
+} catch (error) {
       const msg = (error as Error).message;
       const sanitizedMsg = msg.replace(
         /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g,
         (email) => this.maskEmail(email),
       );
-      this.logger.error(`Échec initialisation EMAIL: ${sanitizedMsg}`);
+      this.logger.error(`❌ Échec initialisation EMAIL: ${sanitizedMsg}`);
 
       if (msg.includes('Invalid login') || msg.includes('535')) {
         this.logger.error(
-          "⚠️ Identifiants EMAIL invalides. Pour Gmail, utilisez un mot de passe d'application :\n" +
-            '   1. Activez la validation en deux étapes\n' +
-            "   2. Générez un mot de passe d'application sur https://myaccount.google.com/apppasswords\n" +
-            '   3. Utilisez ce mot de passe dans EMAIL_PASS',
+          '⚠️ Identifiants EMAIL invalides. Solutions possibles :\n' +
+          '   1. Vérifiez votre email et mot de passe\n' +
+          '   2. Pour Gmail, activez la validation en deux étapes et utilisez un mot de passe d\'application\n' +
+          '   3. Pour Outlook/Office365, utilisez le mot de passe normal\n' +
+          `   4. Configuration actuelle: USER=${this.maskEmail(this.emailUser)}, HOST=${this.emailHost}:${this.emailPort}`,
         );
       }
 
@@ -224,7 +219,6 @@ export class EmailConfig implements OnApplicationBootstrap, OnModuleDestroy {
         : undefined;
 
       // Envoi de l'email
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
       const info = await this.transporter.sendMail({
         from: `${options.fromName || this.fromName} <${options.from || this.fromEmail}>`,
         to: toAddresses,
@@ -245,13 +239,11 @@ export class EmailConfig implements OnApplicationBootstrap, OnModuleDestroy {
       this.emailSentTimestamps.push(new Date());
       const messageId =
         info && typeof info === 'object' && 'messageId' in info
-          ? // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
-            String(info.messageId)
+          ? String(info.messageId)
           : 'unknown';
 
-      // Log avec toutes les informations masquées
       this.logger.log(
-        `Email envoyé avec succès - Destinataire: ${this.maskArrayEmails(options.to)}, Sujet: ${options.subject.substring(0, 30)}${options.subject.length > 30 ? '...' : ''}, MessageId: ${this.maskString(messageId, 3, 3)}`,
+        `📧 Email envoyé - Destinataire: ${this.maskArrayEmails(options.to)}, Sujet: ${options.subject.substring(0, 50)}${options.subject.length > 50 ? '...' : ''}`,
       );
 
       return { success: true, messageId };
@@ -261,15 +253,12 @@ export class EmailConfig implements OnApplicationBootstrap, OnModuleDestroy {
         /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g,
         (email) => this.maskEmail(email),
       );
-      this.logger.error(`Échec envoi email: ${sanitizedMsg}`);
+      this.logger.error(`❌ Échec envoi email: ${sanitizedMsg}`);
 
-      // Si erreur d'authentification, tenter de réinitialiser
-      if (msg.includes('Invalid login') || msg.includes('535')) {
+      // Si erreur d'authentification, marquer comme indisponible
+      if (msg.includes('Invalid login') || msg.includes('535') || msg.includes('Authentication')) {
         this.isAvailable = false;
-        this.logger.warn(
-          "Problème d'authentification, tentative de reconnexion...",
-        );
-        await this.initialize();
+        this.logger.warn('⚠️ Problème d\'authentification, service email désactivé');
       }
 
       return { success: false, error: sanitizedMsg };
@@ -304,7 +293,7 @@ export class EmailConfig implements OnApplicationBootstrap, OnModuleDestroy {
     const errors: string[] = [];
 
     this.logger.log(
-      `Envoi groupé d'emails - Destinataires: ${recipients.length}, Sujet: ${subject.substring(0, 30)}${subject.length > 30 ? '...' : ''}`,
+      `📧 Envoi groupé d'emails - Destinataires: ${recipients.length}, Sujet: ${subject.substring(0, 50)}${subject.length > 50 ? '...' : ''}`,
     );
 
     for (const recipient of recipients) {
@@ -318,16 +307,15 @@ export class EmailConfig implements OnApplicationBootstrap, OnModuleDestroy {
         success++;
       } else {
         failed++;
-        // Ne pas logger l'email complet dans l'erreur
         errors.push(`${this.maskEmail(recipient.email)}: ${result.error}`);
       }
 
-      // Pause pour éviter le rate limiting de Gmail (max 500/jour)
+      // Pause pour éviter le rate limiting
       await this.delay(1000);
     }
 
     this.logger.log(
-      `Envoi groupé terminé - Succès: ${success}, Échecs: ${failed}`,
+      `✅ Envoi groupé terminé - Succès: ${success}, Échecs: ${failed}`,
     );
 
     return { success, failed, errors };
@@ -359,8 +347,11 @@ export class EmailConfig implements OnApplicationBootstrap, OnModuleDestroy {
       if (!this.isAvailable) {
         await this.initialize();
       }
-      await this.transporter.verify();
-      return { success: true, message: 'Connexion EMAIL réussie' };
+      if (this.transporter) {
+        await this.transporter.verify();
+        return { success: true, message: '✅ Connexion EMAIL réussie' };
+      }
+      return { success: false, message: 'Transporteur non initialisé' };
     } catch (error) {
       const msg = (error as Error).message;
       const sanitizedMsg = msg.replace(
@@ -369,7 +360,7 @@ export class EmailConfig implements OnApplicationBootstrap, OnModuleDestroy {
       );
       return {
         success: false,
-        message: `Échec de connexion: ${sanitizedMsg}`,
+        message: `❌ Échec de connexion: ${sanitizedMsg}`,
       };
     }
   }
@@ -385,7 +376,7 @@ export class EmailConfig implements OnApplicationBootstrap, OnModuleDestroy {
 
     const result = await this.sendEmail({
       to,
-      subject: 'Test de configuration EMAIL',
+      subject: '🔧 Test de configuration EMAIL - SuGu',
       html,
     });
 

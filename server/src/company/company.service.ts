@@ -40,7 +40,6 @@ export class CompanyService {
   // ==========================================================================
   // CRÉATION — MANAGER uniquement
   // ==========================================================================
-
   async create(
     createDto: CreateCompanyDto,
     userId: string,
@@ -50,6 +49,21 @@ export class CompanyService {
       throw new ForbiddenException('Seul un manager peut créer une société');
     }
 
+    // Vérification idempotente : société récente identique
+    const recentCompany = await this.prisma.managerProfile.findFirst({
+      where: {
+        userId,
+        companyName: createDto.companyName,
+        createdAt: { gte: new Date(Date.now() - 30 * 1000) }, // 30 secondes
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    if (recentCompany) {
+      this.logger.debug(`Returning existing recent company ${recentCompany.id}`);
+      return this.mapToResponse(recentCompany);
+    }
+
     const existing = await this.prisma.managerProfile.findUnique({
       where: { userId },
     });
@@ -57,7 +71,6 @@ export class CompanyService {
       throw new ConflictException('Ce manager possède déjà une société');
     }
 
-    // [B2] Use shared slug utility — no timestamp suffix
     const companySlug = createDto.companySlug
       ? createDto.companySlug
       : await generateUniqueSlug(createDto.companyName, (slug) =>
@@ -107,7 +120,6 @@ export class CompanyService {
     );
     return this.mapToResponse(profile);
   }
-
   // ==========================================================================
   // LECTURE
   // ==========================================================================
@@ -719,7 +731,7 @@ export class CompanyService {
     }
 
     const result = await this.cloudinaryService.uploadFile(file, {
-      folder: 'company-logos',
+      subFolder: 'company/logos',
       transformations: [{ width: 400, height: 400, crop: 'fill' }],
     });
 

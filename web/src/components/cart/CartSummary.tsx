@@ -1,12 +1,12 @@
 'use client';
 
 import { ShoppingCart, AlertTriangle } from 'lucide-react';
-import { Button } from '@/src/components/ui/button';
-import { cn } from '@/src/lib/utils';
-import { Cart } from '@/src/types/cart.types';
+import { Button } from '@/components/ui/button';
+import { cn } from '@/lib/utils';
+import { CartItem, CartResponse } from '@/types/cart';
 
 interface CartSummaryProps {
-  cart: Cart;
+  cart: CartResponse;
   onCheckout: () => void;
   onClear: () => void;
   checkoutLoading?: boolean;
@@ -21,7 +21,7 @@ export function CartSummary({
   className,
 }: CartSummaryProps) {
   const hasIssues = cart.items.some(
-    item => item.isUnavailable || item.stockChanged
+    (    item:CartItem) => item.isUnavailable || item.stockChanged
   );
   const canCheckout = cart.items.length > 0 && !hasIssues;
 

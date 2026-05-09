@@ -4,9 +4,20 @@ import { StockService } from '@/stock/stock.service';
 import { StockGateway } from '@/stock/stock.gateway';
 import { PrismaModule } from '@/database/prisma.module';
 import { MailModule } from '@/mail/mail.module';
+import { JwtModule } from '@nestjs/jwt';
+import { ConfigService } from '@nestjs/config';
 
 @Module({
-  imports: [PrismaModule, MailModule],
+  imports: [
+    JwtModule.registerAsync({
+      inject: [ConfigService],
+      useFactory: (configService: ConfigService) => ({
+        secret: configService.get<string>('JWT_SECRET') || process.env.JWT_SECRET,
+        signOptions: { expiresIn: '1d' },
+      }),
+    }),
+    
+    PrismaModule, MailModule],
   controllers: [StockController],
   providers: [StockService, StockGateway],
   exports: [StockService],

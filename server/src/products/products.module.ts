@@ -12,6 +12,7 @@ import { ProductsRepository } from '@/products/repositories/products.repository'
 import { ProductsService } from '@/products/products.service';
 import { RealTimeSalesService } from '@/common/events/real-time-sales.service';
 import { AppEventsService } from '@/common/events/app-events.service';
+import { IdempotencyService } from '@/common/services/idempotency.service';
 
 @Module({
   imports: [
@@ -33,6 +34,7 @@ import { AppEventsService } from '@/common/events/app-events.service';
     ProductsGateway,
     ProductsService,
     ProductsRepository,
+    IdempotencyService,
   ],
   exports: [ProductsService, ProductsRepository],
 })

@@ -1,81 +1,53 @@
-'use client';
-
+// hooks/useFavorites.ts
 import { useState, useEffect, useCallback } from 'react';
-import { ProductResponse } from '@/src/types/products.types';
+import { useAuth } from './useAuth';
+import { productService } from '@/services/product.service';
 
-const FAVORITES_KEY = 'sugu_favorites';
-
-export function useFavorites() {
-  const [favorites, setFavorites] = useState<Set<string>>(new Set());
-  const [isLoaded, setIsLoaded] = useState(false);
-
-  // Charger les favoris depuis localStorage au montage
-  useEffect(() => {
-    try {
-      const stored = localStorage.getItem(FAVORITES_KEY);
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        setFavorites(new Set(parsed));
-      }
-    } catch {
-      // Ignorer les erreurs localStorage
-    }
-    setIsLoaded(true);
-  }, []);
-
-  // Sauvegarder dans localStorage à chaque changement
-  useEffect(() => {
-    if (isLoaded) {
-      try {
-        localStorage.setItem(FAVORITES_KEY, JSON.stringify([...favorites]));
-      } catch {
-        // Ignorer les erreurs localStorage
-      }
-    }
-  }, [favorites, isLoaded]);
-
-  const isFavorite = useCallback(
-    (productId: string) => favorites.has(productId),
-    [favorites]
-  );
-
-  const toggleFavorite = useCallback((productId: string) => {
-    setFavorites(prev => {
-      const next = new Set(prev);
-      if (next.has(productId)) {
-        next.delete(productId);
-      } else {
-        next.add(productId);
-      }
-      return next;
-    });
-  }, []);
-
-  const addFavorite = useCallback((productId: string) => {
-    setFavorites(prev => new Set(prev).add(productId));
-  }, []);
-
-  const removeFavorite = useCallback((productId: string) => {
-    setFavorites(prev => {
-      const next = new Set(prev);
-      next.delete(productId);
-      return next;
-    });
-  }, []);
-
-  const clearFavorites = useCallback(() => {
-    setFavorites(new Set());
-  }, []);
-
-  return {
-    favorites: [...favorites],
-    isFavorite,
-    toggleFavorite,
-    addFavorite,
-    removeFavorite,
-    clearFavorites,
-    count: favorites.size,
-  };
+interface UseFavoritesReturn {
+  favorites: string[];
+  toggleFavorite: (productId: string) => Promise<void>;
+  isFavorite: (productId: string) => boolean;
+  isLoading: boolean;
 }
 
-export default useFavorites;
+export function useFavorites(): UseFavoritesReturn {
+  const { user, isAuthenticated } = useAuth();
+  const [favorites, setFavorites] = useState<string[]>([]);
+  const [isLoading, setIsLoading] = useState(false);
+
+  // Charger les favoris depuis localStorage (simulé)
+  useEffect(() => {
+    if (isAuthenticated && user) {
+      const saved = localStorage.getItem(`favorites_${user.id}`);
+      if (saved) {
+        setFavorites(JSON.parse(saved));
+      }
+    }
+  }, [isAuthenticated, user]);
+
+  const toggleFavorite = useCallback(async (productId: string) => {
+    if (!isAuthenticated || !user) {
+      // Rediriger vers login ou afficher message
+      console.log('Veuillez vous connecter pour ajouter aux favoris');
+      return;
+    }
+
+    setIsLoading(true);
+    try {
+      const newFavorites = favorites.includes(productId)
+        ? favorites.filter(id => id !== productId)
+        : [...favorites, productId];
+      
+      setFavorites(newFavorites);
+      localStorage.setItem(`favorites_${user.id}`, JSON.stringify(newFavorites));
+    } finally {
+      setIsLoading(false);
+    }
+  }, [favorites, isAuthenticated, user]);
+
+  const isFavorite = useCallback((productId: string): boolean => {
+    return favorites.includes(productId);
+  }, [favorites]);
+
+  return { favorites, toggleFavorite, isFavorite, isLoading };
+}

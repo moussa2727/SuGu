@@ -1,8 +1,8 @@
 import { Suspense } from 'react';
 import { ReactNode } from 'react';
 import { Metadata } from 'next';
-import { MainLoader } from '@/src/components/shared/main-loader';
-import { WebSocketProvider } from '@/src/contexts/WebSocketContext';
+import { MainLoader } from '@/components/shared/main-loader';
+import { WsProvider } from '@/websocket';
 
 export const metadata: Metadata = {
   title: 'SuGu - Marketplace en ligne',
@@ -22,10 +22,10 @@ export const metadata: Metadata = {
 
 export default function ProductsLayout({ children }: { children: ReactNode }) {
   return (
-    <WebSocketProvider>
+    <WsProvider>
       <Suspense fallback={<MainLoader />}>
         <main className='min-h-full flex flex-col'>{children}</main>
       </Suspense>
-    </WebSocketProvider>
+    </WsProvider>
   );
 }

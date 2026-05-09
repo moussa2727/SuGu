@@ -12,25 +12,6 @@ import { WsJwtGuard } from '@/common/guards/ws-jwt.guard';
 import { UserRole } from '@prisma/client';
 
 // ============================================================================
-// CART GATEWAY
-//
-// Rooms WebSocket :
-//   user:{userId}    → événements du panier du client (SEULE room utilisée)
-//   company:{id}     → order:created pour les managers
-//
-// Règle workflow : Les événements cart vont sur user:{userId} UNIQUEMENT
-// Jamais sur 'admins' — l'admin n'a aucun accès au panier
-//
-// Événements émis :
-//   cart:updated          → article ajouté, modifié, supprimé
-//   cart:cleared          → panier vidé
-//   cart:converted        → checkout réussi
-//   cart:item_unavailable → produit désactivé (propagation depuis ProductsService)
-//   cart:price_changed    → prix changé (propagation depuis ProductsService)
-//   cart:stock_changed    → stock insuffisant (propagation depuis ProductsService)
-//   cart:expired          → panier CLIENT expiré après 30 jours
-//   order:created         → sur la room company du manager après checkout
-// ============================================================================
 
 @WebSocketGateway({
   namespace: 'cart',

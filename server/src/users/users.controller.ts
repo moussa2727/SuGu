@@ -14,14 +14,14 @@ import {
   Query,
   HttpStatus,
   HttpCode,
+  BadRequestException,
   ForbiddenException,
   ParseIntPipe,
   DefaultValuePipe,
   NotFoundException,
-  ParseUUIDPipe,
   Res,
 } from '@nestjs/common';
-import express from 'express';
+import type express from 'express';
 import {
   ApiTags,
   ApiOperation,
@@ -258,7 +258,8 @@ export class UsersController {
   @ApiOperation({ summary: 'Récupérer un utilisateur par ID (ADMIN)' })
   @ApiResponse({ status: 200, type: UserResponseDto })
   async findUserById(
-    @Param('id', ParseUUIDPipe) id: string,
+    @Param('id') id: string,
+    @CurrentUser() admin: CurrentUserType,
   ): Promise<UserResponseDto> {
     const user = await this.usersService.findById(id);
     if (!user) {
@@ -288,7 +289,7 @@ export class UsersController {
   @ApiOperation({ summary: 'Mettre à jour un utilisateur (ADMIN)' })
   @ApiResponse({ status: 200, type: UserResponseDto })
   async updateUser(
-    @Param('id', ParseUUIDPipe) id: string,
+    @Param('id') id: string,
     @Body() updateUserDto: AdminUpdateUserDto,
     @CurrentUser() admin: CurrentUserType,
   ): Promise<UserResponseDto> {
@@ -317,7 +318,7 @@ export class UsersController {
   @ApiOperation({ summary: 'Activer/désactiver un utilisateur (ADMIN)' })
   @ApiResponse({ status: 200, type: UserResponseDto })
   async updateUserStatus(
-    @Param('id', ParseUUIDPipe) id: string,
+    @Param('id') id: string,
     @Body() updateStatusDto: UpdateUserStatusDto,
     @CurrentUser() admin: CurrentUserType,
   ): Promise<UserResponseDto> {
@@ -329,7 +330,7 @@ export class UsersController {
   @ApiOperation({ summary: "Changer le rôle d'un utilisateur (ADMIN)" })
   @ApiResponse({ status: 200, type: UserResponseDto })
   async updateUserRole(
-    @Param('id', ParseUUIDPipe) id: string,
+    @Param('id') id: string,
     @Body() updateRoleDto: UpdateRoleDto,
     @CurrentUser() admin: CurrentUserType,
   ): Promise<UserResponseDto> {
@@ -341,13 +342,13 @@ export class UsersController {
   @ApiOperation({ summary: 'Suspendre temporairement un utilisateur (ADMIN)' })
   @ApiResponse({ status: 200 })
   async suspendUser(
-    @Param('id', ParseUUIDPipe) id: string,
+    @Param('id') id: string,
     @Body('until') until: string,
     @Body('reason') reason: string,
     @CurrentUser() admin: CurrentUserType,
   ): Promise<UserResponseDto> {
     if (!until) {
-      throw new ForbiddenException('La date de fin de suspension est requise');
+      throw new BadRequestException('La date de fin de suspension est requise');
     }
     return this.usersService.suspendUser(id, new Date(until), reason, admin.id);
   }
@@ -357,7 +358,7 @@ export class UsersController {
   @ApiOperation({ summary: "Lever la suspension d'un utilisateur (ADMIN)" })
   @ApiResponse({ status: 200 })
   async unsuspendUser(
-    @Param('id', ParseUUIDPipe) id: string,
+    @Param('id') id: string,
   ): Promise<UserResponseDto> {
     return this.usersService.unsuspendUser(id);
   }
@@ -369,7 +370,7 @@ export class UsersController {
   @ApiResponse({ status: 204 })
   @HttpCode(HttpStatus.NO_CONTENT)
   async removeUser(
-    @Param('id', ParseUUIDPipe) id: string,
+    @Param('id') id: string,
     @CurrentUser() admin: CurrentUserType,
   ): Promise<void> {
     await this.usersService.remove(id, admin.id);
@@ -403,7 +404,7 @@ export class UsersController {
   @Roles(UserRole.ADMIN)
   @ApiOperation({ summary: "Liste des sessions d'un utilisateur (ADMIN)" })
   @ApiResponse({ status: 200 })
-  async getUserSessions(@Param('id', ParseUUIDPipe) id: string) {
+  async getUserSessions(@Param('id') id: string) {
     return this.usersService.getUserSessions(id);
   }
 
@@ -415,7 +416,7 @@ export class UsersController {
   @ApiResponse({ status: 204 })
   @HttpCode(HttpStatus.NO_CONTENT)
   async revokeAllUserSessions(
-    @Param('id', ParseUUIDPipe) id: string,
+    @Param('id') id: string,
     @CurrentUser() admin: CurrentUserType,
   ): Promise<void> {
     await this.usersService.revokeAllUserSessions(id, admin.id);
@@ -426,7 +427,7 @@ export class UsersController {
   @ApiOperation({ summary: "Historique d'activité d'un utilisateur (ADMIN)" })
   @ApiResponse({ status: 200 })
   async getUserActivity(
-    @Param('id', ParseUUIDPipe) id: string,
+    @Param('id') id: string,
     @Query('page', new DefaultValuePipe(1), ParseIntPipe) page: number,
     @Query('limit', new DefaultValuePipe(20), ParseIntPipe) limit: number,
   ) {
@@ -439,7 +440,7 @@ export class UsersController {
     summary: "Exporter les données d'un utilisateur (RGPD - ADMIN)",
   })
   @ApiResponse({ status: 200 })
-  async exportUserData(@Param('id', ParseUUIDPipe) id: string) {
+  async exportUserData(@Param('id') id: string) {
     return this.usersService.exportUserData(id);
   }
 }

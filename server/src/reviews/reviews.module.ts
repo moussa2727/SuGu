@@ -5,6 +5,7 @@ import { ReviewsController } from './reviews.controller';
 import { ReviewsGateway } from './reviews.gateway';
 import { ReviewsService } from './reviews.service';
 import { PrismaModule } from '@/database/prisma.module';
+import { IdempotencyService } from '@/common/services/idempotency.service';
 
 @Module({
   imports: [
@@ -18,7 +19,8 @@ import { PrismaModule } from '@/database/prisma.module';
     }),
   ],
   controllers: [ReviewsController],
-  providers: [ReviewsService, ReviewsGateway],
+  providers: [ReviewsService, ReviewsGateway,    IdempotencyService,
+  ],
   exports: [ReviewsService],
 })
 export class ReviewsModule {}

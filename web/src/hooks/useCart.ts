@@ -1,368 +1,129 @@
-/**
- * Hook de gestion du panier (Cart)
- * Simplifié pour correspondre strictement au backend
- */
-import { useCallback, useState } from 'react';
-import { cartService } from '@/src/services/cart.service';
-import { useAuthStore } from '@/src/stores/authStore';
-import { useCartStore } from '@/src/stores/cartStore';
-import {
-  Cart,
-  AddToCartData,
-  UpdateCartItemData,
-} from '@/src/types/cart.types';
-import { addToCartSchema, updateCartItemSchema } from '@/src/validators/cart';
-import { ZodError } from 'zod';
-
 // ============================================================================
-// Helper pour formater les erreurs Zod
+// HOOK - CART
 // ============================================================================
+// hooks/useCart.ts
 
-function formatZodErrors(
-  error: ZodError
-): Array<{ path: string; message: string }> {
-  return error.issues.map(issue => ({
-    path: issue.path.join('.'),
-    message: issue.message,
-  }));
-}
+import { useCartStore } from '@/stores/cart.store';
+import { useCallback, useEffect } from 'react';
+import { useAuthStore } from '@/stores/auth.store';
+import { getOrCreateSessionId } from '@/utils/session';
+import type { AddToCartData, UpdateCartItemData } from '@/types/cart';
 
-interface MutationResult<T = unknown> {
-  data?: T;
-  error?: string;
-  validationErrors?: Array<{ path: string; message: string }>;
-}
-
-// ============================================================================
-// Hook useCart
-// ============================================================================
-
-export function useCart() {
-  const store = useCartStore();
-  const { user } = useAuthStore();
-  const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const isAuthenticated = !!user;
-
-  const clearError = useCallback(() => {
-    setError(null);
-  }, []);
-
-  // -------------------------------------------------------------------------
-  // Récupérer le panier
-  // -------------------------------------------------------------------------
-  const fetchCart = useCallback(async (): Promise<MutationResult<Cart>> => {
-    if (!isAuthenticated) {
-      return { error: 'Vous devez être connecté pour voir votre panier' };
-    }
-
-    setIsLoading(true);
-    clearError();
-
-    try {
-      const response = await cartService.getCart();
-
-      if (!response.success) {
-        setError(
-          response.error?.message || 'Erreur lors de la récupération du panier'
-        );
-        return { error: response.error?.message };
-      }
-
-      if (response.data) {
-        store.setCart(response.data);
-      }
-
-      return { data: response.data };
-    } catch (err) {
-      const message = err instanceof Error ? err.message : 'Erreur inconnue';
-      setError(message);
-      return { error: message };
-    } finally {
-      setIsLoading(false);
-    }
-  }, [isAuthenticated, store, clearError]);
-
-  // -------------------------------------------------------------------------
-  // Ajouter au panier
-  // -------------------------------------------------------------------------
-  const addToCart = useCallback(
-    async (data: AddToCartData): Promise<MutationResult<Cart>> => {
-      if (!isAuthenticated) {
-        return { error: 'Vous devez être connecté pour ajouter au panier' };
-      }
-
-      setIsLoading(true);
-      clearError();
-
-      try {
-        const validationResult = addToCartSchema.safeParse(data);
-
-        if (!validationResult.success) {
-          return {
-            error: 'Données invalides',
-            validationErrors: formatZodErrors(validationResult.error),
-          };
-        }
-
-        const response = await cartService.addToCart(validationResult.data);
-
-        if (!response.success) {
-          setError(
-            response.error?.message || "Erreur lors de l'ajout au panier"
-          );
-          return { error: response.error?.message };
-        }
-
-        if (response.data) {
-          store.setCart(response.data);
-        }
-
-        return { data: response.data };
-      } catch (err) {
-        const message = err instanceof Error ? err.message : 'Erreur inconnue';
-        setError(message);
-        return { error: message };
-      } finally {
-        setIsLoading(false);
-      }
-    },
-    [isAuthenticated, store, clearError]
-  );
-
-  // -------------------------------------------------------------------------
-  // Mettre à jour la quantité
-  // -------------------------------------------------------------------------
-  const updateQuantity = useCallback(
-    async (itemId: string, quantity: number): Promise<MutationResult<Cart>> => {
-      if (!isAuthenticated) {
-        return { error: 'Vous devez être connecté' };
-      }
-
-      setIsLoading(true);
-      clearError();
-
-      try {
-        const validationResult = updateCartItemSchema.safeParse({ quantity });
-
-        if (!validationResult.success) {
-          return {
-            error: 'Quantité invalide',
-            validationErrors: formatZodErrors(validationResult.error),
-          };
-        }
-
-        const response = await cartService.updateCartItem(
-          itemId,
-          validationResult.data
-        );
-
-        if (!response.success) {
-          setError(response.error?.message || 'Erreur lors de la mise à jour');
-          return { error: response.error?.message };
-        }
-
-        if (response.data) {
-          store.setCart(response.data);
-        }
-
-        return { data: response.data };
-      } catch (err) {
-        const message = err instanceof Error ? err.message : 'Erreur inconnue';
-        setError(message);
-        return { error: message };
-      } finally {
-        setIsLoading(false);
-      }
-    },
-    [isAuthenticated, store, clearError]
-  );
-
-  // -------------------------------------------------------------------------
-  // Supprimer un article
-  // -------------------------------------------------------------------------
-  const removeFromCart = useCallback(
-    async (itemId: string): Promise<MutationResult<Cart>> => {
-      if (!isAuthenticated) {
-        return { error: 'Vous devez être connecté' };
-      }
-
-      setIsLoading(true);
-      clearError();
-
-      try {
-        const response = await cartService.removeFromCart(itemId);
-
-        if (!response.success) {
-          setError(response.error?.message || 'Erreur lors de la suppression');
-          return { error: response.error?.message };
-        }
-
-        if (response.data) {
-          store.setCart(response.data);
-        }
-
-        return { data: response.data };
-      } catch (err) {
-        const message = err instanceof Error ? err.message : 'Erreur inconnue';
-        setError(message);
-        return { error: message };
-      } finally {
-        setIsLoading(false);
-      }
-    },
-    [isAuthenticated, store, clearError]
-  );
-
-  // -------------------------------------------------------------------------
-  // Vider le panier
-  // -------------------------------------------------------------------------
-  const clearCart = useCallback(async (): Promise<MutationResult<Cart>> => {
-    if (!isAuthenticated) {
-      return { error: 'Vous devez être connecté' };
-    }
-
-    setIsLoading(true);
-    clearError();
-
-    try {
-      const response = await cartService.clearCart();
-
-      if (!response.success) {
-        setError(response.error?.message || 'Erreur lors du vidage du panier');
-        return { error: response.error?.message };
-      }
-
-      if (response.data) {
-        store.setCart(response.data);
-      }
-
-      return { data: response.data };
-    } catch (err) {
-      const message = err instanceof Error ? err.message : 'Erreur inconnue';
-      setError(message);
-      return { error: message };
-    } finally {
-      setIsLoading(false);
-    }
-  }, [isAuthenticated, store, clearError]);
-
-  // -------------------------------------------------------------------------
-  // Convertir en commande (checkout)
-  // -------------------------------------------------------------------------
-  const checkout = useCallback(async (): Promise<
-    MutationResult<{ orderId: string; orderNumber: string }>
-  > => {
-    if (!isAuthenticated) {
-      return { error: 'Vous devez être connecté pour passer commande' };
-    }
-
-    if (!store.hasItems) {
-      return { error: 'Votre panier est vide' };
-    }
-
-    setIsLoading(true);
-    clearError();
-
-    try {
-      const response = await cartService.convertToOrder();
-
-      if (!response.success) {
-        setError(response.error?.message || 'Erreur lors du checkout');
-        return { error: response.error?.message };
-      }
-
-      // Vider le panier local après une commande réussie
-      if (response.data) {
-        store.clearCart();
-      }
-
-      return { data: response.data };
-    } catch (err) {
-      const message = err instanceof Error ? err.message : 'Erreur inconnue';
-      setError(message);
-      return { error: message };
-    } finally {
-      setIsLoading(false);
-    }
-  }, [isAuthenticated, store, clearError]);
-
-  // -------------------------------------------------------------------------
-  // Sync panier avec le serveur
-  // -------------------------------------------------------------------------
-  const syncCart = useCallback(async () => {
-    if (isAuthenticated) {
-      await fetchCart();
-    }
-  }, [isAuthenticated, fetchCart]);
-
-  // -------------------------------------------------------------------------
-  // Validation de disponibilité des produits
-  // -------------------------------------------------------------------------
-  const checkProductAvailability = useCallback(
-    async (
-      productId: string,
-      quantity: number
-    ): Promise<
-      MutationResult<{ available: boolean; currentStock: number }>
-    > => {
-      if (!isAuthenticated) {
-        return { error: 'Vous devez être connecté' };
-      }
-
-      setIsLoading(true);
-      clearError();
-
-      try {
-        const response = await cartService.checkProductAvailability(
-          productId,
-          quantity
-        );
-
-        if (!response.success) {
-          setError(
-            response.error?.message ||
-              'Erreur lors de la vérification de disponibilité'
-          );
-          return { error: response.error?.message };
-        }
-
-        return { data: response.data };
-      } catch (err) {
-        const message = err instanceof Error ? err.message : 'Erreur inconnue';
-        setError(message);
-        return { error: message };
-      } finally {
-        setIsLoading(false);
-      }
-    },
-    [isAuthenticated, clearError]
-  );
-
-  return {
-    // État du store
-    cart: store.cart,
-    itemCount: store.itemCount,
-    totalAmount: store.totalAmount,
-    hasItems: store.hasItems,
-
-    // État local
+export const useCart = () => {
+  const {
+    cart,
     isLoading,
     error,
-    isAuthenticated,
-
-    // Actions de base
+    isCheckingOut,
     fetchCart,
     addToCart,
-    updateQuantity,
+    updateCartItem,
     removeFromCart,
     clearCart,
     checkout,
-    syncCart,
+    revalidateCart,
+    resetCart,
     clearError,
+    // Actions anonymes
+    initAnonymousCart,
+    addToAnonymousCart,
+    updateAnonymousCartItem,
+    removeFromAnonymousCart,
+    clearAnonymousCart,
+    mergeCarts,
+  } = useCartStore();
 
-    // Actions avancées
-    checkProductAvailability,
+  const { isAuthenticated } = useAuthStore();
+
+  // Auto-initialisation du panier anonyme si non authentifié
+  useEffect(() => {
+    if (!isAuthenticated) {
+      const sessionId = getOrCreateSessionId();
+      initAnonymousCart(sessionId);
+    }
+  }, [isAuthenticated, initAnonymousCart]);
+
+  // Action intelligente : utilise la bonne méthode selon l'état d'auth
+  const handleAddToCart = useCallback(async (data: AddToCartData) => {
+    if (isAuthenticated) {
+      return await addToCart(data);
+    } else {
+      const sessionId = getOrCreateSessionId();
+      return await addToAnonymousCart(sessionId, data);
+    }
+  }, [isAuthenticated, addToCart, addToAnonymousCart]);
+
+  const handleUpdateCartItem = useCallback(async (itemId: string, data: UpdateCartItemData) => {
+    if (isAuthenticated) {
+      return await updateCartItem(itemId, data);
+    } else {
+      const sessionId = getOrCreateSessionId();
+      return await updateAnonymousCartItem(sessionId, itemId, data);
+    }
+  }, [isAuthenticated, updateCartItem, updateAnonymousCartItem]);
+
+  const handleRemoveFromCart = useCallback(async (itemId: string) => {
+    if (isAuthenticated) {
+      return await removeFromCart(itemId);
+    } else {
+      const sessionId = getOrCreateSessionId();
+      return await removeFromAnonymousCart(sessionId, itemId);
+    }
+  }, [isAuthenticated, removeFromCart, removeFromAnonymousCart]);
+
+  const handleClearCart = useCallback(async () => {
+    if (isAuthenticated) {
+      return await clearCart();
+    } else {
+      const sessionId = getOrCreateSessionId();
+      return await clearAnonymousCart(sessionId);
+    }
+  }, [isAuthenticated, clearCart, clearAnonymousCart]);
+
+  const handleCheckout = useCallback(async () => {
+    return await checkout();
+  }, [checkout]);
+
+  const handleRevalidate = useCallback(async () => {
+    return await revalidateCart();
+  }, [revalidateCart]);
+
+  const handleMergeCarts = useCallback(async () => {
+    const sessionId = localStorage.getItem('anonymous_session_id');
+    if (sessionId && isAuthenticated) {
+      await mergeCarts(sessionId);
+      localStorage.removeItem('anonymous_session_id');
+    }
+  }, [isAuthenticated, mergeCarts]);
+
+  // Calcul des totaux
+  const itemCount = cart?.totalItems ?? 0;
+  const totalAmount = cart?.totalAmount ?? 0;
+
+  return {
+    // State
+    cart,
+    items: cart?.items ?? [],
+    itemCount,
+    totalAmount,
+    isLoading,
+    error,
+    isCheckingOut,
+    isAuthenticated,
+    // Actions intelligentes (auto switch auth/anonymous)
+    addToCart: handleAddToCart,
+    updateCartItem: handleUpdateCartItem,
+    removeFromCart: handleRemoveFromCart,
+    clearCart: handleClearCart,
+    fetchCart,
+    checkout: handleCheckout,
+    revalidateCart: handleRevalidate,
+    mergeCarts: handleMergeCarts,
+    // Actions forcées (utiles pour cas particuliers)
+    forceAddToAnonymousCart: addToAnonymousCart,
+    forceAddToAuthenticatedCart: addToCart,
+    // Utils
+    resetCart,
+    clearError,
   };
-}
+};

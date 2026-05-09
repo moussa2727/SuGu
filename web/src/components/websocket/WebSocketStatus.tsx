@@ -1,28 +1,24 @@
 'use client';
 
-import React, { useContext } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Wifi, WifiOff, Loader2 } from 'lucide-react';
-import { Badge } from '@/src/components/ui/badge';
-import { WebSocketContext } from '@/src/contexts/WebSocketContext';
+import { Badge } from '@/components/ui/badge';
+import { useWsStatus } from '@/websocket';
+interface WebSocketStatusProps {
+  showDetailed?: boolean;
+  namespace?: 'auth' | 'contacts' | 'orders' | 'products' | 'users' | 'cart';
+}
 
-export const WebSocketStatus: React.FC = () => {
-  // Safe access to context - returns undefined if not available
-  const context = useContext(WebSocketContext);
-
-  // If context is not available, render nothing or a default state
-  if (!context) {
-    return (
-      <Badge
-        variant='outline'
-        className='bg-gray-500 text-white border-none flex items-center gap-1'
-      >
-        <WifiOff className='h-3 w-3' />
-        <span className='text-xs'>Hors ligne</span>
-      </Badge>
-    );
-  }
-
-  const { isConnected, isConnecting, error } = context;
+export const WebSocketStatus: React.FC<WebSocketStatusProps> = ({ 
+  showDetailed = false,
+  namespace = 'auth'
+}) => {
+  // Utiliser le hook existant pour n'importe quel namespace
+  const wsStatus = useWsStatus(namespace);
+  
+  const isConnected = wsStatus.status === 'connected';
+  const isConnecting = wsStatus.status === 'connecting' || wsStatus.status === 'reconnecting';
+  const error = wsStatus.error;
 
   const getStatusColor = () => {
     if (isConnected) return 'bg-green-500';
@@ -41,7 +37,6 @@ export const WebSocketStatus: React.FC = () => {
   const getStatusIcon = () => {
     if (isConnected) return <Wifi className='h-3 w-3' />;
     if (isConnecting) return <Loader2 className='h-3 w-3 animate-spin' />;
-    if (error) return <WifiOff className='h-3 w-3' />;
     return <WifiOff className='h-3 w-3' />;
   };
 
@@ -49,15 +44,21 @@ export const WebSocketStatus: React.FC = () => {
     <div className='flex items-center gap-2'>
       <Badge
         variant='outline'
-        className={`${getStatusColor()} text-white border-none flex items-center gap-1 hover:bg-blue-500 hover:text-white`}
+        className={`${getStatusColor()} text-white border-none hover:text-black  flex items-center gap-1`}
       >
         {getStatusIcon()}
         <span className='text-xs'>{getStatusText()}</span>
       </Badge>
 
-      {error && (
+      {showDetailed && error && (
         <span className='text-xs text-red-500 max-w-32 truncate' title={error}>
           {error}
+        </span>
+      )}
+      
+      {showDetailed && namespace === 'contacts' && isConnected && (
+        <span className='text-xs text-green-500 ml-2'>
+          Temps réel actif
         </span>
       )}
     </div>

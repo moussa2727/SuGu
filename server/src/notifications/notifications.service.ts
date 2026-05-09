@@ -26,7 +26,7 @@ import {
   deliveryTemplate,
   stockAlertTemplate,
   systemTemplate,
-} from '@/mail/templates/orders';
+} from '@/common/templates/orders';
 import { PaginatedResult, PaginationUtil } from '@/common/utils';
 
 interface NotificationWithUser extends Notification {

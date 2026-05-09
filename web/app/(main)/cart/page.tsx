@@ -3,68 +3,70 @@
 import { useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { ShoppingCart, AlertTriangle, ChevronLeft } from 'lucide-react';
-import { CartItem } from '@/src/components/cart/CartItem';
-import { CartSummary } from '@/src/components/cart/CartSummary';
-import { Alert, AlertDescription } from '@/src/components/ui/alert';
-import { Button } from '@/src/components/ui/button';
-import { useCart } from '@/src/hooks/useCart';
-import { useAuthStore } from '@/src/stores/authStore';
+import { CartItem } from '@/components/cart/CartItem';
+import { CartSummary } from '@/components/cart/CartSummary';
+import { Alert, AlertDescription } from '@/components/ui/alert';
+import { Button } from '@/components/ui/button';
+import { useCart } from '@/hooks/useCart';
+import { useAuth } from '@/hooks/useAuth';
 
 export default function CartPage() {
   const router = useRouter();
-  const { user } = useAuthStore();
+  const { user, isAuthenticated } = useAuth();
   const {
     cart,
     itemCount,
-    hasItems,
     isLoading,
     error,
     fetchCart,
-    updateQuantity,
+    updateCartItem,
     removeFromCart,
     clearCart,
     checkout,
   } = useCart();
 
   useEffect(() => {
-    if (user) {
+    if (isAuthenticated && user) {
       fetchCart();
     }
-  }, [user, fetchCart]);
+  }, [isAuthenticated, user, fetchCart]);
 
   const handleQuantityChange = async (itemId: string, quantity: number) => {
-    const result = await updateQuantity(itemId, quantity);
-    if (result.error) {
-      console.error('Error updating quantity:', result.error);
+    const updatedCart = await updateCartItem(itemId, { quantity });
+    if (!updatedCart) {
+      console.error('Error updating quantity');
     }
   };
 
   const handleRemove = async (itemId: string) => {
-    const result = await removeFromCart(itemId);
-    if (result.error) {
-      console.error('Error removing item:', result.error);
+    const updatedCart = await removeFromCart(itemId);
+    if (!updatedCart) {
+      console.error('Error removing item');
     }
   };
 
   const handleClear = async () => {
     if (confirm('Voulez-vous vraiment vider votre panier ?')) {
-      const result = await clearCart();
-      if (result.error) {
-        console.error('Error clearing cart:', result.error);
+      const updatedCart = await clearCart();
+      if (!updatedCart) {
+        console.error('Error clearing cart');
       }
     }
   };
 
   const handleCheckout = async () => {
     const result = await checkout();
-    if (result.error) {
-      console.error('Error during checkout:', result.error);
-    } else if (result.data) {
-      router.push(`/orders/${result.data.orderId}`);
+    if (!result) {
+      console.error('Error during checkout');
+    } else {
+      router.push(`/orders/${result.orderId}`);
     }
   };
 
-  if (!user) {
+  const hasItems = cart && cart.items && cart.items.length > 0;
+  const totalItems = cart?.totalItems ?? 0;
+
+  if (!isAuthenticated || !user) {
     return (
       <div className='min-h-screen bg-gray-50 flex items-center justify-center'>
         <div className='text-center'>
@@ -116,7 +118,7 @@ export default function CartPage() {
           <div>
             <h1 className='text-2xl font-bold text-gray-900'>Mon panier</h1>
             <p className='text-sm text-gray-500'>
-              {itemCount} article{itemCount !== 1 ? 's' : ''}
+              {totalItems} article{totalItems !== 1 ? 's' : ''}
             </p>
           </div>
         </div>
@@ -141,7 +143,7 @@ export default function CartPage() {
               Voir les produits
             </Button>
           </div>
-        ) : cart ? (
+        ) : cart && cart.items ? (
           <div className='grid grid-cols-1 lg:grid-cols-3 gap-6'>
             <div className='lg:col-span-2 space-y-4'>
               {cart.items.map(item => (

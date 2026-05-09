@@ -12,8 +12,8 @@ import { ConfigService } from '@nestjs/config';
 import { Socket } from 'socket.io';
 import * as jwt from 'jsonwebtoken';
 
-// Types
-import { TokenPayload } from '../dto/token-payload.dto';
+// Repository (réutilisé)
+import { UsersRepository } from '@/users/users.repository';
 
 // Interface pour le socket avec utilisateur attaché
 interface AuthenticatedSocket extends Socket {
@@ -23,11 +23,9 @@ interface AuthenticatedSocket extends Socket {
     role: string;
     firstName: string;
     lastName: string;
+    managerProfileId?: string; // ✅ Ajout de managerProfileId
   };
 }
-
-// Repository (réutilisé)
-import { UsersRepository } from '@/users/users.repository';
 
 @Injectable()
 export class JwtWsStrategy extends PassportStrategy(Strategy, 'jwt-ws') {
@@ -53,7 +51,7 @@ export class JwtWsStrategy extends PassportStrategy(Strategy, 'jwt-ws') {
 
       if (!token) {
         this.logger.warn(
-          `WebSocket auth failed: No token provided for client ${client.id}`,
+          `WebSocket auth failed: No token provided for client`,
         );
         throw new UnauthorizedException('Token manquant');
       }
@@ -61,13 +59,14 @@ export class JwtWsStrategy extends PassportStrategy(Strategy, 'jwt-ws') {
       // Vérifier et décoder le token
       const jwtSecret =
         this.configService.get<string>('JWT_SECRET') || process.env.JWT_SECRET;
-      let payload: TokenPayload;
+      let payload: any;
 
       try {
-        payload = jwt.verify(token, jwtSecret!) as unknown as TokenPayload;
-      } catch {
+        payload = jwt.verify(token, jwtSecret!);
+        this.logger.debug(`Token décodé: sub=${payload.sub}, role=${payload.role}`);
+      } catch (err) {
         this.logger.warn(
-          `WebSocket auth failed: Invalid token for client ${client.id}`,
+          `WebSocket auth failed: Invalid token for client - ${(err as Error).message}`,
         );
         throw new UnauthorizedException('Token invalide');
       }
@@ -105,7 +104,9 @@ export class JwtWsStrategy extends PassportStrategy(Strategy, 'jwt-ws') {
         throw new UnauthorizedException('Compte temporairement suspendu');
       }
 
-      // Vérifier le statut du manager et de sa company
+      // ✅ Récupérer le managerProfileId si l'utilisateur est MANAGER
+      let managerProfileId: string | undefined = undefined;
+      
       if (user.role === 'MANAGER') {
         const profile = await this.usersRepository.findManagerProfile(user.id);
         if (!profile?.isActive || !profile?.companyIsActive) {
@@ -114,6 +115,14 @@ export class JwtWsStrategy extends PassportStrategy(Strategy, 'jwt-ws') {
           );
           throw new UnauthorizedException('Company ou manager désactivé');
         }
+        managerProfileId = profile?.id;
+        this.logger.debug(`Manager ${user.id} a managerProfileId: ${managerProfileId}`);
+      }
+
+      // ✅ Utiliser le managerProfileId du payload s'il existe (priorité au token)
+      // Cela permet de récupérer l'ID même si la requête DB échoue
+      if (payload.managerProfileId) {
+        managerProfileId = payload.managerProfileId;
       }
 
       // Attacher l'utilisateur au socket pour usage ultérieur
@@ -123,9 +132,10 @@ export class JwtWsStrategy extends PassportStrategy(Strategy, 'jwt-ws') {
         role: user.role,
         firstName: user.firstName,
         lastName: user.lastName,
+        managerProfileId: managerProfileId, // ✅ Attacher managerProfileId
       };
 
-      this.logger.log(`WebSocket auth success: User ${user.email} connected`);
+      this.logger.log(`WebSocket auth success: User ${user.email} (${user.role}) connected${managerProfileId ? `, managerProfileId: ${managerProfileId}` : ''}`);
 
       return (client as AuthenticatedSocket).user;
     } catch (error) {

@@ -5,33 +5,32 @@ import {
   welcomeTemplate,
   resetPasswordTemplate,
   passwordChangedTemplate,
-} from './templates/auth';
+} from '@/common/templates/auth';
 import {
   contactConfirmationTemplate,
   contactNotificationTemplate,
   contactReplyTemplate,
-} from './templates/contact';
-import { profileUpdatedTemplate } from './templates/user';
+} from '@/common/templates/contact';
+import { profileUpdatedTemplate } from '@/common/templates/user';
 import {
   stockAlertTemplate,
   StockAlertTemplateData,
   stockAlertSummaryTemplate,
   StockAlertSummaryTemplateData,
-} from './templates/stock';
+} from '@/common/templates/stock';
 import {
   orderConfirmationTemplate,
   OrderConfirmationTemplateData,
   orderStatusTemplate,
   OrderStatusTemplateData,
-  invoiceTemplate,
   InvoiceTemplateData,
-} from './templates/orders';
-import { adminAlertSimpleTemplate } from './templates/admin';
-import { failedJobsSimpleTemplate } from './templates/admin';
+} from '@/common/templates/orders';
+import { adminAlertSimpleTemplate } from '@/common/templates/admin';
+import { failedJobsSimpleTemplate } from '@/common/templates/admin';
 import {
   commissionReminderTemplate,
   CommissionReminderTemplateData,
-} from './templates/analytics';
+} from '@/common/templates/analytics';
 
 @Injectable()
 export class MailService {
@@ -223,10 +222,6 @@ export class MailService {
 
   renderOrderStatusHtml(data: OrderStatusTemplateData): string {
     return orderStatusTemplate(data);
-  }
-
-  renderInvoiceHtml(data: InvoiceTemplateData): string {
-    return invoiceTemplate(data);
   }
 
   renderStockAlertSummaryHtml(data: StockAlertSummaryTemplateData): string {

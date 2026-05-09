@@ -3,19 +3,19 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Star, Heart, ShoppingCart } from 'lucide-react';
-import { Button } from '@/src/components/ui/button';
-import { cn } from '@/src/lib/utils';
-import { ProductResponse } from '@/src/types/products.types';
+import { Button } from '@/components/ui/button';
+import { cn } from '@/lib/utils';
+import type { Product } from '@/types/product';
 
 interface ProductCardProps {
-  product: ProductResponse;
+  product: Product;
   variant?: 'default' | 'compact' | 'horizontal';
   showActions?: boolean;
   showCategory?: boolean;
   className?: string;
   isFavorite?: boolean;
-  onAddToCart?: (product: ProductResponse, quantity: number) => void;
-  onToggleFavorite?: (product: ProductResponse) => void;
+  onAddToCart?: (product: Product, quantity: number) => void;
+  onToggleFavorite?: (product: Product) => void;
 }
 
 export function ProductCard({
@@ -50,7 +50,9 @@ export function ProductCard({
 
   const displayPrice = product.discountPrice ?? product.price;
   const hasDiscount =
-    product.discountPrice !== null && product.discountPrice < product.price;
+    product.discountPrice !== null && 
+    product.discountPrice !== undefined && 
+    (product.discountPrice || 0) < (product.price || 0);
 
   const renderDefault = () => (
     <div
@@ -136,7 +138,7 @@ export function ProductCard({
                   key={star}
                   className={cn(
                     'w-3.5 h-3.5',
-                    star <= Math.round(product.averageRating)
+                    star <= Math.round(product.averageRating || 0)
                       ? 'fill-amber-400 text-amber-400'
                       : 'fill-gray-200 text-gray-200'
                   )}
@@ -151,7 +153,7 @@ export function ProductCard({
 
         <div className='flex items-baseline gap-2'>
           <span className='text-xl font-bold text-gray-900'>
-            {displayPrice.toFixed(2)} €
+            {displayPrice?.toFixed(2)} €
           </span>
           {hasDiscount && (
             <span className='text-sm text-gray-400 line-through'>
@@ -220,7 +222,7 @@ export function ProductCard({
       </div>
       <div className='flex-1 min-w-0'>
         <h4 className='font-medium text-gray-900 truncate'>{product.name}</h4>
-        {product.averageRating !== undefined && (
+        {product.averageRating !== undefined && product.averageRating > 0 && (
           <div className='flex items-center gap-1 mt-1'>
             <Star className='h-3 w-3 fill-amber-400 text-amber-400' />
             <span className='text-xs text-gray-500'>
@@ -229,7 +231,7 @@ export function ProductCard({
           </div>
         )}
         <p className='font-bold text-gray-900 mt-1'>
-          {displayPrice.toFixed(2)} €
+          {displayPrice?.toFixed(2)} €
         </p>
       </div>
     </div>
@@ -272,7 +274,7 @@ export function ProductCard({
         <div className='flex items-center justify-between mt-2'>
           <div className='flex items-baseline gap-1.5'>
             <span className='text-lg font-bold text-gray-900'>
-              {displayPrice.toFixed(2)} €
+              {displayPrice?.toFixed(2)} €
             </span>
             {hasDiscount && (
               <span className='text-sm text-gray-400 line-through'>

@@ -29,21 +29,33 @@ import {
   UpdateReviewDto,
 } from './dto';
 import { ReviewsService } from './reviews.service';
+import { IdempotencyKey } from '@/common/decorators/idempotency.decorator';
+import { ApiHeader } from '@nestjs/swagger';
+import { IdempotencyService } from '@/common/services/idempotency.service';
 
 @Controller('reviews')
 export class ReviewsController {
-  constructor(private readonly reviewsService: ReviewsService) {}
+  constructor(
+    private readonly reviewsService: ReviewsService,
+    private readonly idempotencyService: IdempotencyService,
+  ) {}
 
   // ── POST /reviews ─────────────────────────────────────────────────────────────
 
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('CLIENT')
   @Post()
+  @ApiHeader({ name: 'idempotency-key', required: true })
   create(
     @Body() dto: CreateReviewDto,
     @CurrentUser() user: CurrentUserPayload,
+    @IdempotencyKey() idempotencyKey: string,
   ) {
-    return this.reviewsService.create(dto, user);
+    return this.idempotencyService.execute(
+      `create-review:${user.id}:${dto.productId}`,
+      idempotencyKey,
+      () => this.reviewsService.create(dto, user),
+    );
   }
 
   // ── GET /reviews (MANAGER/ADMIN filtered list) ────────────────────────────────
@@ -135,15 +147,21 @@ export class ReviewsController {
 
   // ── PATCH /reviews/:id/moderate ───────────────────────────────────────────────
 
-  @UseGuards(JwtAuthGuard, RolesGuard)
+ @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('ADMIN')
   @Patch(':id/moderate')
+  @ApiHeader({ name: 'idempotency-key', required: true })
   moderate(
     @Param('id') id: string,
     @Body() dto: ModerateReviewDto,
     @CurrentUser() user: CurrentUserPayload,
+    @IdempotencyKey() idempotencyKey: string,
   ) {
-    return this.reviewsService.moderate(id, dto, user);
+    return this.idempotencyService.execute(
+      `moderate-review:${id}`,
+      idempotencyKey,
+      () => this.reviewsService.moderate(id, dto, user),
+    );
   }
 
   // ── DELETE /reviews/:id ───────────────────────────────────────────────────────

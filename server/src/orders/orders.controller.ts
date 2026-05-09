@@ -13,14 +13,17 @@ import {
   Patch,
   Post,
   Query,
+  Res,
   UseGuards,
 } from '@nestjs/common';
+import { ApiBearerAuth, ApiHeader, ApiTags } from '@nestjs/swagger';
+import type { Response } from 'express';
 
 import { CurrentUser } from '@/common/decorators/current-user.decorator';
 import { Roles } from '@/common/decorators/roles.decorator';
-import { JwtAuthGuard } from '@/common/guards/jwt-auth.guard';
 import { RolesGuard } from '@/common/guards/roles.guard';
-import type { CurrentUserPayload } from '@/interfaces/current-user.interface';
+import { IdempotencyKey } from '@/common/decorators/idempotency.decorator';
+import { IdempotencyService } from '@/common/services/idempotency.service';
 
 import {
   CommissionQueryDto,
@@ -31,25 +34,46 @@ import {
   UpdatePaymentStatusDto,
 } from './dto';
 import { OrdersService } from './orders.service';
+import { UserRole } from '@prisma/client';
 
-@UseGuards(JwtAuthGuard)
+import { InvoiceService } from '@/common/invoice/invoice.service';
+import type { CurrentUserPayload, CurrentUser as CurrentUserType } from '@/interfaces/current-user.interface';
+
+@ApiTags('orders')
 @Controller('orders')
 export class OrdersController {
-  constructor(private readonly ordersService: OrdersService) {}
+  constructor(
+    private readonly ordersService: OrdersService,
+    private readonly invoiceService: InvoiceService,
+    private readonly idempotencyService: IdempotencyService,
+  ) {}
 
   // ── POST /orders ─────────────────────────────────────────────────────────────
 
   @UseGuards(RolesGuard)
-  @Roles('CLIENT')
+  @Roles(UserRole.CLIENT)
   @Post()
-  create(@Body() dto: CreateOrderDto, @CurrentUser() user: CurrentUserPayload) {
-    return this.ordersService.create(dto, user);
+  @ApiHeader({
+    name: 'idempotency-key',
+    description: 'Clé d\'idempotence (UUID) pour éviter les doublons de commande',
+    required: true,
+  })
+  create(
+    @Body() dto: CreateOrderDto,
+    @CurrentUser() user: CurrentUserPayload,
+    @IdempotencyKey() idempotencyKey: string,
+  ) {
+    return this.idempotencyService.execute(
+      'create-order',
+      idempotencyKey,
+      () => this.ordersService.create(dto, user),
+    );
   }
 
   // ── GET /orders/commission ────────────────────────────────────────────────────
 
   @UseGuards(RolesGuard)
-  @Roles('MANAGER', 'ADMIN')
+  @Roles(UserRole.MANAGER, UserRole.ADMIN)
   @Get('commission')
   getCommissionSummary(
     @Query() query: CommissionQueryDto,
@@ -61,6 +85,7 @@ export class OrdersController {
   // ── GET /orders ───────────────────────────────────────────────────────────────
 
   @Get()
+  @Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.CLIENT) // ✅ Tous les rôles authentifiés peuvent voir leurs commandes
   findAll(
     @Query() query: OrderQueryDto,
     @CurrentUser() user: CurrentUserPayload,
@@ -71,14 +96,14 @@ export class OrdersController {
   // ── GET /orders/:id ───────────────────────────────────────────────────────────
 
   @Get(':id')
+  @Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.CLIENT) // ✅ Tous les rôles authentifiés peuvent voir une commande spécifique
   findOne(@Param('id') id: string, @CurrentUser() user: CurrentUserPayload) {
     return this.ordersService.findOne(id, user);
   }
-
   // ── PATCH /orders/:id ─────────────────────────────────────────────────────────
 
   @UseGuards(RolesGuard)
-  @Roles('CLIENT')
+  @Roles(UserRole.CLIENT)
   @Patch(':id')
   update(
     @Param('id') id: string,
@@ -91,33 +116,97 @@ export class OrdersController {
   // ── PATCH /orders/:id/status ──────────────────────────────────────────────────
 
   @UseGuards(RolesGuard)
-  @Roles('MANAGER', 'ADMIN')
+  @Roles(UserRole.MANAGER, UserRole.ADMIN)
   @Patch(':id/status')
+  @ApiHeader({
+    name: 'idempotency-key',
+    description: 'Clé d\'idempotence (UUID) pour éviter les doublons de changement de statut',
+    required: true,
+  })
   updateStatus(
     @Param('id') id: string,
     @Body() dto: UpdateOrderStatusDto,
     @CurrentUser() user: CurrentUserPayload,
+    @IdempotencyKey() idempotencyKey: string,
   ) {
-    return this.ordersService.updateStatus(id, dto, user);
+    return this.idempotencyService.execute(
+      `update-order-status:${id}`,
+      idempotencyKey,
+      () => this.ordersService.updateStatus(id, dto, user),
+    );
   }
 
   // ── PATCH /orders/:id/payment ─────────────────────────────────────────────────
 
   @UseGuards(RolesGuard)
-  @Roles('ADMIN')
+  @Roles(UserRole.ADMIN)
   @Patch(':id/payment')
+  @ApiHeader({
+    name: 'idempotency-key',
+    description: 'Clé d\'idempotence (UUID) pour éviter les doublons de mise à jour paiement',
+    required: true,
+  })
   updatePaymentStatus(
     @Param('id') id: string,
     @Body() dto: UpdatePaymentStatusDto,
+    @IdempotencyKey() idempotencyKey: string,
   ) {
-    return this.ordersService.updatePaymentStatus(id, dto);
+    return this.idempotencyService.execute(
+      `update-payment-status:${id}`,
+      idempotencyKey,
+      () => this.ordersService.updatePaymentStatus(id, dto),
+    );
   }
 
   // ── DELETE /orders/:id ────────────────────────────────────────────────────────
 
-  @HttpCode(HttpStatus.NO_CONTENT)
   @Delete(':id')
+  @Roles(UserRole.ADMIN) // ✅ Seulement les ADMINS peuvent supprimer des commandes
+  @HttpCode(HttpStatus.NO_CONTENT)
   remove(@Param('id') id: string, @CurrentUser() user: CurrentUserPayload) {
     return this.ordersService.remove(id, user);
+  }
+
+
+  // ── GET /orders/:id/invoice ───────────────────────────────────────────────────
+
+  @Get(':id/invoice')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.ADMIN, UserRole.CLIENT)
+  @ApiBearerAuth()
+  async downloadInvoice(
+    @Param('id') id: string,
+    @CurrentUser() user: CurrentUserType,
+    @Res() res: Response,
+  ) {
+    const { buffer, filename } = await this.invoiceService.downloadInvoice(id, user);
+    
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.setHeader('Content-Length', buffer.length);
+    res.send(buffer);
+  }
+
+  // ── GET /orders/:id/invoice/check ─────────────────────────────────────────────
+
+  @Get(':id/invoice/check')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.ADMIN, UserRole.CLIENT)
+  async checkInvoice(
+    @Param('id') id: string,
+    @CurrentUser() user: CurrentUserType,
+  ) {
+    const exists = await this.invoiceService.hasInvoice(id, user.id);
+    return { exists };
+  }
+
+  // ── DELETE /orders/:id/invoice ────────────────────────────────────────────────
+
+  @Delete(':id/invoice')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.ADMIN)
+  async deleteInvoice(@Param('id') id: string) {
+    await this.invoiceService.deleteInvoice(id, UserRole.ADMIN);
+    return { message: 'Facture supprimée' };
   }
 }

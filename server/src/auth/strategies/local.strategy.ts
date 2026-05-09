@@ -32,7 +32,7 @@ export class LocalStrategy extends PassportStrategy(Strategy, 'local') {
       const user = await this.authService.validateUser(email, password);
 
       if (!user) {
-        this.logger.warn(`Local validation failed for email: ${email}`);
+        this.logger.warn(`Local validation failed for email`);
         throw new UnauthorizedException('Identifiants invalides');
       }
 

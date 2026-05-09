@@ -2,20 +2,20 @@
 
 import { useState } from 'react';
 import { ChevronLeft, ChevronRight, TrendingUp } from 'lucide-react';
-import { ProductGrid } from '@/src/components/products/ProductGrid';
-import { Button } from '@/src/components/ui/button';
-import { useFavorites } from '@/src/hooks/useFavorites';
-import { cn } from '@/src/lib/utils';
-import { ProductResponse } from '@/src/types/products.types';
+import { ProductGrid } from '@/components/products/ProductGrid';
+import { Button } from '@/components/ui/button';
+import { cn } from '@/lib/utils';
+import { Product } from '@/types/product';
+import { useFavorites } from '@/hooks/useFavorites';
 
 interface TopProductsProps {
   title?: string;
   subtitle?: string;
-  products?: ProductResponse[];
+  products?: Product[];
   loading?: boolean;
   maxProducts?: number;
   className?: string;
-  onAddToCart?: (product: ProductResponse, quantity: number) => void;
+  onAddToCart?: (product: Product, quantity: number) => void;
 }
 
 export function TopProducts({
@@ -27,7 +27,7 @@ export function TopProducts({
   className,
   onAddToCart,
 }: TopProductsProps) {
-  const { favorites, toggleFavorite } = useFavorites();
+  const { favorites, toggleFavorite, isFavorite } = useFavorites();
   const [currentPage, setCurrentPage] = useState(0);
   const itemsPerPage = 4;
 
@@ -41,7 +41,7 @@ export function TopProducts({
   const handlePrev = () => setCurrentPage(p => Math.max(0, p - 1));
   const handleNext = () => setCurrentPage(p => Math.min(totalPages - 1, p + 1));
 
-  const handleToggleFavorite = (product: ProductResponse) => {
+  const handleToggleFavorite = (product: Product) => {
     toggleFavorite(product.id);
   };
 

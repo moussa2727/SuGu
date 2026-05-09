@@ -1,5 +1,5 @@
 // ============================================================================
-// STOCK SERVICE
+// STOCK SERVICE - CORRIGÉ POUR SUPPORTER MANAGER | ADMIN
 // ============================================================================
 
 import {
@@ -57,25 +57,23 @@ export class StockService {
   ) {}
 
   // ==========================================================================
-  // STOCK MOVEMENTS
+  // STOCK MOVEMENTS (MANAGER ONLY - managerProfileId REQUIRED)
   // ==========================================================================
 
-  /**
-   * Entrée de stock (ADD / RESTOCK / RETURN)
-   *
-   * [#8] The `if (newStock < 0)` check that existed inside the transaction was
-   * unreachable: quantity > 0 is enforced above, and oldStock >= 0 always, so
-   * newStock = oldStock + quantity can never be negative. Removed.
-   */
   async addStock(
     productId: string,
     movementDto: StockMovementDto,
-    managerProfileId: string,
+    managerProfileId: string | undefined,
   ): Promise<{
     product: Product;
     movement: StockMovement;
     alert?: StockAlert | null;
   }> {
+    // MANAGER only - must have managerProfileId
+    if (!managerProfileId) {
+      throw new BadRequestException('Seuls les managers peuvent modifier le stock');
+    }
+
     const { quantity, reason, reference } = movementDto;
 
     if (quantity <= 0) {
@@ -90,7 +88,6 @@ export class StockService {
     const result = await this.prisma.$transaction(async (tx) => {
       const oldStock = product.stockQuantity;
       const newStock = oldStock + quantity;
-      // [#8] No negative-stock check here — newStock = oldStock + quantity > 0 always.
 
       const updatedProduct = await tx.product.update({
         where: { id: productId },
@@ -136,19 +133,20 @@ export class StockService {
     return result;
   }
 
-  /**
-   * Sortie de stock (REMOVE / ORDER / ADJUST)
-   * Stock >= quantity enforced before the transaction.
-   */
   async removeStock(
     productId: string,
     movementDto: StockMovementDto,
-    managerProfileId: string,
+    managerProfileId: string | undefined,
   ): Promise<{
     product: Product;
     movement: StockMovement;
     alert?: StockAlert | null;
   }> {
+    // MANAGER only - must have managerProfileId
+    if (!managerProfileId) {
+      throw new BadRequestException('Seuls les managers peuvent modifier le stock');
+    }
+
     const { quantity, reason, reference } = movementDto;
 
     const product = await this.findProductWithConfig(productId);
@@ -227,10 +225,84 @@ export class StockService {
     return result;
   }
 
-  /**
-   * Retour de stock (RETURN) — ex. annulation commande avant expédition.
-   * Called by the order system; no ownership check (system-initiated).
-   */
+  async adjustStock(
+    productId: string,
+    newQuantity: number,
+    reason?: string,
+    managerProfileId?: string,
+  ): Promise<{
+    product: Product;
+    movement: StockMovement;
+    alert: StockAlert | null;
+  }> {
+    if (newQuantity < 0) {
+      throw new BadRequestException('Le stock ne peut pas être négatif');
+    }
+
+    const product = await this.findProductWithConfig(productId);
+
+    // Vérification d'ownership seulement si managerProfileId est fourni
+    if (managerProfileId && product.managerProfile.id !== managerProfileId) {
+      throw new BadRequestException(
+        "Vous n'êtes pas autorisé à modifier le stock de ce produit",
+      );
+    }
+
+    const oldStock = product.stockQuantity;
+    const delta = newQuantity - oldStock;
+
+    const result: {
+      product: Product;
+      movement: StockMovement;
+      alert: StockAlert | null;
+    } = await this.prisma.$transaction(async (tx) => {
+      const updatedProduct = await tx.product.update({
+        where: { id: productId },
+        data: { stockQuantity: newQuantity, isOutOfStock: newQuantity === 0 },
+      });
+
+      const movement = await tx.stockMovement.create({
+        data: {
+          productId,
+          quantity: Math.abs(delta),
+          oldStock,
+          newStock: newQuantity,
+          type: StockMovementType.ADJUSTMENT,
+          reason: reason || 'Ajustement inventaire',
+          createdBy: managerProfileId || 'SYSTEM',
+        },
+      });
+
+      let alert: StockAlert | null;
+      if (newQuantity < oldStock) {
+        alert = await this.checkAndCreateAlert(
+          tx,
+          productId,
+          product.name,
+          newQuantity,
+          product.managerProfile.stockAlertConfig,
+          managerProfileId ?? 'SYSTEM',
+        );
+      } else {
+        alert = await this.checkAndResolveAlert(tx, productId, newQuantity);
+      }
+
+      return { product: updatedProduct, movement, alert };
+    });
+
+    await this.invalidateProductCache(productId);
+
+    this.logger.log(
+      `Ajustement stock: ${oldStock} → ${newQuantity} pour produit ${productId}`,
+    );
+
+    return result;
+  }
+
+  // ==========================================================================
+  // RETURN STOCK (system-initiated, no ownership check)
+  // ==========================================================================
+
   async returnStock(
     productId: string,
     quantity: number,
@@ -285,90 +357,8 @@ export class StockService {
     return result;
   }
 
-  /**
-   * Ajustement inventaire (ADJUSTMENT) — correction manuelle de quantité.
-   *
-   * [#9] Removed the hardcoded `|| 5` threshold fallback that short-circuited
-   * the per-manager config. Delegates exclusively to checkAndCreateAlert /
-   * checkAndResolveAlert based on stock direction (down = check, up = resolve).
-   */
-  async adjustStock(
-    productId: string,
-    newQuantity: number,
-    reason?: string,
-    managerProfileId?: string,
-  ): Promise<{
-    product: Product;
-    movement: StockMovement;
-    alert: StockAlert | null;
-  }> {
-    if (newQuantity < 0) {
-      throw new BadRequestException('Le stock ne peut pas être négatif');
-    }
-
-    const product = await this.findProductWithConfig(productId);
-
-    if (managerProfileId && product.managerProfile.id !== managerProfileId) {
-      throw new BadRequestException(
-        "Vous n'êtes pas autorisé à modifier le stock de ce produit",
-      );
-    }
-
-    const oldStock = product.stockQuantity;
-    const delta = newQuantity - oldStock;
-
-    const result: {
-      product: Product;
-      movement: StockMovement;
-      alert: StockAlert | null;
-    } = await this.prisma.$transaction(async (tx) => {
-      const updatedProduct = await tx.product.update({
-        where: { id: productId },
-        data: { stockQuantity: newQuantity, isOutOfStock: newQuantity === 0 },
-      });
-
-      const movement = await tx.stockMovement.create({
-        data: {
-          productId,
-          quantity: Math.abs(delta),
-          oldStock,
-          newStock: newQuantity,
-          type: StockMovementType.ADJUSTMENT,
-          reason: reason || 'Ajustement inventaire',
-          createdBy: managerProfileId || 'SYSTEM',
-        },
-      });
-
-      // [#9] Always delegate to helpers — no hardcoded threshold here.
-      // Stock went down → check if alert needed; stock went up → resolve alerts.
-      let alert: StockAlert | null;
-      if (newQuantity < oldStock) {
-        alert = await this.checkAndCreateAlert(
-          tx,
-          productId,
-          product.name,
-          newQuantity,
-          product.managerProfile.stockAlertConfig,
-          managerProfileId ?? 'SYSTEM',
-        );
-      } else {
-        alert = await this.checkAndResolveAlert(tx, productId, newQuantity);
-      }
-
-      return { product: updatedProduct, movement, alert };
-    });
-
-    await this.invalidateProductCache(productId);
-
-    this.logger.log(
-      `Ajustement stock: ${oldStock} → ${newQuantity} pour produit ${productId}`,
-    );
-
-    return result;
-  }
-
   // ==========================================================================
-  // MOVEMENT HISTORY
+  // MOVEMENT HISTORY (MANAGER voit ses produits, ADMIN voit tout)
   // ==========================================================================
 
   async getMovementHistory(params: {
@@ -433,11 +423,11 @@ export class StockService {
   }
 
   // ==========================================================================
-  // STOCK ALERTS
+  // ALERTS STOCK
   // ==========================================================================
 
   async getStockAlerts(
-    managerProfileId: string,
+    managerProfileId: string | undefined,
     query: StockAlertQueryDto,
   ): Promise<{
     data: StockAlert[];
@@ -446,10 +436,13 @@ export class StockService {
     const { isResolved, page = 1, limit = 20 } = query;
     const skip = (page - 1) * limit;
 
-    const where: Prisma.StockAlertWhereInput = {
-      product: { managerProfileId },
-    };
-    if (isResolved !== undefined) where.isResolved = isResolved;
+    const where: Prisma.StockAlertWhereInput = {};
+    if (managerProfileId) {
+      where.product = { managerProfileId };
+    }
+    if (isResolved !== undefined) {
+      where.isResolved = isResolved;
+    }
 
     const [data, total] = await Promise.all([
       this.prisma.stockAlert.findMany({
@@ -479,7 +472,7 @@ export class StockService {
 
   async resolveAlert(
     alertId: string,
-    managerProfileId: string,
+    managerProfileId: string | undefined,
   ): Promise<StockAlert> {
     const alert = await this.prisma.stockAlert.findUnique({
       where: { id: alertId },
@@ -489,7 +482,9 @@ export class StockService {
     if (!alert) {
       throw new NotFoundException('Alerte non trouvée');
     }
-    if (alert.product.managerProfileId !== managerProfileId) {
+
+    // Si managerProfileId est fourni, vérifier l'ownership
+    if (managerProfileId && alert.product.managerProfileId !== managerProfileId) {
       throw new BadRequestException(
         "Vous n'êtes pas autorisé à résoudre cette alerte",
       );
@@ -502,9 +497,15 @@ export class StockService {
   }
 
   async batchResolveAlerts(
-    managerProfileId: string,
+    managerProfileId: string | undefined,
   ): Promise<{ resolved: number }> {
-    // Resolve alerts where stock has risen above threshold
+    // Si managerProfileId est fourni, ne résoudre que ses alertes
+    // Sinon, ADMIN voit tout (mais ne peut pas les résoudre en batch)
+    if (!managerProfileId) {
+      // ADMIN - retourner 0 car ADMIN ne devrait pas résoudre les alertes en batch
+      return { resolved: 0 };
+    }
+
     const config = await this.prisma.stockAlertConfig.findUnique({
       where: { managerProfileId },
     });
@@ -526,12 +527,9 @@ export class StockService {
 
   // ==========================================================================
   // RESTOCKING SUGGESTIONS
-  //
-  // [#10] Use a single aggregated StockMovement query instead of one query
-  // per product, then merge results in memory.
   // ==========================================================================
 
-  async getRestockingSuggestions(managerProfileId: string): Promise<
+  async getRestockingSuggestions(managerProfileId?: string): Promise<
     Array<{
       product: {
         id: string;
@@ -544,12 +542,16 @@ export class StockService {
       daysOfStock: number;
     }>
   > {
+    // MANAGER only - must have managerProfileId
+    if (!managerProfileId) {
+      return [];
+    }
+
     const config = await this.prisma.stockAlertConfig.findUnique({
       where: { managerProfileId },
     });
     const threshold = config?.defaultThreshold ?? DEFAULT_ALERT_THRESHOLD;
 
-    // All low-stock products for this manager
     const products = await this.prisma.product.findMany({
       where: {
         managerProfileId,
@@ -564,7 +566,6 @@ export class StockService {
     const productIds = products.map((p) => p.id);
     const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
 
-    // [#10] Single aggregated query — one DB round-trip for all products.
     const salesAgg = await this.prisma.stockMovement.groupBy({
       by: ['productId'],
       where: {
@@ -600,8 +601,8 @@ export class StockService {
   // ==========================================================================
 
   async getRollingInventoryList(
-    managerProfileId: string,
-    options: { category?: 'A' | 'B' | 'C'; limit?: number },
+    managerProfileId?: string,
+    options: { category?: 'A' | 'B' | 'C'; limit?: number } = {},
   ): Promise<{
     products: Array<{
       id: string;
@@ -614,12 +615,16 @@ export class StockService {
   }> {
     const { category, limit = 20 } = options;
 
+    // MANAGER only
+    if (!managerProfileId) {
+      return { products: [], generatedAt: new Date() };
+    }
+
     const config = await this.prisma.stockAlertConfig.findUnique({
       where: { managerProfileId },
     });
     const threshold = config?.defaultThreshold ?? DEFAULT_ALERT_THRESHOLD;
 
-    // Category A = critical (stock = 0), B = low (< threshold), C = normal
     const whereMap: Record<'A' | 'B' | 'C', Prisma.ProductWhereInput> = {
       A: { managerProfileId, isDeleted: false, stockQuantity: { equals: 0 } },
       B: {
@@ -704,7 +709,17 @@ export class StockService {
   // ALERT CONFIG
   // ==========================================================================
 
-  async getAlertConfig(managerProfileId: string) {
+  async getAlertConfig(managerProfileId?: string) {
+    if (!managerProfileId) {
+      // ADMIN - retourner config par défaut
+      return {
+        enableAlerts: true,
+        defaultThreshold: DEFAULT_ALERT_THRESHOLD,
+        notifyEmails: [],
+        alertFrequency: 'DAILY',
+      };
+    }
+
     const config = await this.prisma.stockAlertConfig.findUnique({
       where: { managerProfileId },
     });
@@ -719,7 +734,12 @@ export class StockService {
     );
   }
 
-  async updateAlertConfig(managerProfileId: string, dto: StockAlertConfigDto) {
+  async updateAlertConfig(managerProfileId: string | undefined, dto: StockAlertConfigDto) {
+    // MANAGER only
+    if (!managerProfileId) {
+      throw new BadRequestException('Seuls les managers peuvent modifier la configuration');
+    }
+
     return this.prisma.stockAlertConfig.upsert({
       where: { managerProfileId },
       update: { ...dto },
@@ -737,40 +757,41 @@ export class StockService {
   // STATISTICS
   // ==========================================================================
 
-  async getStockStats(managerProfileId: string): Promise<{
+  async getStockStats(managerProfileId?: string): Promise<{
     totalProducts: number;
     outOfStock: number;
     lowStock: number;
     totalStockValue: number;
     unresolvedAlerts: number;
   }> {
-    const config = await this.prisma.stockAlertConfig.findUnique({
-      where: { managerProfileId },
-    });
+    const config = managerProfileId 
+      ? await this.prisma.stockAlertConfig.findUnique({ where: { managerProfileId } })
+      : null;
     const threshold = config?.defaultThreshold ?? DEFAULT_ALERT_THRESHOLD;
+
+    const productWhere: Prisma.ProductWhereInput = managerProfileId
+      ? { managerProfileId, isDeleted: false }
+      : { isDeleted: false };
+
+    const alertWhere: Prisma.StockAlertWhereInput = managerProfileId
+      ? { isResolved: false, product: { managerProfileId } }
+      : { isResolved: false };
 
     const [totalProducts, outOfStock, lowStock, products, unresolvedAlerts] =
       await Promise.all([
-        this.prisma.product.count({
-          where: { managerProfileId, isDeleted: false },
-        }),
-        this.prisma.product.count({
-          where: { managerProfileId, isDeleted: false, isOutOfStock: true },
-        }),
+        this.prisma.product.count({ where: productWhere }),
+        this.prisma.product.count({ where: { ...productWhere, isOutOfStock: true } }),
         this.prisma.product.count({
           where: {
-            managerProfileId,
-            isDeleted: false,
+            ...productWhere,
             stockQuantity: { lte: threshold, gt: 0 },
           },
         }),
         this.prisma.product.findMany({
-          where: { managerProfileId, isDeleted: false },
+          where: productWhere,
           select: { stockQuantity: true, price: true },
         }),
-        this.prisma.stockAlert.count({
-          where: { isResolved: false, product: { managerProfileId } },
-        }),
+        this.prisma.stockAlert.count({ where: alertWhere }),
       ]);
 
     const totalStockValue = products.reduce(
@@ -788,7 +809,7 @@ export class StockService {
   }
 
   // ==========================================================================
-  // AVAILABILITY CHECKS
+  // AVAILABILITY CHECKS (public)
   // ==========================================================================
 
   async checkAvailability(
@@ -851,13 +872,8 @@ export class StockService {
 
   // ==========================================================================
   // CRON JOBS
-  //
-  // [#15] Alert digest logic extracted to buildUnresolvedAlertsByManager().
-  //       Previously each of the three cron methods duplicated the same
-  //       "group unresolved alerts by manager" DB query + iteration logic.
   // ==========================================================================
 
-  /** Hourly: detect low-stock and emit real-time alerts */
   @Cron(CronExpression.EVERY_HOUR)
   async checkLowStockCron(): Promise<void> {
     this.logger.log('Cron: vérification stock bas');
@@ -871,7 +887,6 @@ export class StockService {
     }
   }
 
-  /** Daily at 08:00: send email digest of unresolved low-stock alerts */
   @Cron('0 8 * * *')
   async sendDailyAlertDigest(): Promise<void> {
     this.logger.log('Cron: envoi digest quotidien des alertes stock');
@@ -903,7 +918,6 @@ export class StockService {
     }
   }
 
-  /** Weekly Monday at 09:00: send weekly email digest */
   @Cron('0 9 * * 1')
   async sendWeeklyAlertDigest(): Promise<void> {
     this.logger.log('Cron: envoi digest hebdomadaire des alertes stock');
@@ -939,11 +953,6 @@ export class StockService {
   // PRIVATE HELPERS
   // ==========================================================================
 
-  /**
-   * [#15] Single source of truth for "unresolved alerts grouped by manager".
-   * Replaces the triplicated logic that existed in the three cron methods.
-   * Returns a Map<managerProfileId, StockAlert[]>.
-   */
   private async buildUnresolvedAlertsByManager(
     managerProfileId?: string,
   ): Promise<
@@ -1005,10 +1014,6 @@ export class StockService {
     return map;
   }
 
-  /**
-   * Check stock level against per-manager alert config.
-   * Creates a StockAlert if stock is below threshold and no open alert exists.
-   */
   private async checkAndCreateAlert(
     tx: Prisma.TransactionClient,
     productId: string,
@@ -1037,15 +1042,11 @@ export class StockService {
       },
     });
 
-    // Emit real-time alert (outside transaction because it's async)
     this.appEvents.emitStock({ type: 'stock:alert', alert, managerId });
 
     return alert;
   }
 
-  /**
-   * Resolve any open alert for a product if stock is now above threshold.
-   */
   private async checkAndResolveAlert(
     tx: Prisma.TransactionClient,
     productId: string,
@@ -1057,13 +1058,12 @@ export class StockService {
 
     if (!existing) return null;
 
-    // Only resolve if stock is above threshold
     const config = await tx.stockAlertConfig.findFirst({
       where: { managerProfile: { products: { some: { id: productId } } } },
     });
     const threshold = config?.defaultThreshold ?? DEFAULT_ALERT_THRESHOLD;
 
-    if (currentStock <= threshold) return existing; // still below threshold
+    if (currentStock <= threshold) return existing;
 
     return tx.stockAlert.update({
       where: { id: existing.id },

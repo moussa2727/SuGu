@@ -11,12 +11,27 @@ import {
   Truck,
   AlertTriangle,
 } from 'lucide-react';
-import { StatusBadge } from '@/src/components/orders/StatusBadge';
-import { Button } from '@/src/components/ui/button';
-import { useOrders } from '@/src/hooks/useOrders';
-import { cn } from '@/src/lib/utils';
-import { useAuthStore } from '@/src/stores/authStore';
-import { OrderStatus } from '@/src/types/orders.types';
+import { StatusBadge } from '@/components/orders/StatusBadge';
+import { Button } from '@/components/ui/button';
+import { useOrder } from '@/hooks/useOrder';
+import { cn } from '@/lib/utils';
+import { useAuth } from '@/hooks/useAuth';
+
+// Enums basés sur le backend (Prisma)
+enum OrderStatus {
+  PENDING = 'PENDING',
+  CONFIRMED = 'CONFIRMED',
+  SHIPPED = 'SHIPPED',
+  DELIVERED = 'DELIVERED',
+  CANCELLED = 'CANCELLED',
+}
+
+enum PaymentStatus {
+  PENDING = 'PENDING',
+  PAID = 'PAID',
+  FAILED = 'FAILED',
+  REFUNDED = 'REFUNDED',
+}
 
 interface OrderDetailPageProps {
   params: Promise<{ id: string }>;
@@ -25,36 +40,32 @@ interface OrderDetailPageProps {
 export default function OrderDetailPage({ params }: OrderDetailPageProps) {
   const { id } = use(params);
   const router = useRouter();
-  const { user } = useAuthStore();
+  const { user, isAuthenticated } = useAuth();
   const {
     selectedOrder,
     isLoading,
     error,
-    getOrder,
+    fetchOrderById,
     updateOrderStatus,
     clearError,
-  } = useOrders();
+  } = useOrder();
 
   const [isCancelling, setIsCancelling] = useState(false);
 
   useEffect(() => {
-    if (!user) {
+    if (!isAuthenticated || !user) {
       router.push('/auth/connexion');
       return;
     }
-    getOrder(id);
-  }, [user, id, getOrder, router]);
+    fetchOrderById(id);
+  }, [user, isAuthenticated, id, fetchOrderById, router]);
 
   const order = selectedOrder;
 
-  // Check if order can be cancelled (PENDING, CONFIRMED, PROCESSING)
+  // Check if order can be cancelled (PENDING or CONFIRMED only)
   const canCancel =
     order &&
-    [
-      OrderStatus.PENDING,
-      OrderStatus.CONFIRMED,
-      OrderStatus.PROCESSING,
-    ].includes(order.orderStatus);
+    [OrderStatus.PENDING, OrderStatus.CONFIRMED].includes(order.orderStatus);
 
   const handleCancelOrder = async () => {
     if (
@@ -76,15 +87,14 @@ export default function OrderDetailPage({ params }: OrderDetailPageProps) {
 
     setIsCancelling(false);
 
-    if (result.error) {
-      console.error('Error cancelling order:', result.error);
+    if (!result) {
+      console.error('Error cancelling order');
     } else {
-      // Refresh order details
-      getOrder(id);
+      fetchOrderById(id);
     }
   };
 
-  if (!user) {
+  if (!isAuthenticated || !user) {
     return null;
   }
 
@@ -125,16 +135,9 @@ export default function OrderDetailPage({ params }: OrderDetailPageProps) {
     );
   }
 
-  // Sort history chronologically (most recent first)
-  const sortedHistory = order.history
-    ? [...order.history].sort(
-        (a, b) =>
-          new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-      )
-    : [];
-
-  const formatDate = (date: string) => {
-    return new Date(date).toLocaleDateString('fr-FR', {
+  const formatDate = (date: string | Date) => {
+    const d = typeof date === 'string' ? new Date(date) : date;
+    return d.toLocaleDateString('fr-FR', {
       day: '2-digit',
       month: '2-digit',
       year: 'numeric',
@@ -143,14 +146,29 @@ export default function OrderDetailPage({ params }: OrderDetailPageProps) {
     });
   };
 
-  const getTimelineIcon = (status: string) => {
+  const getStatusLabel = (status: OrderStatus): string => {
+    switch (status) {
+      case OrderStatus.PENDING:
+        return 'En attente';
+      case OrderStatus.CONFIRMED:
+        return 'Confirmée';
+      case OrderStatus.SHIPPED:
+        return 'Expédiée';
+      case OrderStatus.DELIVERED:
+        return 'Livrée';
+      case OrderStatus.CANCELLED:
+        return 'Annulée';
+      default:
+        return status;
+    }
+  };
+
+  const getTimelineIcon = (status: OrderStatus) => {
     switch (status) {
       case OrderStatus.PENDING:
         return <Clock className='h-4 w-4' />;
       case OrderStatus.CONFIRMED:
         return <Check className='h-4 w-4' />;
-      case OrderStatus.PROCESSING:
-        return <Package className='h-4 w-4' />;
       case OrderStatus.SHIPPED:
         return <Truck className='h-4 w-4' />;
       case OrderStatus.DELIVERED:
@@ -161,6 +179,83 @@ export default function OrderDetailPage({ params }: OrderDetailPageProps) {
         return <Clock className='h-4 w-4' />;
     }
   };
+
+  const getTimelineColor = (status: OrderStatus): string => {
+    switch (status) {
+      case OrderStatus.CANCELLED:
+        return 'bg-red-100 text-red-600';
+      case OrderStatus.DELIVERED:
+        return 'bg-green-100 text-green-600';
+      default:
+        return 'bg-gray-100 text-gray-600';
+    }
+  };
+
+  // Construire l'historique basé sur le statut actuel et la date de création
+  const buildTimeline = () => {
+    const timeline = [];
+
+    // Ajouter la création de la commande
+    timeline.push({
+      id: 'creation',
+      status: OrderStatus.PENDING,
+      description: 'Commande créée',
+      createdAt: order.createdAt,
+    });
+
+    // Si la commande est confirmée ou plus avancée
+    if (
+      order.orderStatus !== OrderStatus.PENDING &&
+      order.orderStatus !== OrderStatus.CANCELLED
+    ) {
+      timeline.push({
+        id: 'confirmed',
+        status: OrderStatus.CONFIRMED,
+        description: 'Commande confirmée',
+        createdAt: order.updatedAt, // Utiliser updatedAt comme approximation
+      });
+    }
+
+    // Si la commande est expédiée ou livrée
+    if (
+      order.orderStatus === OrderStatus.SHIPPED ||
+      order.orderStatus === OrderStatus.DELIVERED
+    ) {
+      timeline.push({
+        id: 'shipped',
+        status: OrderStatus.SHIPPED,
+        description: 'Commande expédiée',
+        createdAt: order.updatedAt,
+      });
+    }
+
+    // Si la commande est livrée
+    if (order.orderStatus === OrderStatus.DELIVERED) {
+      timeline.push({
+        id: 'delivered',
+        status: OrderStatus.DELIVERED,
+        description: 'Commande livrée',
+        createdAt: order.updatedAt,
+      });
+    }
+
+    // Si la commande est annulée
+    if (order.orderStatus === OrderStatus.CANCELLED) {
+      timeline.push({
+        id: 'cancelled',
+        status: OrderStatus.CANCELLED,
+        description: 'Commande annulée',
+        createdAt: order.updatedAt,
+      });
+    }
+
+    // Trier par date (plus récent en premier)
+    return timeline.sort(
+      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+    );
+  };
+
+  const timelineItems = buildTimeline();
 
   return (
     <div className='min-h-screen bg-gray-50'>
@@ -243,59 +338,44 @@ export default function OrderDetailPage({ params }: OrderDetailPageProps) {
                       </p>
                     </div>
                     <p className='font-semibold text-gray-900'>
-                      {item.subtotal?.toFixed(2) ||
-                        (item.quantity * item.unitPrice).toFixed(2)}{' '}
-                      €
+                      {(item.quantity * item.unitPrice).toFixed(2)} €
                     </p>
                   </div>
                 ))}
               </div>
             </div>
 
-            {/* Timeline */}
-            {sortedHistory.length > 0 && (
-              <div className='bg-white rounded-xl border border-gray-100 p-6'>
-                <h2 className='font-semibold text-gray-900 mb-4'>Historique</h2>
-                <div className='space-y-4'>
-                  {sortedHistory.map((historyItem, index) => (
-                    <div key={historyItem.id} className='flex gap-4'>
-                      <div
-                        className={cn(
-                          'w-8 h-8 rounded-full flex items-center justify-center shrink-0',
-                          historyItem.status === OrderStatus.CANCELLED
-                            ? 'bg-red-100 text-red-600'
-                            : historyItem.status === OrderStatus.DELIVERED
-                              ? 'bg-green-100 text-green-600'
-                              : 'bg-gray-100 text-gray-600'
-                        )}
-                      >
-                        {getTimelineIcon(historyItem.status)}
-                      </div>
-                      <div className='flex-1'>
-                        <div className='flex items-center justify-between'>
-                          <p className='font-medium text-gray-900'>
-                            {historyItem.status}
-                          </p>
-                          <p className='text-xs text-gray-500'>
-                            {formatDate(historyItem.createdAt)}
-                          </p>
-                        </div>
-                        {historyItem.description && (
-                          <p className='text-sm text-gray-500 mt-1'>
-                            {historyItem.description}
-                          </p>
-                        )}
-                        {historyItem.changedBy && (
-                          <p className='text-xs text-gray-400 mt-1'>
-                            Par: {historyItem.changedBy}
-                          </p>
-                        )}
-                      </div>
+            {/* Timeline / Historique */}
+            <div className='bg-white rounded-xl border border-gray-100 p-6'>
+              <h2 className='font-semibold text-gray-900 mb-4'>Historique</h2>
+              <div className='space-y-4'>
+                {timelineItems.map((item, index) => (
+                  <div key={item.id} className='flex gap-4'>
+                    <div
+                      className={cn(
+                        'w-8 h-8 rounded-full flex items-center justify-center shrink-0',
+                        getTimelineColor(item.status)
+                      )}
+                    >
+                      {getTimelineIcon(item.status)}
                     </div>
-                  ))}
-                </div>
+                    <div className='flex-1'>
+                      <div className='flex items-center justify-between'>
+                        <p className='font-medium text-gray-900'>
+                          {getStatusLabel(item.status)}
+                        </p>
+                        <p className='text-xs text-gray-500'>
+                          {formatDate(item.createdAt)}
+                        </p>
+                      </div>
+                      <p className='text-sm text-gray-500 mt-1'>
+                        {item.description}
+                      </p>
+                    </div>
+                  </div>
+                ))}
               </div>
-            )}
+            </div>
           </div>
 
           {/* Right Column */}

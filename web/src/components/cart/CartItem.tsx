@@ -1,8 +1,8 @@
 'use client';
 
 import { Minus, Plus, Trash2, AlertTriangle } from 'lucide-react';
-import { Button } from '@/src/components/ui/button';
-import { CartItem as CartItemType } from '@/src/types/cart.types';
+import { Button } from '@/components/ui/button';
+import { CartItem as CartItemType } from '@/types/cart';
 
 interface CartItemProps {
   item: CartItemType;
@@ -37,6 +37,7 @@ export function CartItem({
           {/* Product Image */}
           <div className='w-20 h-20 bg-gray-50 rounded-lg overflow-hidden shrink-0'>
             {item.productImage ? (
+              // eslint-disable-next-line @next/next/no-img-element
               <img
                 src={item.productImage}
                 alt={item.productName}

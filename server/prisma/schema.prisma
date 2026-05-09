@@ -640,11 +640,29 @@ model Order {
   items   OrderItem[]
   history OrderHistory[]
 
+    invoiceUrl      String?
+  invoicePublicId String?
+  invoiceVersion  Int      @default(1)
+  invoiceGeneratedAt DateTime?
+    invoiceHistory  InvoiceHistory[]  // ← Relation inverse
+
   @@index([clientId])
   @@index([orderStatus])
   @@index([createdAt])
   @@index([orderNumber])
   @@map("orders")
+}
+
+model InvoiceHistory {
+  id          String   @id @default(cuid())
+  orderId     String
+  order       Order    @relation(fields: [orderId], references: [id])
+  url         String
+  publicId    String
+  version     Int
+  generatedAt DateTime @default(now())
+  generatedBy String   // userId
+  reason      String?  // "auto_after_payment", "manual_regenerate"
 }
 
 // ==================== LIGNES DE COMMANDE ====================

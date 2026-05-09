@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { Check, X, Loader2, Eye, EyeOff } from 'lucide-react';
-import { cn } from '@/src/lib/utils';
+import { cn } from '@/lib/utils';
 
 export interface InputProps extends React.InputHTMLAttributes<HTMLInputElement> {
   startIcon?: React.ReactNode;

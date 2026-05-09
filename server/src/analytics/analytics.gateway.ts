@@ -9,6 +9,7 @@ import {
   WebSocketServer,
 } from '@nestjs/websockets';
 import { UseGuards, Logger, UnauthorizedException } from '@nestjs/common';
+import { JwtService } from '@nestjs/jwt';
 import { AnalyticsService } from './analytics.service';
 import { Socket, Server } from 'socket.io';
 import { WsJwtGuard } from '@/common/guards/ws-jwt.guard';
@@ -34,6 +35,14 @@ interface TopProductsPayload {
   limit?: number;
 }
 
+// Shape of the JWT payload decoded by JwtService
+interface JwtTokenPayload {
+  sub: string;
+  email: string;
+  role: UserRole;
+  managerProfileId?: string;
+}
+
 @WebSocketGateway({
   namespace: '/analytics',
   cors: { origin: process.env.FRONTEND_URL, credentials: true },
@@ -45,27 +54,60 @@ export class AnalyticsGateway
   @WebSocketServer() server!: Server;
   private readonly logger = new Logger(AnalyticsGateway.name);
 
-  constructor(private readonly analyticsService: AnalyticsService) {}
+  constructor(
+    private readonly analyticsService: AnalyticsService,
+    // FIX: inject JwtService so handleConnection can verify the token directly
+    // from handshake.auth.token, exactly like CategoriesGateway does.
+    // WsJwtGuard only runs on @SubscribeMessage handlers, not on the connection
+    // lifecycle — so client.user is always undefined at this point.
+    private readonly jwtService: JwtService,
+  ) {}
 
   // ==========================================================================
-  // CONNEXION / DÉCONNEXION - Rejoindre les rooms automatiquement
+  // CONNEXION / DÉCONNEXION
   // ==========================================================================
 
   handleConnection(client: AuthenticatedSocket) {
-    const user = this.getUserFromSocket(client);
-    if (!user) {
-      this.logger.warn(`Client ${client.id} disconnected - no user found`);
+    // FIX: read and verify the token directly from the handshake instead of
+    // relying on client.user (which WsJwtGuard hasn't set yet at this stage).
+    try {
+      const token =
+        (client.handshake.auth as { token?: string })?.token ||
+        client.handshake.headers.authorization?.replace('Bearer ', '');
+
+      if (!token) {
+        this.logger.warn(
+          `Client ${client.id} rejected — no token in handshake`,
+        );
+        client.disconnect();
+        return;
+      }
+
+      const payload = this.jwtService.verify<JwtTokenPayload>(token);
+
+      // Attach user to socket so @SubscribeMessage handlers can access it
+      // via getUserFromSocket() without re-decoding the token.
+      client.user = {
+        id: payload.sub,
+        email: payload.email,
+        role: payload.role,
+        managerProfileId: payload.managerProfileId,
+      };
+    } catch {
+      this.logger.warn(
+        `Client ${client.id} rejected — token verification failed`,
+      );
       client.disconnect();
       return;
     }
 
-    // Admin rejoint la room globale
+    const user = client.user!;
+
     if (user.role === UserRole.ADMIN) {
       void client.join('admins');
       this.logger.log(`Admin ${user.id} joined admins room`);
     }
 
-    // Manager rejoint sa room personnelle
     if (user.role === UserRole.MANAGER && user.managerProfileId) {
       void client.join(`manager:${user.managerProfileId}`);
       this.logger.log(
@@ -74,14 +116,14 @@ export class AnalyticsGateway
     }
 
     this.logger.log(
-      `Client connected: ${client.id} - User: ${user.id} (${user.role})`,
+      `Client connected: ${client.id} — User: ${user.id} (${user.role})`,
     );
   }
 
   handleDisconnect(client: AuthenticatedSocket) {
     const user = this.getUserFromSocket(client);
     this.logger.log(
-      `Client disconnected: ${client.id} - User: ${user?.id ?? 'unknown'}`,
+      `Client disconnected: ${client.id} — User: ${user?.id ?? 'unknown'}`,
     );
   }
 
@@ -89,11 +131,6 @@ export class AnalyticsGateway
   // MÉTHODES D'ÉMISSION TEMPS RÉEL
   // ==========================================================================
 
-  /**
-   * Émettre une mise à jour du dashboard en temps réel
-   * @param managerId - Si null, émission globale (admin). Sinon, émission au manager spécifique
-   * @param data - Données partielles du dashboard à mettre à jour
-   */
   emitDashboardUpdate(managerId: string | null, data: Partial<unknown>): void {
     if (managerId) {
       this.server.to(`manager:${managerId}`).emit('dashboard:updated', {
@@ -111,9 +148,6 @@ export class AnalyticsGateway
     }
   }
 
-  /**
-   * Émettre une mise à jour des commissions
-   */
   emitCommissionUpdate(managerId: string, commissionData: unknown): void {
     this.server.to(`manager:${managerId}`).emit('commission:updated', {
       data: commissionData,
@@ -128,9 +162,6 @@ export class AnalyticsGateway
     this.logger.log(`Commission update emitted for manager ${managerId}`);
   }
 
-  /**
-   * Émettre une alerte stock temps réel
-   */
   emitStockAlert(managerId: string, alertData: unknown): void {
     this.server.to(`manager:${managerId}`).emit('stock:alert', {
       data: alertData,
@@ -188,7 +219,6 @@ export class AnalyticsGateway
   ) {
     const user = this.getUserFromSocket(client);
 
-    // Vérifier les droits
     if (
       user?.role === UserRole.MANAGER &&
       user.managerProfileId !== payload.managerId
@@ -210,7 +240,6 @@ export class AnalyticsGateway
     );
   }
 
-  // analytics.gateway.ts (extrait corrigé)
   @SubscribeMessage('getManagerCommissions')
   @Roles(UserRole.MANAGER, UserRole.ADMIN)
   async handleGetManagerCommissions(
@@ -220,7 +249,6 @@ export class AnalyticsGateway
     try {
       const user = this.getUserFromSocket(client);
 
-      // Si c'est un manager, force son propre ID (managerProfileId, pas user.id)
       const managerId =
         user?.role === UserRole.MANAGER
           ? user.managerProfileId
@@ -230,7 +258,6 @@ export class AnalyticsGateway
         throw new Error('Manager ID requis');
       }
 
-      // Correction : utiliser getAllCommissions au lieu de getManagerCommissions
       const commissions = await this.analyticsService.getAllCommissions(
         managerId,
         user as any,

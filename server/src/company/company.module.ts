@@ -13,6 +13,7 @@ import { CompanyController } from './company.controller';
 import { CompanyGateway } from './company.gateway';
 import { CompanyRepository } from './company.repository';
 import { CompanyService } from './company.service';
+import { IdempotencyService } from '@/common/services/idempotency.service';
 
 @Module({
   imports: [
@@ -27,7 +28,8 @@ import { CompanyService } from './company.service';
     }),
   ],
   controllers: [CompanyController],
-  providers: [CompanyRepository, CompanyService, CompanyGateway],
+  providers: [CompanyRepository, CompanyService, CompanyGateway,    IdempotencyService,
+  ],
   exports: [CompanyService, CompanyRepository],
 })
 export class CompanyModule {}

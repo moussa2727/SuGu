@@ -1,142 +1,293 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import {
-  Building,
-  Globe,
-  Mail,
-  Phone,
-  MapPin,
-  Upload,
-  Save,
-  CheckCircle,
-  AlertCircle,
-  Settings,
+  BarChart3,
   TrendingUp,
+  DollarSign,
+  ShoppingCart,
   Package,
+  Users,
+  Calendar,
+  RefreshCw,
   Shield,
   Lock,
+  Star,
+  AlertTriangle,
+  ArrowUp,
+  ArrowDown,
+  Minus,
+  Award,
+  Clock,
+  CheckCircle2,
+  XCircle,
+  Percent,
+  Store,
+  CreditCard,
 } from 'lucide-react';
-import { AdministratorsLoader } from '@/src/components/shared/admin/admin-loader';
-import { Button } from '@/src/components/ui/button';
+import { Button } from '@/components/ui/button';
 import {
   Card,
   CardContent,
   CardDescription,
   CardHeader,
   CardTitle,
-} from '@/src/components/ui/card';
-import { Input } from '@/src/components/ui/input';
-import { Label } from '@/src/components/ui/label';
-import { Textarea } from '@/src/components/ui/textarea';
-import { useCompany } from '@/src/hooks/useCompany';
-import { AlertFrequency } from '@/src/types/company.types';
+  CardMetric,
+} from '@/components/ui/card';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import { Badge } from '@/components/ui/badge';
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import { useAuth } from '@/hooks/useAuth';
+import { useAnalytics } from '@/hooks/useAnalytics';
+import { ManagerLoader } from '@/components/shared/managers/manager-loader';
 
-export default function ManagerCompaniesPage() {
+// Types pour les stats du manager depuis les routes existantes
+interface ManagerStatsDisplay {
+  revenue: {
+    total: number;
+    today: number;
+    thisMonth: number;
+    thisYear: number;
+  };
+  orders: {
+    total: number;
+    today: number;
+    thisMonth: number;
+    averageOrderValue: number;
+  };
+  conversion: {
+    cartToOrderRate: number;
+    totalCarts: number;
+    totalOrders: number;
+  };
+  topProducts: Array<{
+    id: string;
+    name: string;
+    totalSold: number;
+    revenue: number;
+  }>;
+  stock: {
+    totalValue: number;
+    lowStockCount: number;
+    criticalStockCount: number;
+    evolution: Array<{ date: string; quantity: number }>;
+  };
+  satisfaction: {
+    averageRating: number;
+    totalRatings: number;
+    ratingDistribution: Record<number, number>;
+  };
+  commissions: {
+    total: number;
+    lastCommissionAmount: number;
+    lastCommissionPeriod: string;
+  };
+}
+
+export default function ManagerAnalyticsPage() {
+  const { user, isAuthenticated } = useAuth();
+  const isManager = user?.role === 'MANAGER';
+  const hasManagerProfileId = !!user?.managerProfileId;
+
   const {
-    myCompany,
-    stats,
-    stockAlertConfig,
-    isLoading,
-    isManager,
-    fetchMyCompany,
-    updateCompany,
-    getMyStats,
-    uploadLogo,
-    getStockAlertConfig,
-    updateStockAlertConfig,
-  } = useCompany();
+    dashboardStats,
+    salesReport,
+    topProducts,
+    isLoading: analyticsLoading,
+    error: analyticsError,
+    fetchDashboardStats,
+    fetchSalesReport,
+    fetchTopProducts,
+    fetchManagerDashboard,
+    fetchManagerRevenueCalculation,
+    fetchManagerCommissions,
+    clearError,
+  } = useAnalytics();
 
-  const [isEditing, setIsEditing] = useState(false);
-  const [isEditingAlerts, setIsEditingAlerts] = useState(false);
-  const [formData, setFormData] = useState({
-    companyName: '',
-    description: '',
-    address: '',
-    city: '',
-    country: '',
-    website: '',
-    siret: '',
-  });
-  const [alertData, setAlertData] = useState({
-    defaultThreshold: 10,
-    enableAlerts: true,
-    alertFrequency: AlertFrequency.DAILY,
-    notifyEmails: '',
-  });
+  const [selectedPeriod, setSelectedPeriod] = useState<'7' | '30' | '90'>('30');
+  const [managerStats, setManagerStats] = useState<ManagerStatsDisplay | null>(null);
+  const [commissionsData, setCommissionsData] = useState<{
+    totalCommission: number;
+    pendingCommissions: number;
+    ranking?: { rank: number; totalManagers: number; percentile: number };
+  } | null>(null);
+  const [revenueCalc, setRevenueCalc] = useState<{
+    ca: number;
+    averageOrderValue: number;
+    conversionRate: number;
+  } | null>(null);
+  const [localLoading, setLocalLoading] = useState(false);
+  const [localError, setLocalError] = useState<string | null>(null);
 
-  // Fetch company data on mount
+  // Calculer les dates de période
+  const getPeriodDates = useCallback(() => {
+    const days = parseInt(selectedPeriod);
+    const to = new Date();
+    const from = new Date();
+    from.setDate(from.getDate() - days);
+    return { fromISO: from.toISOString(), toISO: to.toISOString(), days };
+  }, [selectedPeriod]);
+
+  // Charger toutes les données du manager via les routes existantes
+  const loadManagerData = useCallback(async () => {
+    if (!isManager || !isAuthenticated) return;
+
+    const { fromISO, toISO, days } = getPeriodDates();
+    setLocalLoading(true);
+    setLocalError(null);
+
+    try {
+      // Utiliser l'ID utilisateur - le backend utilise managerProfileId du token
+      const managerId = user?.id;
+
+      if (!managerId) {
+        throw new Error("ID utilisateur non disponible");
+      }
+
+      // Charger les données en parallèle avec Promise.allSettled pour ne pas bloquer
+      const results = await Promise.allSettled([
+        // Dashboard stats globales (accessible aux managers)
+        fetchDashboardStats().catch(e => { console.warn('Dashboard stats error:', e); return null; }),
+        
+        // Sales report
+        fetchSalesReport(days).catch(e => { console.warn('Sales report error:', e); return null; }),
+        
+        // Top products
+        fetchTopProducts(10).catch(e => { console.warn('Top products error:', e); return null; }),
+        
+        // Manager dashboard (route spécifique manager)
+        fetchManagerDashboard(managerId, fromISO, toISO).catch(e => { 
+          console.warn('Manager dashboard error:', e); 
+          return null; 
+        }),
+        
+        // Revenue calculation
+        fetchManagerRevenueCalculation(managerId, fromISO, toISO).catch(e => { 
+          console.warn('Revenue calculation error:', e); 
+          return null; 
+        }),
+        
+        // Commissions
+        fetchManagerCommissions(managerId, selectedPeriod).catch(e => { 
+          console.warn('Commissions error:', e); 
+          return null; 
+        }),
+      ]);
+
+      // Traiter les résultats
+      const [, , , managerDashboardResult, revenueResult, commissionsResult] = results;
+
+      // Manager Dashboard
+      if (managerDashboardResult.status === 'fulfilled' && managerDashboardResult.value) {
+        const dashboard = managerDashboardResult.value as any;
+        setManagerStats({
+          revenue: {
+            total: dashboard.revenue?.total || 0,
+            today: dashboard.revenue?.today || 0,
+            thisMonth: dashboard.revenue?.thisMonth || 0,
+            thisYear: dashboard.revenue?.thisYear || 0,
+          },
+          orders: {
+            total: dashboard.orders?.total || 0,
+            today: dashboard.orders?.today || 0,
+            thisMonth: dashboard.orders?.thisMonth || 0,
+            averageOrderValue: dashboard.orders?.averageOrderValue || 0,
+          },
+          conversion: {
+            cartToOrderRate: dashboard.conversion?.cartToOrderRate || 0,
+            totalCarts: dashboard.conversion?.totalCarts || 0,
+            totalOrders: dashboard.conversion?.totalOrders || 0,
+          },
+          topProducts: dashboard.topProducts || [],
+          stock: dashboard.stock || {
+            totalValue: 0,
+            lowStockCount: 0,
+            criticalStockCount: 0,
+            evolution: [],
+          },
+          satisfaction: dashboard.satisfaction || {
+            averageRating: 0,
+            totalRatings: 0,
+            ratingDistribution: {},
+          },
+          commissions: dashboard.commissions || {
+            total: 0,
+            lastCommissionAmount: 0,
+            lastCommissionPeriod: 'Aucune commission',
+          },
+        });
+      }
+
+      // Revenue Calculation
+      if (revenueResult.status === 'fulfilled' && revenueResult.value) {
+        setRevenueCalc(revenueResult.value);
+      }
+
+      // Commissions
+      if (commissionsResult.status === 'fulfilled' && commissionsResult.value) {
+        const commissions = commissionsResult.value as any;
+        setCommissionsData({
+          totalCommission: commissions.totalCommission || 0,
+          pendingCommissions: commissions.pendingCommissions || 0,
+          ranking: commissions.ranking,
+        });
+      }
+
+    } catch (err) {
+      console.error('Error loading manager data:', err);
+      setLocalError(err instanceof Error ? err.message : 'Erreur de chargement');
+    } finally {
+      setLocalLoading(false);
+    }
+  }, [isManager, isAuthenticated, user?.id, getPeriodDates, fetchDashboardStats, fetchSalesReport, fetchTopProducts, fetchManagerDashboard, fetchManagerRevenueCalculation, fetchManagerCommissions, selectedPeriod]);
+
+  // Chargement initial et rechargement périodique
   useEffect(() => {
-    if (isManager) {
-      fetchMyCompany();
-      getMyStats();
-      getStockAlertConfig();
+    if (isManager && isAuthenticated && hasManagerProfileId) {
+      loadManagerData();
     }
-  }, [isManager, fetchMyCompany, getMyStats, getStockAlertConfig]);
+  }, [isManager, isAuthenticated, hasManagerProfileId, selectedPeriod, loadManagerData]);
 
-  // Initialize form when company data loads
-  useEffect(() => {
-    if (myCompany) {
-      setFormData({
-        companyName: myCompany.companyName || '',
-        description: myCompany.description || '',
-        address: myCompany.address || '',
-        city: myCompany.city || '',
-        country: myCompany.country || '',
-        website: myCompany.website || '',
-        siret: myCompany.siret || '',
-      });
-    }
-  }, [myCompany]);
-
-  // Initialize alert data when config loads
-  useEffect(() => {
-    if (stockAlertConfig) {
-      setAlertData({
-        defaultThreshold: stockAlertConfig.defaultThreshold,
-        enableAlerts: stockAlertConfig.enableAlerts,
-        alertFrequency: stockAlertConfig.alertFrequency || AlertFrequency.DAILY,
-        notifyEmails: stockAlertConfig.notifyEmails.join(', '),
-      });
-    }
-  }, [stockAlertConfig]);
-
-  const handleSave = async () => {
-    if (!myCompany) return;
-
-    const result = await updateCompany(myCompany.id, formData);
-    if (result.data) {
-      setIsEditing(false);
-    }
+  const handleRefresh = () => {
+    clearError();
+    loadManagerData();
   };
 
-  const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (!myCompany || !e.target.files?.[0]) return;
-
-    const file = e.target.files[0];
-    await uploadLogo(myCompany.id, file);
+  const formatPrice = (value: number) => {
+    return new Intl.NumberFormat('fr-FR', {
+      style: 'currency',
+      currency: 'EUR',
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    }).format(value || 0);
   };
 
-  const handleSaveAlerts = async () => {
-    const result = await updateStockAlertConfig({
-      ...alertData,
-      notifyEmails: alertData.notifyEmails
-        .split(',')
-        .map(e => e.trim())
-        .filter(Boolean),
-    });
-    if (result.data) {
-      setIsEditingAlerts(false);
-    }
+  const formatPercentage = (value: number) => {
+    return `${((value || 0) * 100).toFixed(1)}%`;
   };
 
-  // Show loader while fetching
-  if (isLoading && !myCompany) {
-    return <AdministratorsLoader />;
-  }
+  const formatNumber = (value: number) => {
+    return new Intl.NumberFormat('fr-FR').format(value || 0);
+  };
 
-  // Accès réservé aux gestionnaires et administrateurs
-  if (!isManager) {
+  const getEvolutionBadge = (current: number, previous: number) => {
+    if (previous === 0) return { icon: Minus, text: 'N/A', variant: 'secondary' as const };
+    const percent = ((current - previous) / previous) * 100;
+    if (percent > 0) return { icon: ArrowUp, text: `+${percent.toFixed(1)}%`, variant: 'success' as const };
+    if (percent < 0) return { icon: ArrowDown, text: `${percent.toFixed(1)}%`, variant: 'destructive' as const };
+    return { icon: Minus, text: '0%', variant: 'secondary' as const };
+  };
+
+  const isLoading = analyticsLoading || localLoading;
+
+  // Vérification d'accès
+  if (!isManager || !hasManagerProfileId) {
     return (
       <div className='flex flex-col items-center justify-center min-h-[60vh] space-y-4'>
         <div className='bg-red-100 p-4 rounded-full'>
@@ -145,7 +296,7 @@ export default function ManagerCompaniesPage() {
         <h2 className='text-2xl font-bold text-gray-900'>Accès Réservé</h2>
         <p className='text-gray-600 text-center max-w-md'>
           Vous n'avez pas l'autorisation d'accéder à cette page. Seuls les
-          gestionnaires peuvent gérer les informations de l'entreprise.
+          gestionnaires peuvent accéder aux analytiques.
         </p>
         <div className='flex items-center space-x-2 text-sm text-gray-500'>
           <Lock className='h-4 w-4' />
@@ -155,316 +306,429 @@ export default function ManagerCompaniesPage() {
     );
   }
 
+  // Loader
+  if (isLoading && !managerStats) {
+    return <ManagerLoader />;
+  }
+
+  // Erreur
+  const displayError = localError || analyticsError;
+  if (displayError) {
+    return (
+      <div className='space-y-6'>
+        <div className='flex flex-col sm:flex-row sm:items-center sm:justify-between'>
+          <div>
+            <h1 className='text-2xl font-bold text-gray-900'>Analytics Manager</h1>
+            <p className='text-gray-600'>Tableau de bord de votre entreprise</p>
+          </div>
+          <Button variant='outline' onClick={handleRefresh} className='mt-4 sm:mt-0'>
+            <RefreshCw className='h-4 w-4 mr-2' />
+            Réessayer
+          </Button>
+        </div>
+
+        <Alert variant='destructive'>
+          <AlertTriangle className='h-4 w-4' />
+          <AlertTitle>Erreur de chargement</AlertTitle>
+          <AlertDescription>
+            {displayError}
+            <Button variant='outline' size='sm' className='mt-2' onClick={handleRefresh}>
+              Réessayer
+            </Button>
+          </AlertDescription>
+        </Alert>
+      </div>
+    );
+  }
+
   return (
     <div className='space-y-6'>
       {/* Header */}
       <div className='flex flex-col sm:flex-row sm:items-center sm:justify-between'>
         <div>
-          <h1 className='text-2xl font-bold text-gray-900'>Mon Entreprise</h1>
+          <h1 className='text-2xl font-bold text-gray-900'>Analytics Manager</h1>
           <p className='text-gray-600'>
-            Gérez les informations de votre entreprise
+            Tableau de bord et statistiques de votre entreprise
           </p>
         </div>
         <div className='mt-4 sm:mt-0 flex items-center space-x-3'>
-          <Button variant='outline' onClick={() => setIsEditing(!isEditing)}>
-            <Settings className='h-4 w-4 mr-2' />
-            {isEditing ? 'Annuler' : 'Modifier'}
+          <Select
+            value={selectedPeriod}
+            onValueChange={(value: '7' | '30' | '90') => setSelectedPeriod(value)}
+          >
+            <SelectTrigger className='w-[180px]'>
+              <Calendar className='h-4 w-4 mr-2' />
+              <SelectValue placeholder="Période" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value='7'>7 derniers jours</SelectItem>
+              <SelectItem value='30'>30 derniers jours</SelectItem>
+              <SelectItem value='90'>90 derniers jours</SelectItem>
+            </SelectContent>
+          </Select>
+          <Button variant='outline' onClick={handleRefresh} disabled={isLoading}>
+            <RefreshCw className={`h-4 w-4 mr-2 ${isLoading ? 'animate-spin' : ''}`} />
+            Actualiser
           </Button>
         </div>
       </div>
 
-      {/* Stats Cards */}
-      {stats && (
-        <div className='grid grid-cols-1 md:grid-cols-4 gap-6'>
-          <Card>
-            <CardHeader className='flex flex-row items-center justify-between space-y-0 pb-2'>
-              <CardTitle className='text-sm font-medium text-gray-600'>
-                Total Produits
-              </CardTitle>
-              <Package className='h-4 w-4 text-gray-400' />
-            </CardHeader>
-            <CardContent>
-              <div className='text-2xl font-bold text-gray-900'>
-                {stats.totalProducts}
-              </div>
-              <p className='text-sm text-gray-600'>Catalogue</p>
-            </CardContent>
-          </Card>
-          <Card>
-            <CardHeader className='flex flex-row items-center justify-between space-y-0 pb-2'>
-              <CardTitle className='text-sm font-medium text-gray-600'>
-                Produits Actifs
-              </CardTitle>
-              <CheckCircle className='h-4 w-4 text-gray-400' />
-            </CardHeader>
-            <CardContent>
-              <div className='text-2xl font-bold text-gray-900'>
-                {stats.activeProducts}
-              </div>
-              <p className='text-sm text-gray-600'>En vente</p>
-            </CardContent>
-          </Card>
-          <Card>
-            <CardHeader className='flex flex-row items-center justify-between space-y-0 pb-2'>
-              <CardTitle className='text-sm font-medium text-gray-600'>
-                Stock Faible
-              </CardTitle>
-              <AlertCircle className='h-4 w-4 text-gray-400' />
-            </CardHeader>
-            <CardContent>
-              <div className='text-2xl font-bold text-gray-900'>
-                {stats.lowStockProducts}
-              </div>
-              <p className='text-sm text-gray-600'>Attention</p>
-            </CardContent>
-          </Card>
-          <Card>
-            <CardHeader className='flex flex-row items-center justify-between space-y-0 pb-2'>
-              <CardTitle className='text-sm font-medium text-gray-600'>
-                Valeur Stock
-              </CardTitle>
-              <TrendingUp className='h-4 w-4 text-gray-400' />
-            </CardHeader>
-            <CardContent>
-              <div className='text-2xl font-bold text-gray-900'>
-                {new Intl.NumberFormat('fr-FR', {
-                  style: 'currency',
-                  currency: 'EUR',
-                }).format(stats.totalValueHT)}
-              </div>
-              <p className='text-sm text-gray-600'>HT</p>
-            </CardContent>
-          </Card>
-        </div>
-      )}
+      {/* Cartes KPI principales */}
+      <div className='grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6'>
+        <CardMetric
+          title="Chiffre d'affaires"
+          value={formatPrice(managerStats?.revenue?.thisMonth || 0)}
+          icon={<DollarSign className='h-5 w-5' />}
+          gradient
+        />
 
-      {/* Company Information */}
-      <Card>
-        <CardHeader>
-          <CardTitle>Informations de l'Entreprise</CardTitle>
-          <CardDescription>
-            {myCompany?.isVerified ? (
-              <span className='flex items-center text-green-600'>
-                <CheckCircle className='h-4 w-4 mr-2' />
-                Entreprise vérifiée
-              </span>
-            ) : (
-              <span className='flex items-center text-yellow-600'>
-                <AlertCircle className='h-4 w-4 mr-2' />
-                En attente de vérification
-              </span>
+        <CardMetric
+          title="Commandes"
+          value={formatNumber(managerStats?.orders?.total || 0)}
+          icon={<ShoppingCart className='h-5 w-5' />}
+          trend={{
+            value: 0,
+            label: `+${managerStats?.orders?.today || 0} aujourd'hui`,
+            positive: true,
+          }}
+        />
+
+        <CardMetric
+          title="Panier moyen"
+          value={formatPrice(managerStats?.orders?.averageOrderValue || 0)}
+          icon={<CreditCard className='h-5 w-5' />}
+        />
+
+        <CardMetric
+          title="Taux de conversion"
+          value={formatPercentage(managerStats?.conversion?.cartToOrderRate || 0)}
+          icon={<Percent className='h-5 w-5' />}
+        />
+      </div>
+
+      {/* Deuxième ligne de KPI */}
+      <div className='grid grid-cols-1 md:grid-cols-4 gap-6'>
+        <Card className='bg-gradient-to-br from-blue-50 to-white border-blue-100'>
+          <CardHeader className='pb-2'>
+            <CardTitle className='text-sm font-medium text-gray-600'>
+              Commission totale
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <div className='text-2xl font-bold text-blue-600'>
+              {formatPrice(commissionsData?.totalCommission || 0)}
+            </div>
+            {commissionsData?.pendingCommissions !== undefined && commissionsData.pendingCommissions > 0 && (
+              <p className='text-xs text-orange-500 mt-1'>
+                +{formatPrice(commissionsData.pendingCommissions)} en attente
+              </p>
             )}
-          </CardDescription>
-        </CardHeader>
-        <CardContent className='space-y-6'>
-          {/* Logo Upload */}
-          <div className='flex items-center space-x-4'>
-            <div className='w-20 h-20 bg-gray-100 rounded-lg flex items-center justify-center'>
-              {myCompany?.logoUrl ? (
-                <img
-                  src={myCompany.logoUrl}
-                  alt='Logo'
-                  className='w-full h-full object-cover rounded-lg'
-                />
-              ) : (
-                <Building className='h-8 w-8 text-gray-400' />
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader className='pb-2'>
+            <CardTitle className='text-sm font-medium text-gray-600'>
+              Note moyenne
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <div className='flex items-baseline gap-2'>
+              <span className='text-2xl font-bold text-gray-900'>
+                {managerStats?.satisfaction?.averageRating?.toFixed(1) || '0'}
+              </span>
+              <div className='flex items-center'>
+                {[1, 2, 3, 4, 5].map((star) => (
+                  <Star
+                    key={star}
+                    className={`h-4 w-4 ${
+                      star <= (managerStats?.satisfaction?.averageRating || 0)
+                        ? 'fill-yellow-400 text-yellow-400'
+                        : 'text-gray-300'
+                    }`}
+                  />
+                ))}
+              </div>
+            </div>
+            <p className='text-xs text-gray-500 mt-1'>
+              {formatNumber(managerStats?.satisfaction?.totalRatings || 0)} avis
+            </p>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader className='pb-2'>
+            <CardTitle className='text-sm font-medium text-gray-600'>
+              Produits actifs
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <div className='text-2xl font-bold text-gray-900'>
+              {formatNumber(dashboardStats?.products?.active || 0)}
+            </div>
+            <div className='flex gap-2 mt-1'>
+              {managerStats?.stock?.lowStockCount !== undefined && managerStats.stock.lowStockCount > 0 && (
+                <Badge variant='warning' size='sm'>
+                  {managerStats.stock.lowStockCount} stock bas
+                </Badge>
+              )}
+              {managerStats?.stock?.criticalStockCount !== undefined && managerStats.stock.criticalStockCount > 0 && (
+                <Badge variant='destructive' size='sm'>
+                  {managerStats.stock.criticalStockCount} critique
+                </Badge>
               )}
             </div>
-            <div>
-              <input
-                type='file'
-                id='logo'
-                accept='image/*'
-                onChange={handleLogoUpload}
-                className='hidden'
-              />
-              <label htmlFor='logo'>
-                <Button variant='outline' size='sm' asChild>
-                  <span>
-                    <Upload className='h-4 w-4 mr-2' />
-                    Changer le logo
-                  </span>
-                </Button>
-              </label>
-              <p className='text-sm text-gray-600 mt-1'>
-                JPG, PNG ou GIF. Max 2MB
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader className='pb-2'>
+            <CardTitle className='text-sm font-medium text-gray-600'>
+              Classement
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <div className='flex items-baseline gap-2'>
+              <span className='text-2xl font-bold text-gray-900'>
+                #{commissionsData?.ranking?.rank || '-'}
+              </span>
+              <span className='text-sm text-gray-500'>
+                / {commissionsData?.ranking?.totalManagers || 0}
+              </span>
+            </div>
+            {commissionsData?.ranking?.percentile !== undefined && (
+              <p className='text-xs text-gray-500 mt-1'>
+                Meilleur que {commissionsData.ranking.percentile}% des managers
               </p>
-            </div>
-          </div>
+            )}
+          </CardContent>
+        </Card>
+      </div>
 
-          {/* Form Fields */}
-          <div className='grid grid-cols-1 md:grid-cols-2 gap-4'>
-            <div className='space-y-2'>
-              <Label htmlFor='companyName'>Nom de l'entreprise</Label>
-              <Input
-                id='companyName'
-                value={formData.companyName}
-                onChange={e =>
-                  setFormData({ ...formData, companyName: e.target.value })
-                }
-                disabled={!isEditing}
-              />
-            </div>
-            <div className='space-y-2'>
-              <Label htmlFor='siret'>SIRET</Label>
-              <Input
-                id='siret'
-                value={formData.siret}
-                onChange={e =>
-                  setFormData({ ...formData, siret: e.target.value })
-                }
-                disabled={!isEditing}
-              />
-            </div>
-            <div className='space-y-2 md:col-span-2'>
-              <Label htmlFor='description'>Description</Label>
-              <Textarea
-                id='description'
-                value={formData.description}
-                onChange={e =>
-                  setFormData({ ...formData, description: e.target.value })
-                }
-                disabled={!isEditing}
-                rows={3}
-              />
-            </div>
-            <div className='space-y-2'>
-              <Label htmlFor='address'>Adresse</Label>
-              <Input
-                id='address'
-                value={formData.address}
-                onChange={e =>
-                  setFormData({ ...formData, address: e.target.value })
-                }
-                disabled={!isEditing}
-              />
-            </div>
-            <div className='space-y-2'>
-              <Label htmlFor='city'>Ville</Label>
-              <Input
-                id='city'
-                value={formData.city}
-                onChange={e =>
-                  setFormData({ ...formData, city: e.target.value })
-                }
-                disabled={!isEditing}
-              />
-            </div>
-            <div className='space-y-2'>
-              <Label htmlFor='country'>Pays</Label>
-              <Input
-                id='country'
-                value={formData.country}
-                onChange={e =>
-                  setFormData({ ...formData, country: e.target.value })
-                }
-                disabled={!isEditing}
-              />
-            </div>
-            <div className='space-y-2'>
-              <Label htmlFor='website'>Site Web</Label>
-              <Input
-                id='website'
-                value={formData.website}
-                onChange={e =>
-                  setFormData({ ...formData, website: e.target.value })
-                }
-                disabled={!isEditing}
-              />
-            </div>
-          </div>
-
-          {isEditing && (
-            <div className='flex justify-end'>
-              <Button onClick={handleSave}>
-                <Save className='h-4 w-4 mr-2' />
-                Enregistrer
-              </Button>
-            </div>
-          )}
-        </CardContent>
-      </Card>
-
-      {/* Stock Alert Configuration */}
+      {/* Évolution des ventes */}
       <Card>
         <CardHeader>
           <div className='flex items-center justify-between'>
             <div>
-              <CardTitle>Configuration des Alertes Stock</CardTitle>
+              <CardTitle>Évolution des ventes</CardTitle>
               <CardDescription>
-                Configurez les notifications pour les stocks faibles
+                Chiffre d'affaires sur les {selectedPeriod} derniers jours
               </CardDescription>
             </div>
-            <Button
-              variant='outline'
-              onClick={() => setIsEditingAlerts(!isEditingAlerts)}
-            >
-              <Settings className='h-4 w-4 mr-2' />
-              {isEditingAlerts ? 'Annuler' : 'Modifier'}
-            </Button>
+            <Badge variant='info' className='bg-blue-100 text-blue-700'>
+              {selectedPeriod} jours
+            </Badge>
           </div>
         </CardHeader>
-        <CardContent className='space-y-4'>
-          <div className='grid grid-cols-1 md:grid-cols-2 gap-4'>
-            <div className='space-y-2'>
-              <Label htmlFor='threshold'>Seuil d'alerte</Label>
-              <Input
-                id='threshold'
-                type='number'
-                value={alertData.defaultThreshold}
-                onChange={e =>
-                  setAlertData({
-                    ...alertData,
-                    defaultThreshold: parseInt(e.target.value),
-                  })
-                }
-                disabled={!isEditingAlerts}
-              />
+        <CardContent>
+          {salesReport && salesReport.length > 0 ? (
+            <div className='space-y-3'>
+              {salesReport.slice(-Math.min(14, salesReport.length)).map((report, index) => (
+                <div
+                  key={index}
+                  className='flex items-center justify-between p-3 bg-gray-50 rounded-xl hover:bg-gray-100 transition-colors'
+                >
+                  <div>
+                    <p className='font-medium text-gray-900'>
+                      {new Date(report.date).toLocaleDateString('fr-FR', {
+                        day: '2-digit',
+                        month: 'short',
+                      })}
+                    </p>
+                    <p className='text-xs text-gray-500'>
+                      {report.orders} commande{report.orders !== 1 ? 's' : ''}
+                    </p>
+                  </div>
+                  <div className='text-right'>
+                    <p className='font-bold text-gray-900'>
+                      {formatPrice(report.revenue)}
+                    </p>
+                    <p className='text-xs text-gray-500'>
+                      {formatPrice(report.averageOrderValue)} / commande
+                    </p>
+                  </div>
+                </div>
+              ))}
             </div>
-            <div className='space-y-2'>
-              <Label htmlFor='frequency'>Fréquence</Label>
-              <select
-                id='frequency'
-                value={alertData.alertFrequency}
-                onChange={e =>
-                  setAlertData({
-                    ...alertData,
-                    alertFrequency: e.target.value as AlertFrequency,
-                  })
-                }
-                disabled={!isEditingAlerts}
-                className='w-full p-2 border rounded-md'
-              >
-                <option value={AlertFrequency.IMMEDIATE}>Immédiat</option>
-                <option value={AlertFrequency.HOURLY}>Heure</option>
-                <option value={AlertFrequency.DAILY}>Journalier</option>
-                <option value={AlertFrequency.WEEKLY}>Hebdomadaire</option>
-              </select>
-            </div>
-            <div className='space-y-2 md:col-span-2'>
-              <Label htmlFor='emails'>Emails de notification</Label>
-              <Input
-                id='emails'
-                value={alertData.notifyEmails}
-                onChange={e =>
-                  setAlertData({ ...alertData, notifyEmails: e.target.value })
-                }
-                disabled={!isEditingAlerts}
-                placeholder='email1@example.com, email2@example.com'
-              />
-            </div>
-          </div>
-
-          {isEditingAlerts && (
-            <div className='flex justify-end'>
-              <Button onClick={handleSaveAlerts}>
-                <Save className='h-4 w-4 mr-2' />
-                Enregistrer
-              </Button>
+          ) : (
+            <div className='text-center text-gray-500 py-12'>
+              <BarChart3 className='h-12 w-12 mx-auto mb-4 text-gray-300' />
+              <p>Aucune donnée de vente disponible pour cette période</p>
             </div>
           )}
         </CardContent>
       </Card>
+
+      {/* Top produits */}
+      <Card>
+        <CardHeader>
+          <CardTitle>Top produits</CardTitle>
+          <CardDescription>Produits les plus vendus de votre catalogue</CardDescription>
+        </CardHeader>
+        <CardContent>
+          {(managerStats?.topProducts && managerStats.topProducts.length > 0) ? (
+            <div className='space-y-3'>
+              {managerStats.topProducts.slice(0, 5).map((product, index) => (
+                <div
+                  key={product.id || index}
+                  className='flex items-center justify-between p-3 bg-gray-50 rounded-xl hover:bg-gray-100 transition-colors'
+                >
+                  <div className='flex items-center space-x-4'>
+                    <div className='w-8 h-8 bg-gradient-to-br from-blue-500 to-blue-600 rounded-xl flex items-center justify-center text-white font-bold shadow-sm'>
+                      {index + 1}
+                    </div>
+                    <div>
+                      <p className='font-medium text-gray-900'>{product.name}</p>
+                      <p className='text-xs text-gray-500'>
+                        {product.totalSold} vendu{product.totalSold !== 1 ? 's' : ''}
+                      </p>
+                    </div>
+                  </div>
+                  <div className='text-right'>
+                    <p className='font-bold text-gray-900'>
+                      {formatPrice(product.revenue)}
+                    </p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : topProducts && topProducts.length > 0 ? (
+            <div className='space-y-3'>
+              {topProducts.slice(0, 5).map((product, index) => (
+                <div
+                  key={product.id || index}
+                  className='flex items-center justify-between p-3 bg-gray-50 rounded-xl hover:bg-gray-100 transition-colors'
+                >
+                  <div className='flex items-center space-x-4'>
+                    <div className='w-8 h-8 bg-gradient-to-br from-blue-500 to-blue-600 rounded-xl flex items-center justify-center text-white font-bold shadow-sm'>
+                      {index + 1}
+                    </div>
+                    <div>
+                      <p className='font-medium text-gray-900'>{product.name}</p>
+                      <p className='text-xs text-gray-500'>
+                        {product.totalSold} vendu{product.totalSold !== 1 ? 's' : ''}
+                      </p>
+                    </div>
+                  </div>
+                  <div className='text-right'>
+                    <p className='font-bold text-gray-900'>
+                      {formatPrice(product.totalSold * (product.averageRating ? 0 : 0))}
+                    </p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className='text-center text-gray-500 py-12'>
+              <Package className='h-12 w-12 mx-auto mb-4 text-gray-300' />
+              <p>Aucun produit vendu pour le moment</p>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      {/* Métriques de conversion et satisfaction */}
+      <div className='grid grid-cols-1 md:grid-cols-2 gap-6'>
+        <Card>
+          <CardHeader>
+            <CardTitle>Entonnoir de conversion</CardTitle>
+            <CardDescription>Du panier à la commande</CardDescription>
+          </CardHeader>
+          <CardContent className='space-y-4'>
+            <div className='flex justify-between items-center'>
+              <div className='flex items-center gap-2'>
+                <ShoppingCart className='h-5 w-5 text-gray-400' />
+                <span className='text-sm text-gray-600'>Paniers</span>
+              </div>
+              <span className='font-semibold text-gray-900'>
+                {formatNumber(managerStats?.conversion?.totalCarts || 0)}
+              </span>
+            </div>
+            <div className='relative'>
+              <div className='h-2 bg-gray-100 rounded-full overflow-hidden'>
+                <div
+                  className='h-full bg-gradient-to-r from-blue-500 to-blue-600 rounded-full transition-all duration-500'
+                  style={{
+                    width: `${Math.min(100, (managerStats?.conversion?.cartToOrderRate || 0) * 100)}%`,
+                  }}
+                />
+              </div>
+              <div className='flex justify-between mt-2'>
+                <span className='text-xs text-gray-500'>Panier</span>
+                <span className='text-xs text-gray-500'>Commande</span>
+              </div>
+            </div>
+            <div className='flex justify-between items-center'>
+              <div className='flex items-center gap-2'>
+                <CheckCircle2 className='h-5 w-5 text-green-500' />
+                <span className='text-sm text-gray-600'>Commandes</span>
+              </div>
+              <span className='font-semibold text-gray-900'>
+                {formatNumber(managerStats?.conversion?.totalOrders || 0)}
+              </span>
+            </div>
+            <div className='pt-2 border-t border-gray-100'>
+              <div className='flex justify-between items-center'>
+                <span className='text-sm font-medium text-gray-700'>Taux de conversion</span>
+                <Badge variant={managerStats?.conversion?.cartToOrderRate && managerStats.conversion.cartToOrderRate > 0.05 ? 'success' : 'secondary'}>
+                  {formatPercentage(managerStats?.conversion?.cartToOrderRate || 0)}
+                </Badge>
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle>Satisfaction client</CardTitle>
+            <CardDescription>Avis et notations</CardDescription>
+          </CardHeader>
+          <CardContent className='space-y-4'>
+            <div className='flex items-center justify-between'>
+              <div className='flex items-center gap-2'>
+                <Star className='h-5 w-5 fill-yellow-400 text-yellow-400' />
+                <span className='text-sm text-gray-600'>Note moyenne</span>
+              </div>
+              <div className='flex items-center gap-2'>
+                <span className='text-2xl font-bold text-gray-900'>
+                  {managerStats?.satisfaction?.averageRating?.toFixed(1) || '0'}
+                </span>
+                <span className='text-gray-400'>/ 5</span>
+              </div>
+            </div>
+
+            <div className='space-y-2'>
+              {[5, 4, 3, 2, 1].map((rating) => {
+                const count = managerStats?.satisfaction?.ratingDistribution?.[rating] || 0;
+                const total = managerStats?.satisfaction?.totalRatings || 1;
+                const percentage = (count / total) * 100;
+                return (
+                  <div key={rating} className='flex items-center gap-2'>
+                    <span className='text-xs text-gray-500 w-6'>{rating}★</span>
+                    <div className='flex-1 h-2 bg-gray-100 rounded-full overflow-hidden'>
+                      <div
+                        className='h-full bg-gradient-to-r from-yellow-400 to-yellow-500 rounded-full'
+                        style={{ width: `${percentage}%` }}
+                      />
+                    </div>
+                    <span className='text-xs text-gray-500 w-10'>{formatNumber(count)}</span>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className='pt-2 border-t border-gray-100 flex items-center justify-between'>
+              <div className='flex items-center gap-2'>
+                <Users className='h-4 w-4 text-gray-400' />
+                <span className='text-xs text-gray-500'>Total avis</span>
+              </div>
+              <span className='text-sm font-medium text-gray-700'>
+                {formatNumber(managerStats?.satisfaction?.totalRatings || 0)}
+              </span>
+            </div>
+          </CardContent>
+        </Card>
+      </div>
     </div>
   );
 }

@@ -3,34 +3,49 @@
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { ChevronLeft, Filter } from 'lucide-react';
-import { OrderCard } from '@/src/components/orders/OrderCard';
-import { Button } from '@/src/components/ui/button';
+import { OrderCard } from '@/components/orders/OrderCard';
+import { Button } from '@/components/ui/button';
 import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from '@/src/components/ui/select';
-import { useOrders } from '@/src/hooks/useOrders';
-import { useAuthStore } from '@/src/stores/authStore';
-import { OrderStatus, PaymentStatus } from '@/src/types/orders.types';
+} from '@/components/ui/select';
+import { useOrder } from '@/hooks/useOrder';
+import { useAuth } from '@/hooks/useAuth';
+
+// Enums basés sur le backend (Prisma)
+enum OrderStatus {
+  PENDING = 'PENDING',
+  CONFIRMED = 'CONFIRMED',
+  SHIPPED = 'SHIPPED',
+  DELIVERED = 'DELIVERED',
+  CANCELLED = 'CANCELLED',
+}
+
+enum PaymentStatus {
+  PENDING = 'PENDING',
+  PAID = 'PAID',
+  FAILED = 'FAILED',
+  REFUNDED = 'REFUNDED',
+}
 
 export default function OrdersPage() {
   const router = useRouter();
-  const { user } = useAuthStore();
-  const { orders, isLoading, error, fetchOrders, clearError } = useOrders();
+  const { user, isAuthenticated } = useAuth();
+  const { orders, isLoading, error, fetchOrders, clearError } = useOrder();
 
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [paymentFilter, setPaymentFilter] = useState<string>('all');
 
   useEffect(() => {
-    if (!user) {
+    if (!isAuthenticated || !user) {
       router.push('/auth/connexion');
       return;
     }
     fetchOrders();
-  }, [user, fetchOrders, router]);
+  }, [user, isAuthenticated, fetchOrders, router]);
 
   const filteredOrders = orders.filter(order => {
     if (statusFilter !== 'all' && order.orderStatus !== statusFilter)
@@ -44,7 +59,12 @@ export default function OrdersPage() {
     router.push(`/orders/${orderId}`);
   };
 
-  if (!user) {
+  const handleClearFilters = () => {
+    setStatusFilter('all');
+    setPaymentFilter('all');
+  };
+
+  if (!isAuthenticated || !user) {
     return null;
   }
 
@@ -68,7 +88,7 @@ export default function OrdersPage() {
         </div>
 
         {/* Filters */}
-        <div className='flex items-center gap-4 mb-6'>
+        <div className='flex items-center gap-4 mb-6 flex-wrap'>
           <div className='flex items-center gap-2'>
             <Filter className='h-4 w-4 text-gray-400' />
             <span className='text-sm text-gray-500'>Filtres:</span>
@@ -81,9 +101,6 @@ export default function OrdersPage() {
               <SelectItem value='all'>Tous</SelectItem>
               <SelectItem value={OrderStatus.PENDING}>En attente</SelectItem>
               <SelectItem value={OrderStatus.CONFIRMED}>Confirmée</SelectItem>
-              <SelectItem value={OrderStatus.PROCESSING}>
-                En préparation
-              </SelectItem>
               <SelectItem value={OrderStatus.SHIPPED}>Expédiée</SelectItem>
               <SelectItem value={OrderStatus.DELIVERED}>Livrée</SelectItem>
               <SelectItem value={OrderStatus.CANCELLED}>Annulée</SelectItem>
@@ -105,10 +122,7 @@ export default function OrdersPage() {
             <Button
               variant='ghost'
               size='sm'
-              onClick={() => {
-                setStatusFilter('all');
-                setPaymentFilter('all');
-              }}
+              onClick={handleClearFilters}
             >
               Réinitialiser
             </Button>
@@ -142,10 +156,7 @@ export default function OrdersPage() {
             {(statusFilter !== 'all' || paymentFilter !== 'all') && (
               <Button
                 variant='outline'
-                onClick={() => {
-                  setStatusFilter('all');
-                  setPaymentFilter('all');
-                }}
+                onClick={handleClearFilters}
               >
                 Voir toutes les commandes
               </Button>

@@ -10,6 +10,8 @@
 import { Injectable } from '@nestjs/common';
 import { Observable, Subject } from 'rxjs';
 
+
+
 // ─── Products events ────────────────────────────────────────────────────────────
 export type ProductsRealtimeEvent =
   | { type: 'product:created'; product: unknown; managerUserId: string }
@@ -138,6 +140,51 @@ export type CategoriesRealtimeEvent =
   | { type: 'category:deleted'; categoryId: string; userId: string }
   | { type: 'tree:reordered'; tree: unknown[]; userId: string };
 
+  
+
+
+  export type ContactsRealtimeEvent =
+  | {
+      type: 'contact:created';
+      contact: unknown;
+      unreadCount: number;
+    }
+  | {
+      type: 'contact:responded';
+      contactId: string;
+      contact: unknown;
+      repliedToEmail: string;
+    }
+  | {
+      type: 'contact:read';
+      contactId: string;
+      unreadCount: number;
+    }
+  | {
+      type: 'contacts:all_read';
+      count: number;
+    }
+  | {
+      type: 'contact:deleted';
+      contactId: string;
+      permanent: boolean;
+      unreadCount: number;
+    }
+  | {
+      type: 'contacts:statistics_updated';
+      statistics: {
+        total: number;
+        unread: number;
+        responded: number;
+        pending: number;
+        responseRate: number;
+        today: number;
+        thisWeek: number;
+        thisMonth: number;
+      };
+    };
+
+
 // ─── Service ──────────────────────────────────────────────────────────────────
 @Injectable()
 export class AppEventsService {
@@ -147,6 +194,8 @@ export class AppEventsService {
   private readonly _orders$ = new Subject<OrdersRealtimeEvent>();
   private readonly _reviews$ = new Subject<ReviewsRealtimeEvent>();
   private readonly _categories$ = new Subject<CategoriesRealtimeEvent>();
+  private readonly _contacts$ = new Subject<ContactsRealtimeEvent>();
+
 
   readonly products$: Observable<ProductsRealtimeEvent> =
     this._products$.asObservable();
@@ -159,6 +208,9 @@ export class AppEventsService {
     this._reviews$.asObservable();
   readonly categories$: Observable<CategoriesRealtimeEvent> =
     this._categories$.asObservable();
+  readonly contacts$: Observable<ContactsRealtimeEvent> =
+    this._contacts$.asObservable();
+
 
   emitProducts(event: ProductsRealtimeEvent): void {
     this._products$.next(event);
@@ -183,4 +235,9 @@ export class AppEventsService {
   emitCategories(event: CategoriesRealtimeEvent): void {
     this._categories$.next(event);
   }
+
+  emitContacts(event: ContactsRealtimeEvent): void {
+    this._contacts$.next(event);
+  }
+
 }

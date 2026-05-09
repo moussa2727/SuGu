@@ -19,7 +19,6 @@ import {
   BarChart3,
   Power,
   Shield,
-  X,
   MoveLeft,
   Tag,
   Bell,
@@ -27,11 +26,11 @@ import {
   UserCog,
   Warehouse,
 } from 'lucide-react';
-import { ConfirmModal } from '@/src/components/shared/confirm-modal';
-import { WebSocketStatus } from '@/src/components/websocket/WebSocketStatus';
-import { useAuth } from '@/src/hooks/useAuth';
-import { useContacts } from '@/src/hooks/useContacts';
-import { cn } from '@/src/lib/utils';
+import { ConfirmModal } from '../confirm-modal';
+import { WebSocketStatus } from '@/components/websocket/WebSocketStatus';
+import { useAuth } from '@/hooks/useAuth';
+import { useContact } from '@/hooks/useContact';
+import { cn } from '@/lib/utils';
 
 // Types pour les items de navigation
 interface NavItem {
@@ -48,7 +47,7 @@ interface AdminSidebarProps {
   basePath?: string;
 }
 
-// Configuration de la navigation
+// Configuration de la navigation - Routes ADMIN uniquement
 const navigationConfig: NavItem[] = [
   {
     title: 'Analytics',
@@ -129,7 +128,7 @@ export function AdminSidebar({
   const pathname = usePathname();
   const router = useRouter();
   const { logoutAll, logout, user } = useAuth();
-  const { unreadCount } = useContacts();
+  const { unreadCount } = useContact();
 
   // Refs to track listener state
   const handleClickOutsideRef = React.useRef<
@@ -194,7 +193,6 @@ export function AdminSidebar({
     if (mobileOpen) {
       document.addEventListener('mousedown', handleClickOutside);
       window.addEventListener('scroll', handleScroll);
-      // Utiliser une classe CSS au lieu de manipuler le style directement
       if (typeof document !== 'undefined' && document.body) {
         document.body.classList.add('sidebar-open');
       }
@@ -203,7 +201,6 @@ export function AdminSidebar({
     return () => {
       isMountedRef.current = false;
 
-      // Remove listeners only if they were added
       if (handleClickOutsideRef.current) {
         document.removeEventListener(
           'mousedown',
@@ -214,7 +211,6 @@ export function AdminSidebar({
         window.removeEventListener('scroll', handleScrollRef.current);
       }
 
-      // Guard against removeChild errors during hot reload
       if (
         typeof document !== 'undefined' &&
         document.body &&
@@ -230,91 +226,90 @@ export function AdminSidebar({
 
   return (
     <>
-      {/* Mobile menu button - N'apparaît que sur mobile ET quand la sidebar n'est pas ouverte en mobile */}
+      {/* Mobile menu button */}
       <button
         onClick={() => setMobileOpen(true)}
-        className='fixed top-4 left-4 z-50 lg:hidden bg-white rounded-lg p-2 shadow-md border border-gray-200 hover:bg-gray-50 transition-colors'
+        className='fixed top-4 left-4 z-50 lg:hidden bg-white dark:bg-gray-900 rounded-lg p-2 shadow-md border border-gray-200 dark:border-gray-800 hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors'
       >
-        <Menu className='h-5 w-5 text-gray-600' />
+        <Menu className='h-5 w-5 text-gray-600 dark:text-gray-400' />
       </button>
 
       {/* Sidebar */}
       <aside
         id='admin-sidebar'
         className={cn(
-          'fixed top-0 left-0 z-50 h-screen bg-gray-900/95 backdrop-blur-xl border-r border-white/20 transition-all duration-300 ease-in-out flex flex-col shadow-xl',
-
-          collapsed && !mobileOpen ? 'w-0' : 'w-52',
+          'fixed top-0 left-0 z-50 h-screen',
+          'bg-white/95 backdrop-blur-xl dark:bg-gray-900/95',
+          'border-r border-gray-200/50 dark:border-gray-800/50',
+          'transition-all duration-300 ease-in-out flex flex-col shadow-xl',
+          // Sidebar avec largeur réduite à 54 (13.5rem au lieu de 16rem)
+          'w-54',
           mobileOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0',
           className
         )}
       >
-        {/* Contenu avec opacité et visibilité conditionnelles */}
+        {/* Contenu - masqué par opacity/visibility en mode collapsed sur desktop uniquement */}
         <div
           className={cn(
-            'w-52 h-full flex flex-col transition-all duration-300',
+            'w-full h-full flex flex-col transition-all duration-300',
             collapsed && !mobileOpen
-              ? 'opacity-0 invisible'
+              ? 'opacity-0 invisible lg:opacity-0 lg:invisible'
               : 'opacity-100 visible'
           )}
         >
           {/* Logo / Header */}
-          <div className='px-4 py-2 border-b border-white bg-transparent'>
-            {/* Logo et boutons - MODIFICATION: Stack vertical */}
-            <div className='flex flex-col items-start'>
-              {/* Logo centré ou à gauche */}
+          <div className='px-3 py-4 border-b border-gray-200/50 dark:border-gray-800/50'>
+            <div className='flex flex-col items-start gap-3'>
+              {/* Logo - légèrement réduit */}
               <Link
                 href='/'
-                className='h-8 w-8 bg-blue-600 rounded-lg flex items-center justify-center text-white font-bold text-sm shadow-sm'
+                className='h-9 w-9 to-blue-600 rounded-xl flex items-center justify-center shadow-md'
               >
                 <Image
                   src='/favicon.png'
                   alt='Logo'
-                  width={45}
-                  height={45}
+                  width={40}
+                  height={40}
                   className='object-contain w-full h-full rounded'
                 />
               </Link>
 
-              {/* Titre Gestionnaire - à gauche (start) et boutons dans une rangée */}
+              {/* Titre et boutons */}
               <div className='flex items-center justify-between w-full'>
-                {(mobileOpen || !collapsed) && (
-                  <h1 className='text-lg font-bold text-white'>
+                {(!collapsed || mobileOpen) && (
+                  <h1 className='text-base font-bold text-gray-800 dark:text-white'>
                     Administrateur
                   </h1>
                 )}
 
-                {/* Boutons de contrôle */}
-                <div className='flex items-center gap-2'>
-                  {/* Bouton de fermeture mobile */}
+                <div className='flex items-center gap-1'>
                   {mobileOpen && (
                     <button
                       onClick={() => setMobileOpen(false)}
-                      className='p-1 rounded-lg hover:bg-white/10 transition-colors lg:hidden'
+                      className='p-1 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors lg:hidden'
                       title='Fermer la sidebar'
                     >
-                      <MoveLeft className='h-5 w-5 text-white' />
+                      <MoveLeft className='h-4 w-4 text-gray-500 dark:text-gray-400' />
                     </button>
                   )}
 
-                  {/* Bouton de rétraction desktop */}
                   {!collapsed && onToggle && !mobileOpen && (
                     <button
                       onClick={onToggle}
-                      className='p-1 rounded-lg hover:bg-white/10 transition-colors hidden lg:block'
+                      className='p-1 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors hidden lg:block'
                       title='Rétracter la sidebar'
                     >
-                      <ChevronLeft className='h-5 w-5 text-gray-400 hover:text-white' />
+                      <ChevronLeft className='h-4 w-4 text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200' />
                     </button>
                   )}
                 </div>
               </div>
             </div>
 
-            {/* WebSocket Status - visible sur mobile et desktop */}
-            {(mobileOpen || !collapsed) && (
-              <div>
-                <WebSocketStatus />
+            {/* WebSocket Status */}
+            {(!collapsed || mobileOpen) && (
+              <div className='mt-2'>
+                <WebSocketStatus namespace='users' showDetailed={false} />
               </div>
             )}
           </div>
@@ -327,16 +322,23 @@ export function AdminSidebar({
                   key={item.href}
                   href={`${basePath}${item.href}`}
                   className={cn(
-                    'flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-colors',
+                    'flex items-center gap-2 px-2 py-2 rounded-lg text-sm font-medium transition-all duration-200 whitespace-nowrap',
                     isActive(item.href)
-                      ? 'bg-blue-600/20 text-blue-400 border-l-2 border-blue-400'
-                      : 'text-white hover:bg-white/10 hover:text-white'
+                      ? 'bg-blue-50 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400'
+                      : 'text-gray-600 hover:bg-red-50 hover:text-red-600 dark:text-gray-400 dark:hover:bg-red-900/20 dark:hover:text-red-400'
                   )}
                 >
-                  {item.icon}
-                  <span className='flex-1'>{item.title}</span>
+                  <span className={cn(
+                    'transition-colors flex-shrink-0',
+                    isActive(item.href)
+                      ? 'text-blue-600 dark:text-blue-400'
+                      : 'text-gray-500 group-hover:text-red-500'
+                  )}>
+                    {item.icon}
+                  </span>
+                  <span className='flex-1 truncate text-sm'>{item.title}</span>
                   {item.title === 'Messages' && unreadCount > 0 && (
-                    <span className='bg-red-500 text-white text-xs px-1.5 py-0.5 rounded-full'>
+                    <span className='bg-red-500 text-white text-xs px-1.5 py-0.5 rounded-full flex-shrink-0'>
                       {unreadCount}
                     </span>
                   )}
@@ -346,12 +348,12 @@ export function AdminSidebar({
           </div>
 
           {/* Footer avec utilisateur et actions */}
-          <div className='p-4 border-t border-white space-y-3'>
-            {mobileOpen || !collapsed ? (
+          <div className='p-3 border-t border-gray-200/50 dark:border-gray-800/50 space-y-2'>
+            {(!collapsed || mobileOpen) && (
               <>
-                {/* Infos utilisateur */}
-                <div className='flex items-center gap-3 p-2 rounded-lg hover:bg-white/10 transition-colors group'>
-                  <div className='h-9 w-9 bg-blue-600 rounded-full flex items-center justify-center text-white font-medium shadow-sm overflow-hidden'>
+                {/* Infos utilisateur - version compacte */}
+                <div className='flex items-center gap-2 p-2 rounded-lg hover:bg-gray-50 dark:hover:bg-gray-800/50 transition-colors group'>
+                  <div className='h-8 w-8 rounded-full bg-gradient-to-br from-blue-500 to-blue-600 flex items-center justify-center text-white font-medium shadow-sm overflow-hidden flex-shrink-0'>
                     {user?.avatarUrl ? (
                       <img
                         src={user?.avatarUrl}
@@ -359,56 +361,65 @@ export function AdminSidebar({
                         className='w-full h-full object-cover'
                       />
                     ) : (
-                      <span>{user?.firstName?.charAt(0)}</span>
+                      <span className='text-xs font-semibold'>
+                        {user?.firstName?.charAt(0)?.toUpperCase() ||
+                         user?.email?.charAt(0)?.toUpperCase() ||
+                         'U'}
+                      </span>
                     )}
                   </div>
                   <div className='flex-1 min-w-0'>
-                    <p className='text-sm font-medium text-white truncate'>
+                    <p className='text-xs font-medium text-gray-800 dark:text-white truncate'>
                       {user ? `${user.firstName} ${user.lastName}` : ''}
                     </p>
-                    <p className='text-xs text-gray-400 truncate'>
+                    <p className='text-xs text-gray-500 dark:text-gray-400 truncate'>
                       {user?.email}
                     </p>
                   </div>
                 </div>
 
-                {/* Bouton logout simple */}
+                {/* Bouton logout simple - version compacte */}
                 <button
                   onClick={handleSimpleLogout}
-                  className='w-full flex items-center justify-center gap-3 px-3 py-2.5 rounded-lg bg-gray-600/20 hover:bg-gray-600 hover:text-white transition-all duration-200 group border border-gray-500/30 hover:border-gray-600 cursor-pointer'
+                  className='w-full flex items-center justify-center gap-2 px-2 py-1.5 rounded-lg bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 transition-all duration-200 cursor-pointer'
                 >
-                  <Power className='h-5 w-5 text-gray-400 group-hover:text-white transition-colors' />
-                  <span className='text-sm font-semibold text-gray-400 group-hover:text-white'>
+                  <Power className='h-3.5 w-3.5 text-gray-600 dark:text-gray-400 flex-shrink-0' />
+                  <span className='text-xs font-medium text-gray-700 dark:text-gray-300'>
                     Se déconnecter
                   </span>
                 </button>
 
-                {/* Bouton logoutAll admin */}
+                {/* Bouton logoutAll admin - version compacte */}
                 {user?.role === 'ADMIN' && (
                   <button
                     onClick={handleLogout}
-                    className='w-full flex items-center justify-center gap-3 px-3 py-2.5 rounded-lg bg-red-600/20 hover:bg-red-600 hover:text-white transition-all duration-200 group border border-red-500/30 hover:border-red-600 cursor-pointer'
+                    className='w-full flex items-center justify-center gap-2 px-2 py-1.5 rounded-lg bg-red-50 dark:bg-red-900/20 hover:bg-red-100 dark:hover:bg-red-900/30 transition-all duration-200 cursor-pointer'
                   >
-                    <Shield className='h-5 w-5 text-red-400 group-hover:text-white transition-colors' />
-                    <span className='text-sm font-semibold text-red-400 group-hover:text-white whitespace-nowrap'>
+                    <Shield className='h-3.5 w-3.5 text-red-600 dark:text-red-400 flex-shrink-0' />
+                    <span className='text-xs font-medium text-red-600 dark:text-red-400'>
                       Déconnecter tous
                     </span>
                   </button>
                 )}
               </>
-            ) : null}
+            )}
           </div>
         </div>
       </aside>
 
-      {/* Bouton toggle pour sidebar collapsed - N'apparaît que quand collapsed est true ET pas en mode mobile ouvert */}
+      {/* Bouton toggle pour sidebar collapsed - visible uniquement quand collapsed=true ET pas en mobile */}
       {collapsed && onToggle && !mobileOpen && (
         <button
           onClick={onToggle}
-          className='fixed top-20 left-4 z-50 bg-gray-800 rounded-lg p-2 shadow-lg border border-gray-700 hover:bg-gray-700 transition-colors -mt-16'
-          title='Déplier la sidebar'
+          className={cn(
+            'fixed z-50 bg-white dark:bg-gray-900 rounded-lg p-1.5 shadow-lg border border-gray-200 dark:border-gray-800',
+            'hover:bg-gray-50 dark:hover:bg-gray-800 transition-all duration-200',
+            'top-1/2 -translate-y-1/2 left-4'
+          )}
+          aria-label="Déplier la sidebar"
+          title="Déplier la sidebar"
         >
-          <ChevronRight className='h-5 w-5 text-gray-400 hover:text-white' />
+          <ChevronRight className='h-4 w-4 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200' />
         </button>
       )}
 

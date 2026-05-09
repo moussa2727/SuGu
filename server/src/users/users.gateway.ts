@@ -126,7 +126,9 @@ export class UsersGateway
     userId: string,
     status: 'online' | 'offline',
   ): void {
-    this.server.emit('userStatusChanged', {
+    // Broadcast only to admins — individual clients don't need to know who
+    // else is online/offline.
+    this.server.to('admins').emit('userStatusChanged', {
       userId,
       status,
       timestamp: new Date(),
@@ -160,8 +162,8 @@ export class UsersGateway
     const user = this.getUserFromSocket(client);
     const result = await this.usersService.update(user.id, payload, user.role);
 
-    // Notifier les autres sessions de la mise à jour
-    this.server.emit('profileUpdated', {
+    // Notify only the user's own other sessions, not everyone
+    this.server.to(`user:${user.id}`).emit('profileUpdated', {
       userId: user.id,
       updatedAt: new Date(),
     });
@@ -181,8 +183,8 @@ export class UsersGateway
       payload.newPassword,
     );
 
-    // Révoquer toutes les autres sessions pour sécurité
-    this.server.emit('passwordChanged', { userId: user.id });
+    // Notify only this user's other sessions to force re-auth
+    this.server.to(`user:${user.id}`).emit('passwordChanged', { userId: user.id });
 
     return { message: 'Mot de passe changé avec succès' };
   }
@@ -273,7 +275,7 @@ export class UsersGateway
       admin.id,
     );
 
-    this.server.emit('userStatusChangedByAdmin', {
+    this.server.to(`user:${payload.id}`).to('admins').emit('userStatusChangedByAdmin', {
       userId: payload.id,
       isActive: payload.isActive,
       reason: payload.reason,
@@ -303,7 +305,7 @@ export class UsersGateway
       admin.id,
     );
 
-    this.server.emit('userRoleChanged', {
+    this.server.to(`user:${payload.id}`).to('admins').emit('userRoleChanged', {
       userId: payload.id,
       newRole: payload.role,
       changedBy: admin.id,
@@ -328,7 +330,7 @@ export class UsersGateway
 
     await this.usersService.remove(id, admin.id);
 
-    this.server.emit('userDeleted', { userId: id, deletedBy: admin.id });
+    this.server.to('admins').emit('userDeleted', { userId: id, deletedBy: admin.id });
 
     // Déconnecter l'utilisateur supprimé
     const userSocket = this.connectedClients.get(id);
@@ -374,7 +376,7 @@ export class UsersGateway
       admin.id,
     );
 
-    this.server.emit('userSuspended', {
+    this.server.to(`user:${payload.id}`).to('admins').emit('userSuspended', {
       userId: payload.id,
       until: payload.until,
       reason: payload.reason,

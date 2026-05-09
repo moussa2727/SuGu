@@ -1,99 +1,178 @@
-/**
- * Service de gestion du panier (Cart)
- * Correspondance stricte avec les endpoints backend
- */
-import { ApiResponse } from '@/src/types/auth.types';
-import {
-  Cart,
+// ============================================================================
+// SERVICE - CART
+// ============================================================================
+// services/cart.service.ts
+
+import { apiClient } from '@/lib/api-client';
+import type {
+  CartResponse,
   AddToCartData,
   UpdateCartItemData,
-  OrderCreationResult,
-} from '@/src/types/cart.types';
+  CartMergeResult,
+  CheckoutResult,
+} from '@/types/cart';
 
 class CartService {
-  private async httpRequest<T>(
-    endpoint: string,
-    options: RequestInit = {}
-  ): Promise<ApiResponse<T>> {
-    return this.httpRequest<T>(endpoint, options);
+  private static instance: CartService;
+
+  static getInstance(): CartService {
+    if (!CartService.instance) {
+      CartService.instance = new CartService();
+    }
+    return CartService.instance;
   }
 
-  // ============================================================================
-  // Récupérer le panier
-  // ============================================================================
-
-  async getCart(): Promise<ApiResponse<Cart>> {
-    return this.httpRequest<Cart>('/cart');
-  }
-
-  // ============================================================================
-  // Ajouter au panier
-  // ============================================================================
-
-  async addToCart(data: AddToCartData): Promise<ApiResponse<Cart>> {
-    return this.httpRequest<Cart>('/cart/add', {
-      method: 'POST',
-      body: JSON.stringify(data),
+  // Génère un UUID v4 valide
+  private generateUUID(): string {
+    if (typeof crypto !== 'undefined' && crypto.randomUUID) {
+      return crypto.randomUUID();
+    }
+    // Fallback pour les environnements sans crypto.randomUUID
+    return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+      const r = (Math.random() * 16) | 0;
+      const v = c === 'x' ? r : (r & 0x3) | 0x8;
+      return v.toString(16);
     });
   }
 
-  // ============================================================================
-  // Mettre à jour la quantité
-  // ============================================================================
+  // ==================== MÉTHODE PRIVÉE POUR HEADERS ====================
+  private async requestWithHeaders<T>(
+    method: string,
+    url: string,
+    sessionId: string,
+    data?: unknown
+  ): Promise<T> {
+    const baseURL = process.env.NEXT_PUBLIC_API_URL;
+    const fullUrl = `${baseURL}${url}`;
+    
+    const response = await fetch(fullUrl, {
+      method,
+      headers: {
+        'Content-Type': 'application/json',
+        'x-session-id': sessionId,
+      },
+      credentials: 'include',
+      body: data ? JSON.stringify(data) : undefined,
+    });
 
-  async updateCartItem(
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}));
+      throw new Error(error.message || `HTTP ${response.status}`);
+    }
+
+    if (response.status === 204) {
+      return {} as T;
+    }
+
+    return response.json();
+  }
+
+  // ==================== ROUTES ANONYMES ====================
+
+  // services/cart.service.ts
+
+private getOrCreateSessionId(sessionId?: string): string {
+  if (sessionId) return sessionId;
+  
+  if (typeof window !== 'undefined') {
+    const stored = localStorage.getItem('x-session-id');
+    if (stored) return stored;
+    
+    const newSessionId = crypto.randomUUID();
+    localStorage.setItem('x-session-id', newSessionId);
+    return newSessionId;
+  }
+  
+  throw new Error('Session ID requis - impossible de générer en SSR');
+}
+
+async getAnonymousCart(sessionId?: string): Promise<CartResponse> {
+  const finalSessionId = this.getOrCreateSessionId(sessionId);
+  return this.requestWithHeaders<CartResponse>('GET', '/cart/anonymous', finalSessionId);
+}
+
+  async addToAnonymousCart(sessionId: string, data: AddToCartData): Promise<CartResponse> {
+    return this.requestWithHeaders<CartResponse>('POST', '/cart/anonymous/add', sessionId, data);
+  }
+
+  async updateAnonymousCartItem(
+    sessionId: string,
     itemId: string,
     data: UpdateCartItemData
-  ): Promise<ApiResponse<Cart>> {
-    return this.httpRequest<Cart>(`/cart/item/${itemId}`, {
-      method: 'PATCH',
-      body: JSON.stringify(data),
-    });
-  }
-
-  // ============================================================================
-  // Supprimer un article
-  // ============================================================================
-
-  async removeFromCart(itemId: string): Promise<ApiResponse<Cart>> {
-    return this.httpRequest<Cart>(`/cart/item/${itemId}`, {
-      method: 'DELETE',
-    });
-  }
-
-  // ============================================================================
-  // Vider le panier
-  // ============================================================================
-
-  async clearCart(): Promise<ApiResponse<Cart>> {
-    return this.httpRequest<Cart>('/cart/clear', {
-      method: 'DELETE',
-    });
-  }
-
-  // ============================================================================
-  // Convertir en commande (checkout)
-  // ============================================================================
-
-  async convertToOrder(): Promise<ApiResponse<OrderCreationResult>> {
-    return this.httpRequest<OrderCreationResult>('/cart/checkout', {
-      method: 'POST',
-      body: JSON.stringify({}),
-    });
-  }
-
-  // ============================================================================
-  // Vérifier la disponibilité d'un produit
-  // ============================================================================
-
-  async checkProductAvailability(
-    productId: string,
-    quantity: number = 1
-  ): Promise<ApiResponse<{ available: boolean; currentStock: number }>> {
-    return this.httpRequest<{ available: boolean; currentStock: number }>(
-      `/products/${productId}/availability?quantity=${quantity}`
+  ): Promise<CartResponse> {
+    return this.requestWithHeaders<CartResponse>(
+      'PATCH',
+      `/cart/anonymous/item/${itemId}`,
+      sessionId,
+      data
     );
+  }
+
+  async removeFromAnonymousCart(sessionId: string, itemId: string): Promise<CartResponse> {
+    return this.requestWithHeaders<CartResponse>(
+      'DELETE',
+      `/cart/anonymous/item/${itemId}`,
+      sessionId
+    );
+  }
+
+  async clearAnonymousCart(sessionId: string): Promise<CartResponse> {
+    return this.requestWithHeaders<CartResponse>('DELETE', '/cart/anonymous/clear', sessionId);
+  }
+
+  // ==================== ROUTES AUTHENTIFIÉES ====================
+
+  async getCart(): Promise<CartResponse> {
+    const response = await apiClient.get<CartResponse>('/cart');
+    return response.data;
+  }
+
+  async addToCart(data: AddToCartData): Promise<CartResponse> {
+    const response = await apiClient.post<CartResponse>('/cart/add', data);
+    return response.data;
+  }
+
+  async updateCartItem(itemId: string, data: UpdateCartItemData): Promise<CartResponse> {
+    const response = await apiClient.patch<CartResponse>(`/cart/item/${itemId}`, data);
+    return response.data;
+  }
+
+  async removeFromCart(itemId: string): Promise<CartResponse> {
+    const response = await apiClient.delete<CartResponse>(`/cart/item/${itemId}`);
+    return response.data;
+  }
+
+  async clearCart(): Promise<CartResponse> {
+    const response = await apiClient.delete<CartResponse>('/cart/clear');
+    return response.data;
+  }
+
+  async checkout(): Promise<CheckoutResult> {
+    const response = await apiClient.post<CheckoutResult>('/cart/checkout');
+    return response.data;
+  }
+
+  // ✅ CORRECTION : Générer un UUID valide
+  async mergeCarts(sessionId: string): Promise<CartMergeResult> {
+    const idempotencyKey = this.generateUUID();
+    
+    const response = await apiClient.post<CartMergeResult>(
+      '/cart/merge',
+      {},
+      {
+        headers: {
+          'x-session-id': sessionId,
+          'idempotency-key': idempotencyKey,
+        },
+      }
+    );
+    return response.data;
+  }
+
+  async revalidateCart(): Promise<CartResponse> {
+    const response = await apiClient.post<CartResponse>('/cart/revalidate');
+    return response.data;
   }
 }
 
-export const cartService = new CartService();
+export const cartService = CartService.getInstance();

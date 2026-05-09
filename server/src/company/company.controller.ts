@@ -24,6 +24,7 @@ import {
   ApiOperation,
   ApiBearerAuth,
   ApiConsumes,
+  ApiHeader,
 } from '@nestjs/swagger';
 import { CompanyService } from './company.service';
 import {
@@ -42,13 +43,18 @@ import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { UserRole } from '@prisma/client';
 import type { CurrentUser as CurrentUserType } from '../interfaces/current-user.interface';
 import { Public } from '../common/decorators/public.decorator';
+import { IdempotencyKey } from '@/common/decorators/idempotency.decorator';
+import { IdempotencyService } from '@/common/services/idempotency.service';
 
 @ApiTags('Companies')
 @Controller('companies')
 @UseGuards(JwtAuthGuard)
 @ApiBearerAuth()
 export class CompanyController {
-  constructor(private readonly companyService: CompanyService) {}
+  constructor(
+    private readonly companyService: CompanyService,
+    private readonly idempotencyService: IdempotencyService,
+  ) {}
 
   // ==========================================================================
   // PUBLIC ROUTES — must come before :id param routes to avoid conflicts
@@ -77,12 +83,22 @@ export class CompanyController {
   @Post()
   @Roles(UserRole.MANAGER)
   @UseGuards(RolesGuard)
+  @ApiHeader({
+    name: 'idempotency-key',
+    description: 'Clé d\'idempotence (UUID) pour éviter les doublons',
+    required: true,
+  })
   @ApiOperation({ summary: 'Créer sa société — MANAGER uniquement' })
   async create(
     @Body() createDto: CreateCompanyDto,
     @CurrentUser() user: CurrentUserType,
+    @IdempotencyKey() idempotencyKey: string,
   ): Promise<CompanyResponseDto> {
-    return this.companyService.create(createDto, user.id, user.role);
+    return this.idempotencyService.execute(
+      `create-company:${user.id}`,
+      idempotencyKey,
+      () => this.companyService.create(createDto, user.id, user.role),
+    );
   }
 
   @Get('my-company')
@@ -131,6 +147,11 @@ export class CompanyController {
   @Patch('my-company/deactivate')
   @Roles(UserRole.MANAGER)
   @UseGuards(RolesGuard)
+  @ApiHeader({
+    name: 'idempotency-key',
+    description: 'Clé d\'idempotence (UUID) pour éviter les doublons',
+    required: true,
+  })
   // No SelfDeactivationGuard — manager deactivates their COMPANY, not their user account
   @ApiOperation({
     summary: 'Désactiver ma société et mes produits — MANAGER (compte intact)',
@@ -138,10 +159,12 @@ export class CompanyController {
   async deactivateMyCompany(
     @Body() body: { reason?: string },
     @CurrentUser() user: CurrentUserType,
+    @IdempotencyKey() idempotencyKey: string,
   ): Promise<{ message: string; productsDeactivated: number }> {
-    const result = await this.companyService.deactivateCompanyByManager(
-      user.id,
-      body.reason,
+    const result = await this.idempotencyService.execute(
+      `deactivate-my-company:${user.id}`,
+      idempotencyKey,
+      () => this.companyService.deactivateCompanyByManager(user.id, body.reason),
     );
     return {
       message: 'Société désactivée avec succès',
@@ -209,26 +232,46 @@ export class CompanyController {
   @Patch(':id/status')
   @Roles(UserRole.ADMIN)
   @UseGuards(RolesGuard)
+  @ApiHeader({
+    name: 'idempotency-key',
+    description: 'Clé d\'idempotence (UUID) pour éviter les doublons',
+    required: true,
+  })
   @ApiOperation({ summary: 'Mettre à jour isVerified — ADMIN uniquement' })
   async updateStatus(
     @Param('id') id: string,
     @Body() statusDto: UpdateCompanyStatusDto,
     @CurrentUser() user: CurrentUserType,
+    @IdempotencyKey() idempotencyKey: string,
   ): Promise<CompanyResponseDto> {
-    return this.companyService.updateStatus(id, statusDto, user.id);
+    return this.idempotencyService.execute(
+      `update-company-status:${id}`,
+      idempotencyKey,
+      () => this.companyService.updateStatus(id, statusDto, user.id),
+    );
   }
 
   @Patch(':id/activate')
   @Roles(UserRole.ADMIN)
   @UseGuards(RolesGuard)
+  @ApiHeader({
+    name: 'idempotency-key',
+    description: 'Clé d\'idempotence (UUID) pour éviter les doublons',
+    required: true,
+  })
   @ApiOperation({
     summary: 'Réactiver une société + manager + produits — ADMIN',
   })
   async activateCompany(
     @Param('id') id: string,
     @CurrentUser() user: CurrentUserType,
+    @IdempotencyKey() idempotencyKey: string,
   ): Promise<{ message: string; productsReactivated: number }> {
-    const result = await this.companyService.reactivateCompany(id, user.id);
+    const result = await this.idempotencyService.execute(
+      `activate-company:${id}`,
+      idempotencyKey,
+      () => this.companyService.reactivateCompany(id, user.id),
+    );
     return {
       message: 'Société réactivée avec succès',
       productsReactivated: result.productsReactivated,
@@ -238,6 +281,11 @@ export class CompanyController {
   @Patch(':id/deactivate')
   @Roles(UserRole.ADMIN)
   @UseGuards(RolesGuard)
+  @ApiHeader({
+    name: 'idempotency-key',
+    description: 'Clé d\'idempotence (UUID) pour éviter les doublons',
+    required: true,
+  })
   @ApiOperation({
     summary: 'Désactiver une société + manager + produits en cascade — ADMIN',
   })
@@ -245,11 +293,12 @@ export class CompanyController {
     @Param('id') id: string,
     @Body() body: { reason?: string },
     @CurrentUser() user: CurrentUserType,
+    @IdempotencyKey() idempotencyKey: string,
   ): Promise<{ message: string; productsDeactivated: number }> {
-    const result = await this.companyService.deactivateCompanyByAdmin(
-      id,
-      user.id,
-      body.reason,
+    const result = await this.idempotencyService.execute(
+      `deactivate-company:${id}`,
+      idempotencyKey,
+      () => this.companyService.deactivateCompanyByAdmin(id, user.id, body.reason),
     );
     return {
       message: 'Société désactivée avec succès',

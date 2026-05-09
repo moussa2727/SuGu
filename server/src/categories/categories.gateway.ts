@@ -9,19 +9,23 @@ import {
   OnGatewayInit,
 } from '@nestjs/websockets';
 import { Server, Socket } from 'socket.io';
-import { Logger, UnauthorizedException } from '@nestjs/common';
+import { Logger, UseGuards, UnauthorizedException } from '@nestjs/common';
 import { CategoriesService } from './categories.service';
-import { JwtService } from '@nestjs/jwt';
 import { CreateCategoryDto, UpdateCategoryDto } from './dto';
 import { UserRole } from '@prisma/client';
 import { Category } from '@prisma/client';
 import { Subscription } from 'rxjs';
 import { AppEventsService } from '@/common/events/app-events.service';
+import { WsJwtGuard } from '@/common/guards/ws-jwt.guard';
+import { Roles } from '@/common/decorators/roles.decorator';
 
 interface AuthenticatedSocket extends Socket {
-  userId?: string;
-  userRole?: UserRole;
-  managerProfileId?: string;
+  user?: {
+    id: string;
+    email: string;
+    role: UserRole;
+    managerProfileId?: string;
+  };
 }
 
 interface CategoryEventPayload {
@@ -42,6 +46,7 @@ interface CategoryEventPayload {
   },
   transports: ['websocket', 'polling'],
 })
+@UseGuards(WsJwtGuard) // ✅ Garde unifié avec les autres gateways
 export class CategoriesGateway
   implements OnGatewayInit, OnGatewayConnection, OnGatewayDisconnect
 {
@@ -54,7 +59,6 @@ export class CategoriesGateway
 
   constructor(
     private readonly categoriesService: CategoriesService,
-    private readonly jwtService: JwtService,
     private readonly appEvents: AppEventsService,
   ) {}
 
@@ -81,36 +85,23 @@ export class CategoriesGateway
     });
   }
 
-  async handleConnection(client: AuthenticatedSocket) {
-    try {
-      const token =
-        client.handshake.auth.token ||
-        client.handshake.headers.authorization?.replace('Bearer ', '');
-
-      if (!token) {
-        throw new UnauthorizedException('Token manquant');
-      }
-
-      const payload = this.jwtService.verify(token);
-      client.userId = payload.sub;
-      client.userRole = payload.role;
-      client.managerProfileId = payload.managerProfileId;
-
-      this.userSockets.set(client.id, client);
-      await this.joinAppropriateRooms(client);
-
-      this.logger.log(
-        `Client connecté: ${client.id} (User: ${client.userId}, Role: ${client.userRole})`,
-      );
-
-      await this.sendInitialData(client);
-    } catch (_error) {
-      this.logger.error(
-        `Erreur d'authentification pour ${client.id}:`,
-        _error instanceof Error ? _error.message : String(_error),
-      );
+  // ✅ Authentication gérée par WsJwtGuard - plus besoin de vérifier manuellement
+  handleConnection(client: AuthenticatedSocket) {
+    const user = this.getUserFromSocket(client);
+    if (!user) {
+      this.logger.warn(`Client non authentifié déconnecté: ${client.id}`);
       client.disconnect();
+      return;
     }
+
+    this.userSockets.set(client.id, client);
+    void this.joinAppropriateRooms(client);
+
+    this.logger.log(
+      `Client connecté: ${client.id} (User: ${user.id}, Role: ${user.role})`,
+    );
+
+    void this.sendInitialData(client);
   }
 
   handleDisconnect(client: AuthenticatedSocket) {
@@ -119,30 +110,34 @@ export class CategoriesGateway
     this.logger.log(`Client déconnecté: ${client.id}`);
   }
 
+  // ✅ Nouvelle méthode utilitaire cohérente avec les autres gateways
+  private getUserFromSocket(
+    client: AuthenticatedSocket,
+  ): { id: string; email: string; role: UserRole; managerProfileId?: string } | null {
+    return client.user ?? null;
+  }
+
   // ==================== GESTION DES ROOMS ====================
 
   private async joinAppropriateRooms(client: AuthenticatedSocket) {
-    //  Room publique pour tous les utilisateurs (catégories actives)
+    const user = this.getUserFromSocket(client);
+    if (!user) return;
+
+    // Room publique pour tous les utilisateurs (catégories actives)
     await client.join('categories:public');
 
-    //  Room pour les managers/admins (accès catégories inactives)
-    if (
-      client.userRole === UserRole.ADMIN ||
-      client.userRole === UserRole.MANAGER
-    ) {
+    // Room pour les managers/admins (accès catégories inactives)
+    if (user.role === UserRole.ADMIN || user.role === UserRole.MANAGER) {
       await client.join('categories:admin');
     }
 
     // Room spécifique au manager
-    if (client.managerProfileId) {
-      await client.join(`manager:${client.managerProfileId}`);
+    if (user.managerProfileId) {
+      await client.join(`manager:${user.managerProfileId}`);
     }
 
     this.addUserToRoom('categories:public', client.id);
-    if (
-      client.userRole === UserRole.ADMIN ||
-      client.userRole === UserRole.MANAGER
-    ) {
+    if (user.role === UserRole.ADMIN || user.role === UserRole.MANAGER) {
       this.addUserToRoom('categories:admin', client.id);
     }
   }
@@ -168,12 +163,12 @@ export class CategoriesGateway
   @SubscribeMessage('getCategories')
   async handleGetCategories(@ConnectedSocket() client: AuthenticatedSocket) {
     try {
-      //  Selon le rôle, retourne les catégories actives ou toutes
+      const user = this.getUserFromSocket(client);
+      if (!user) throw new UnauthorizedException('Non authentifié');
+
+      // Selon le rôle, retourne les catégories actives ou toutes
       let categories;
-      if (
-        client.userRole === UserRole.ADMIN ||
-        client.userRole === UserRole.MANAGER
-      ) {
+      if (user.role === UserRole.ADMIN || user.role === UserRole.MANAGER) {
         categories = await this.categoriesService.findAllForManager();
       } else {
         categories = await this.categoriesService.findAll();
@@ -193,12 +188,12 @@ export class CategoriesGateway
   @SubscribeMessage('getTree')
   async handleGetTree(@ConnectedSocket() client: AuthenticatedSocket) {
     try {
-      //  Selon le rôle, retourne l'arbre actif ou complet
+      const user = this.getUserFromSocket(client);
+      if (!user) throw new UnauthorizedException('Non authentifié');
+
+      // Selon le rôle, retourne l'arbre actif ou complet
       let tree;
-      if (
-        client.userRole === UserRole.ADMIN ||
-        client.userRole === UserRole.MANAGER
-      ) {
+      if (user.role === UserRole.ADMIN || user.role === UserRole.MANAGER) {
         tree = await this.categoriesService.getFullTree();
       } else {
         tree = await this.categoriesService.getTree();
@@ -216,17 +211,14 @@ export class CategoriesGateway
   }
 
   @SubscribeMessage('createCategory')
+  @Roles(UserRole.ADMIN) // ✅ Utiliser Roles decorator au lieu de vérification manuelle
   async handleCreateCategory(
     @MessageBody() createDto: CreateCategoryDto,
     @ConnectedSocket() client: AuthenticatedSocket,
   ): Promise<{ success: boolean; category?: any; error?: string }> {
     try {
-      //  ADMIN uniquement
-      if (client.userRole !== UserRole.ADMIN) {
-        throw new UnauthorizedException(
-          'Seuls les administrateurs peuvent créer des catégories',
-        );
-      }
+      const user = this.getUserFromSocket(client);
+      if (!user) throw new UnauthorizedException('Non authentifié');
 
       const category = await this.categoriesService.create(createDto);
 
@@ -234,7 +226,7 @@ export class CategoriesGateway
 
       this.server.to('categories:admin').emit('admin:category:created', {
         category,
-        createdBy: client.userId,
+        createdBy: user.id,
         timestamp: new Date(),
       });
 
@@ -248,17 +240,14 @@ export class CategoriesGateway
   }
 
   @SubscribeMessage('updateCategory')
+  @Roles(UserRole.ADMIN)
   async handleUpdateCategory(
     @MessageBody() data: { id: string; updateDto: UpdateCategoryDto },
     @ConnectedSocket() client: AuthenticatedSocket,
   ): Promise<{ success: boolean; category?: any; error?: string }> {
     try {
-      //  ADMIN uniquement
-      if (client.userRole !== UserRole.ADMIN) {
-        throw new UnauthorizedException(
-          'Seuls les administrateurs peuvent modifier des catégories',
-        );
-      }
+      const user = this.getUserFromSocket(client);
+      if (!user) throw new UnauthorizedException('Non authentifié');
 
       const { id, updateDto } = data;
       const category = await this.categoriesService.update(id, updateDto);
@@ -267,7 +256,7 @@ export class CategoriesGateway
 
       this.server.to('categories:admin').emit('admin:category:updated', {
         category,
-        updatedBy: client.userId,
+        updatedBy: user.id,
         timestamp: new Date(),
       });
 
@@ -281,17 +270,14 @@ export class CategoriesGateway
   }
 
   @SubscribeMessage('deleteCategory')
+  @Roles(UserRole.ADMIN)
   async handleDeleteCategory(
     @MessageBody() data: { id: string },
     @ConnectedSocket() client: AuthenticatedSocket,
   ): Promise<{ success: boolean; error?: string }> {
     try {
-      //  ADMIN uniquement
-      if (client.userRole !== UserRole.ADMIN) {
-        throw new UnauthorizedException(
-          'Seuls les administrateurs peuvent supprimer des catégories',
-        );
-      }
+      const user = this.getUserFromSocket(client);
+      if (!user) throw new UnauthorizedException('Non authentifié');
 
       const { id } = data;
       await this.categoriesService.remove(id);
@@ -300,7 +286,7 @@ export class CategoriesGateway
 
       this.server.to('categories:admin').emit('admin:category:deleted', {
         id,
-        deletedBy: client.userId,
+        deletedBy: user.id,
         timestamp: new Date(),
       });
 
@@ -314,18 +300,12 @@ export class CategoriesGateway
   }
 
   @SubscribeMessage('reorderCategories')
+  @Roles(UserRole.ADMIN)
   async handleReorderCategories(
     @MessageBody() data: { orders: { id: string; sortOrder: number }[] },
     @ConnectedSocket() client: AuthenticatedSocket,
   ): Promise<{ success: boolean; error?: string }> {
     try {
-      //  ADMIN uniquement
-      if (client.userRole !== UserRole.ADMIN) {
-        throw new UnauthorizedException(
-          'Seuls les administrateurs peuvent réordonner les catégories',
-        );
-      }
-
       const { orders } = data;
       await this.categoriesService.reorder(orders);
 
@@ -376,14 +356,14 @@ export class CategoriesGateway
 
   private async sendInitialData(client: AuthenticatedSocket) {
     try {
-      //  Envoi des catégories selon le rôle
+      const user = this.getUserFromSocket(client);
+      if (!user) return;
+
+      // Envoi des catégories selon le rôle
       let categories;
       let tree;
 
-      if (
-        client.userRole === UserRole.ADMIN ||
-        client.userRole === UserRole.MANAGER
-      ) {
+      if (user.role === UserRole.ADMIN || user.role === UserRole.MANAGER) {
         categories = await this.categoriesService.findAllForManager();
         tree = await this.categoriesService.getFullTree();
       } else {
@@ -410,7 +390,7 @@ export class CategoriesGateway
       timestamp: new Date(),
     };
 
-    //  Diffuser à tous les clients publics
+    // Diffuser à tous les clients publics
     if (excludeClient) {
       this.server
         .to('categories:public')
@@ -420,7 +400,7 @@ export class CategoriesGateway
       this.server.to('categories:public').emit(event, data);
     }
 
-    //  Mettre à jour l'arbre pour tous si nécessaire
+    // Mettre à jour l'arbre pour tous si nécessaire
     if (
       [
         'category:created',
@@ -435,14 +415,14 @@ export class CategoriesGateway
 
   private async refreshTreeForAll() {
     try {
-      //  Rafraîchir l'arbre actif pour les clients
+      // Rafraîchir l'arbre actif pour les clients
       const activeTree = await this.categoriesService.getTree();
       this.server.to('categories:public').emit('tree:updated', {
         tree: activeTree,
         timestamp: new Date(),
       });
 
-      //  Rafraîchir l'arbre complet pour les admins/managers
+      // Rafraîchir l'arbre complet pour les admins/managers
       const fullTree = await this.categoriesService.getFullTree();
       this.server.to('categories:admin').emit('admin:tree:updated', {
         tree: fullTree,
@@ -470,7 +450,7 @@ export class CategoriesGateway
   // ==================== MÉTHODES PUBLIQUES ====================
 
   /**
-   *  Notifier tous les clients d'un changement de catégorie
+   * Notifier tous les clients d'un changement de catégorie
    * Appelé depuis d'autres services (ex: après un changement via API REST)
    */
   notifyCategoryChange(event: string, data: CategoryEventPayload) {
@@ -478,7 +458,7 @@ export class CategoriesGateway
   }
 
   /**
-   *  Notifier les administrateurs d'un événement spécifique
+   * Notifier les administrateurs d'un événement spécifique
    */
   notifyAdmins(event: string, data: CategoryEventPayload) {
     this.server.to('categories:admin').emit(`admin:${event}`, {
@@ -488,7 +468,7 @@ export class CategoriesGateway
   }
 
   /**
-   *  Notifier les utilisateurs abonnés à une catégorie spécifique
+   * Notifier les utilisateurs abonnés à une catégorie spécifique
    */
   notifyCategorySubscribers(
     categoryId: string,
@@ -503,7 +483,7 @@ export class CategoriesGateway
   }
 
   /**
-   *  Émettre un événement de création de catégorie
+   * Émettre un événement de création de catégorie
    */
   emitCategoryCreated(category: Category, userId: string): void {
     if (!this.server) return;
@@ -517,7 +497,7 @@ export class CategoriesGateway
   }
 
   /**
-   *  Émettre un événement de mise à jour de catégorie
+   * Émettre un événement de mise à jour de catégorie
    */
   emitCategoryUpdated(category: Category, userId: string): void {
     if (!this.server) return;
@@ -531,7 +511,7 @@ export class CategoriesGateway
   }
 
   /**
-   *  Émettre un événement de suppression de catégorie
+   * Émettre un événement de suppression de catégorie
    */
   emitCategoryDeleted(categoryId: string, userId: string): void {
     if (!this.server) return;
@@ -547,7 +527,7 @@ export class CategoriesGateway
   }
 
   /**
-   *  Émettre un événement de réorganisation de l'arbre
+   * Émettre un événement de réorganisation de l'arbre
    */
   emitTreeReordered(tree: unknown[], userId: string): void {
     if (!this.server) return;
@@ -564,7 +544,7 @@ export class CategoriesGateway
   }
 
   /**
-   *  Émettre un événement de mutation de l'arbre complète
+   * Émettre un événement de mutation de l'arbre complète
    */
   emitTreeMutated(tree: unknown[], mutation: string, userId: string): void {
     this.server.to('categories:public').emit('tree:mutated', {
@@ -582,7 +562,7 @@ export class CategoriesGateway
   }
 
   /**
-   *  Obtenir les statistiques de connexion
+   * Obtenir les statistiques de connexion
    */
   getConnectionStats() {
     return {
@@ -594,7 +574,7 @@ export class CategoriesGateway
   }
 
   /**
-   *  Forcer le rafraîchissement de l'arbre pour tous les clients
+   * Forcer le rafraîchissement de l'arbre pour tous les clients
    */
   async forceRefreshTree(): Promise<void> {
     await this.refreshTreeForAll();

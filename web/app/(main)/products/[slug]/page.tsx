@@ -14,15 +14,13 @@ import {
   Shield,
   RotateCcw,
 } from 'lucide-react';
-import { ProductGrid } from '@/src/components/products/ProductGrid';
-import { ReviewForm, ReviewList } from '@/src/components/reviews';
-import { Button } from '@/src/components/ui/button';
-import { useFavorites } from '@/src/hooks/useFavorites';
-import { useReviews } from '@/src/hooks/useReviews';
-import { cn } from '@/src/lib/utils';
-import { productsService } from '@/src/services/products.service';
-import { useAuthStoreHook } from '@/src/stores/authStore';
-import { ProductResponse } from '@/src/types/products.types';
+import { Button } from '@/components/ui/button';
+import { ProductGrid } from '@/components/products/ProductGrid';
+import { useAuthStore } from '@/stores/auth.store';
+import { useProductStore } from '@/stores/product.store';
+import { useReviewStore } from '@/stores/review.store';
+import { cn } from '@/lib/utils';
+import type { Product } from '@/types/product';
 
 interface ProductPageProps {
   params: Promise<{ slug: string }>;
@@ -31,71 +29,102 @@ interface ProductPageProps {
 export default function ProductPage({ params }: ProductPageProps) {
   const { slug } = use(params);
   const router = useRouter();
-  const { favorites, toggleFavorite } = useFavorites();
-  const { user } = useAuthStoreHook();
+  
+  // Stores existants
+  const { user } = useAuthStore();
+  const { 
+    products: allProducts, 
+    fetchProducts, 
+    isLoading: productsLoading 
+  } = useProductStore();
   const {
-    getProductReviews,
-    getProductRatingSummary,
-    hasReviewed,
+    reviews,
+    ratingSummary,
+    fetchProductReviews,
+    fetchRatingSummary,
     createReview,
     updateReview,
-  } = useReviews();
+    isLoading: reviewsLoading,
+  } = useReviewStore();
 
-  const [product, setProduct] = useState<ProductResponse | null>(null);
-  const [relatedProducts, setRelatedProducts] = useState<ProductResponse[]>([]);
+  const [product, setProduct] = useState<Product | null>(null);
+  const [relatedProducts, setRelatedProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
   const [quantity, setQuantity] = useState(1);
   const [imageError, setImageError] = useState(false);
-  const [selectedImage, setSelectedImage] = useState(0);
   const [showReviewForm, setShowReviewForm] = useState(false);
-  const [reviews, setReviews] = useState<any[]>([]);
-  const [ratingSummary, setRatingSummary] = useState<any>(null);
   const [userHasReviewed, setUserHasReviewed] = useState(false);
   const [existingReview, setExistingReview] = useState<any>(null);
+  const [reviewRating, setReviewRating] = useState(5);
+  const [reviewTitle, setReviewTitle] = useState('');
+  const [reviewComment, setReviewComment] = useState('');
+
+  // Favoris - stockage local simple
+  const [favorites, setFavorites] = useState<string[]>([]);
+
+  useEffect(() => {
+    const stored = localStorage.getItem('favorites');
+    if (stored) {
+      setFavorites(JSON.parse(stored));
+    }
+  }, []);
+
+  const toggleFavorite = (productId: string) => {
+    const newFavorites = favorites.includes(productId)
+      ? favorites.filter(id => id !== productId)
+      : [...favorites, productId];
+    setFavorites(newFavorites);
+    localStorage.setItem('favorites', JSON.stringify(newFavorites));
+  };
+
+  // Fonction wrapper pour ProductGrid (prend un objet Product)
+  const handleToggleFavorite = (product: Product) => {
+    toggleFavorite(product.id);
+  };
+
+  // Vérifier si l'utilisateur a déjà donné son avis
+  const checkUserHasReviewed = async (productId: string, userId: string) => {
+    const existing = reviews.find(r => r.userId === userId);
+    if (existing) {
+      setUserHasReviewed(true);
+      setExistingReview(existing);
+      setReviewRating(existing.rating);
+      setReviewTitle(existing.title || '');
+      setReviewComment(existing.comment || '');
+    } else {
+      setUserHasReviewed(false);
+      setExistingReview(null);
+    }
+  };
 
   useEffect(() => {
     const fetchProduct = async () => {
       setLoading(true);
       try {
-        const response = await productsService.getProductBySlug(slug);
-        if (response.data) {
-          setProduct(response.data);
+        await fetchProducts({ page: 1, limit: 100 });
+        
+        const foundProduct = allProducts.find(p => p.slug === slug);
+        if (foundProduct) {
+          setProduct(foundProduct);
 
-          // Fetch reviews and rating summary
-          const [reviewsRes, ratingRes, hasReviewedRes] = await Promise.all([
-            getProductReviews(response.data.id),
-            getProductRatingSummary(response.data.id),
-            user
-              ? hasReviewed(response.data.id)
-              : Promise.resolve({ data: { hasReviewed: false } }),
-          ]);
-
-          if (reviewsRes.data) setReviews(reviewsRes.data);
-          if (ratingRes.data) setRatingSummary(ratingRes.data);
-          if (hasReviewedRes.data) {
-            setUserHasReviewed(hasReviewedRes.data.hasReviewed);
-            const reviewId = (hasReviewedRes.data as any).reviewId;
-            if (reviewId) {
-              const existing = reviewsRes.data?.find(
-                (r: any) => r.id === reviewId
-              );
-              if (existing) setExistingReview(existing);
-            }
+          // Fetch reviews
+          await fetchProductReviews(foundProduct.id);
+          await fetchRatingSummary(foundProduct.id);
+          
+          if (user) {
+            await checkUserHasReviewed(foundProduct.id, user.id);
           }
 
-          // Fetch related products from same category
-          if (response.data.categoryId) {
-            const relatedRes = await productsService.getAllProducts({
-              categoryId: response.data.categoryId,
-              limit: 4,
+          // Fetch related products
+          if (foundProduct.categoryId) {
+            await fetchProducts({
+              categoryId: foundProduct.categoryId,
+              limit: 5,
             });
-            if (relatedRes.data?.data) {
-              setRelatedProducts(
-                (relatedRes.data.data as ProductResponse[]).filter(
-                  (p: ProductResponse) => p.id !== response.data?.id
-                )
-              );
-            }
+            const related = allProducts
+              .filter(p => p.categoryId === foundProduct.categoryId && p.id !== foundProduct.id)
+              .slice(0, 4);
+            setRelatedProducts(related);
           }
         }
       } catch (error) {
@@ -108,52 +137,55 @@ export default function ProductPage({ params }: ProductPageProps) {
     if (slug) {
       fetchProduct();
     }
-  }, [slug, user, getProductReviews, getProductRatingSummary, hasReviewed]);
+  }, [slug, user, fetchProducts, fetchProductReviews, fetchRatingSummary]);
 
   const isFavorite = product ? favorites.includes(product.id) : false;
   const displayPrice = product?.discountPrice ?? product?.price;
   const hasDiscount =
     product?.discountPrice !== null &&
     product?.discountPrice !== undefined &&
-    product.discountPrice < product.price;
+    (product.discountPrice || 0) < (product?.price || 0);
 
   const handleAddToCart = () => {
     console.log('Add to cart:', product?.name, 'qty:', quantity);
   };
 
-  const handleToggleFavorite = () => {
-    if (product) {
-      toggleFavorite(product.id);
-    }
-  };
-
-  const handleReviewSubmit = async (data: {
-    rating: number;
-    title?: string;
-    comment?: string;
-  }) => {
+  const handleReviewSubmit = async () => {
     if (!product) return;
 
-    const result = existingReview
-      ? await updateReview(existingReview.id, data)
-      : await createReview({ productId: product.id, ...data });
+    const reviewData = {
+      rating: reviewRating,
+      title: reviewTitle || undefined,
+      comment: reviewComment || undefined,
+    };
 
-    if (result.error) {
-      console.error('Error submitting review:', result.error);
-      alert(result.error);
+    let result;
+    if (existingReview) {
+      result = await updateReview(existingReview.id, reviewData);
+    } else {
+      result = await createReview({
+        productId: product.id,
+        ...reviewData,
+      });
+    }
+
+    if (result === null) {
+      alert('Erreur lors de l\'envoi de l\'avis');
     } else {
       setShowReviewForm(false);
-      // Refresh reviews
-      const reviewsRes = await getProductReviews(product.id);
-      if (reviewsRes.data) setReviews(reviewsRes.data);
-      const ratingRes = await getProductRatingSummary(product.id);
-      if (ratingRes.data) setRatingSummary(ratingRes.data);
+      await fetchProductReviews(product.id);
+      await fetchRatingSummary(product.id);
       setUserHasReviewed(true);
-      if (result.data) setExistingReview(result.data);
+      if (result) {
+        setExistingReview(result);
+        setReviewRating(result.rating);
+        setReviewTitle(result.title || '');
+        setReviewComment(result.comment || '');
+      }
     }
   };
 
-  if (loading) {
+  if (loading || productsLoading) {
     return (
       <div className='min-h-screen bg-gray-50'>
         <div className='max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8'>
@@ -249,7 +281,7 @@ export default function ProductPage({ params }: ProductPageProps) {
                         key={star}
                         className={cn(
                           'h-5 w-5',
-                          star <= Math.round(product.averageRating)
+                          star <= Math.round(product.averageRating || 0)
                             ? 'fill-amber-400 text-amber-400'
                             : 'fill-gray-200 text-gray-200'
                         )}
@@ -328,7 +360,7 @@ export default function ProductPage({ params }: ProductPageProps) {
                 <Button
                   size='lg'
                   variant='outline'
-                  onClick={handleToggleFavorite}
+                  onClick={() => product && toggleFavorite(product.id)}
                 >
                   <Heart
                     className={cn(
@@ -400,22 +432,108 @@ export default function ProductPage({ params }: ProductPageProps) {
           </div>
 
           {showReviewForm && (
-            <div className='mb-6'>
-              <ReviewForm
-                productId={product.id}
-                existingReview={existingReview}
-                onSubmit={handleReviewSubmit}
-                onCancel={() => setShowReviewForm(false)}
-              />
+            <div className='mb-6 p-6 bg-white rounded-xl border border-gray-100'>
+              <h3 className='font-medium mb-4'>
+                {existingReview ? 'Modifier mon avis' : 'Donner mon avis'}
+              </h3>
+              <div className='space-y-4'>
+                <div>
+                  <label className='block text-sm font-medium mb-2'>Note</label>
+                  <div className='flex gap-2'>
+                    {[1, 2, 3, 4, 5].map(r => (
+                      <button
+                        key={r}
+                        type='button'
+                        onClick={() => setReviewRating(r)}
+                        className='p-1 focus:outline-none'
+                      >
+                        <Star
+                          className={cn(
+                            'h-8 w-8',
+                            r <= reviewRating
+                              ? 'fill-amber-400 text-amber-400'
+                              : 'fill-gray-200 text-gray-200'
+                          )}
+                        />
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div>
+                  <label className='block text-sm font-medium mb-2'>Titre (optionnel)</label>
+                  <input
+                    type='text'
+                    value={reviewTitle}
+                    onChange={(e) => setReviewTitle(e.target.value)}
+                    className='w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500'
+                    placeholder='Résumé de votre avis'
+                  />
+                </div>
+                <div>
+                  <label className='block text-sm font-medium mb-2'>Commentaire (optionnel)</label>
+                  <textarea
+                    value={reviewComment}
+                    onChange={(e) => setReviewComment(e.target.value)}
+                    rows={4}
+                    className='w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500'
+                    placeholder='Partagez votre expérience...'
+                  />
+                </div>
+                <div className='flex gap-3'>
+                  <Button onClick={handleReviewSubmit}>
+                    {existingReview ? 'Mettre à jour' : 'Publier'}
+                  </Button>
+                  <Button variant='outline' onClick={() => setShowReviewForm(false)}>
+                    Annuler
+                  </Button>
+                </div>
+              </div>
             </div>
           )}
 
-          <ReviewList
-            reviews={reviews}
-            averageRating={ratingSummary?.averageRating}
-            totalReviews={ratingSummary?.totalReviews}
-            distribution={ratingSummary?.distribution}
-          />
+          <div className='space-y-4'>
+            {reviews.length === 0 && !reviewsLoading && (
+              <p className='text-gray-500 text-center py-8'>
+                Aucun avis pour ce produit. Soyez le premier à donner votre avis !
+              </p>
+            )}
+            {reviews.map((review: any) => (
+              <div key={review.id} className='bg-white rounded-xl border border-gray-100 p-4'>
+                <div className='flex items-center gap-2 mb-2'>
+                  <div className='flex gap-0.5'>
+                    {[1, 2, 3, 4, 5].map(s => (
+                      <Star
+                        key={s}
+                        className={cn(
+                          'h-4 w-4',
+                          s <= review.rating
+                            ? 'fill-amber-400 text-amber-400'
+                            : 'fill-gray-200 text-gray-200'
+                        )}
+                      />
+                    ))}
+                  </div>
+                  {review.title && (
+                    <span className='font-medium text-gray-900'>{review.title}</span>
+                  )}
+                </div>
+                {review.comment && (
+                  <p className='text-gray-600 text-sm'>{review.comment}</p>
+                )}
+                <div className='flex items-center gap-2 mt-2'>
+                  <p className='text-xs text-gray-400'>
+                    {review.userFirstName && review.userLastName
+                      ? `${review.userFirstName} ${review.userLastName}`
+                      : 'Client'}
+                  </p>
+                  <span className='text-xs text-gray-300'>•</span>
+                  <p className='text-xs text-gray-400'>
+                    {new Date(review.createdAt).toLocaleDateString('fr-FR')}
+                  </p>
+                </div>
+              </div>
+            ))}
+          </div>
         </div>
 
         {/* Related Products */}
@@ -428,7 +546,7 @@ export default function ProductPage({ params }: ProductPageProps) {
               products={relatedProducts}
               columns={4}
               favoriteIds={favorites}
-              onToggleFavorite={p => toggleFavorite(p.id)}
+              onToggleFavorite={handleToggleFavorite}
             />
           </div>
         )}

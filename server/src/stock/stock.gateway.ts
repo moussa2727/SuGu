@@ -1,5 +1,5 @@
 // ============================================================================
-// STOCK GATEWAY
+// STOCK GATEWAY - CORRECTION DU TYPE alertFrequency
 // ============================================================================
 
 import {
@@ -8,18 +8,27 @@ import {
   OnGatewayInit,
   OnGatewayConnection,
   OnGatewayDisconnect,
+  SubscribeMessage,
+  ConnectedSocket,
+  MessageBody,
 } from '@nestjs/websockets';
 import { Server, Socket } from 'socket.io';
-import { Logger } from '@nestjs/common';
+import { Logger, UseGuards, UnauthorizedException } from '@nestjs/common';
 import { StockService } from './stock.service';
-import { UserRole } from '@prisma/client';
+import { UserRole, AlertFrequency } from '@prisma/client'; // ✅ Importer AlertFrequency
 import { Subscription } from 'rxjs';
 import { AppEventsService } from '@/common/events/app-events.service';
+import { WsJwtGuard } from '@/common/guards/ws-jwt.guard';
+import { RolesGuard } from '@/common/guards/roles.guard';
+import { Roles } from '@/common/decorators/roles.decorator';
 
 interface AuthenticatedSocket extends Socket {
-  userId?: string;
-  userRole?: UserRole;
-  managerProfileId?: string;
+  user?: {
+    id: string;
+    email: string;
+    role: UserRole;
+    managerProfileId?: string;
+  };
 }
 
 @WebSocketGateway({
@@ -30,6 +39,7 @@ interface AuthenticatedSocket extends Socket {
   },
   transports: ['websocket', 'polling'],
 })
+@UseGuards(WsJwtGuard, RolesGuard)
 export class StockGateway
   implements OnGatewayInit, OnGatewayConnection, OnGatewayDisconnect
 {
@@ -46,7 +56,6 @@ export class StockGateway
   afterInit() {
     this.logger.log('Stock WebSocket Gateway initialized');
 
-    // ── Stock events ─────────────────────────────────────────────────────────
     this.stockSub?.unsubscribe();
     this.stockSub = this.appEvents.stock$.subscribe((evt) => {
       switch (evt.type) {
@@ -65,7 +74,6 @@ export class StockGateway
       }
     });
 
-    // [#11] Company events — force-disconnect manager sockets on hard delete
     this.companySub?.unsubscribe();
     this.companySub = this.appEvents.company$.subscribe((evt) => {
       if (evt.type === 'company:deleted' && evt.companyId) {
@@ -75,15 +83,240 @@ export class StockGateway
   }
 
   handleConnection(client: AuthenticatedSocket) {
-    this.logger.log(`Client connected to stock namespace: ${client.id}`);
+    const user = this.getUserFromSocket(client);
+    if (!user) {
+      this.logger.warn(`Client non authentifié déconnecté: ${client.id}`);
+      client.disconnect();
+      return;
+    }
+
+    if (user.role === UserRole.ADMIN) {
+      void client.join('admins');
+    }
+    
+    if (user.managerProfileId) {
+      void client.join(`manager:${user.managerProfileId}`);
+    }
+
+    this.logger.log(`Client connecté: ${client.id} (User: ${user.id}, Role: ${user.role})`);
   }
 
   handleDisconnect(client: AuthenticatedSocket) {
-    this.logger.log(`Client disconnected from stock namespace: ${client.id}`);
+    const user = this.getUserFromSocket(client);
+    this.logger.log(`Client déconnecté: ${user?.id ?? client.id}`);
+  }
+
+  private getUserFromSocket(
+    client: AuthenticatedSocket,
+  ): { id: string; email: string; role: UserRole; managerProfileId?: string } | null {
+    return client.user ?? null;
   }
 
   // ==========================================================================
-  // EVENT EMITTERS — called via AppEventsService subscription
+  // SUBSCRIBE MESSAGES
+  // ==========================================================================
+
+  @SubscribeMessage('ping')
+  handlePing(@ConnectedSocket() client: AuthenticatedSocket): void {
+    client.emit('pong');
+  }
+
+  @SubscribeMessage('getStockAlerts')
+  @Roles(UserRole.MANAGER)
+  async handleGetStockAlerts(
+    @MessageBody() query: { isResolved?: boolean; page?: number; limit?: number },
+    @ConnectedSocket() client: AuthenticatedSocket
+  ) {
+    const user = this.getUserFromSocket(client);
+    if (!user) throw new UnauthorizedException('Non authentifié');
+    
+    const alerts = await this.stockService.getStockAlerts(
+      user.managerProfileId,
+      { isResolved: query?.isResolved, page: query?.page || 1, limit: query?.limit || 20 }
+    );
+    
+    client.emit('stock:alerts', { alerts, timestamp: new Date() });
+    return alerts;
+  }
+
+  @SubscribeMessage('getAllStockAlerts')
+  @Roles(UserRole.ADMIN)
+  async handleGetAllStockAlerts(
+    @MessageBody() query: { isResolved?: boolean; page?: number; limit?: number },
+    @ConnectedSocket() client: AuthenticatedSocket
+  ) {
+    const user = this.getUserFromSocket(client);
+    if (!user) throw new UnauthorizedException('Non authentifié');
+    
+    const alerts = await this.stockService.getStockAlerts(
+      undefined,
+      { isResolved: query?.isResolved, page: query?.page || 1, limit: query?.limit || 20 }
+    );
+    
+    client.emit('stock:all_alerts', { alerts, timestamp: new Date() });
+    return alerts;
+  }
+
+  @SubscribeMessage('getStockStats')
+  @Roles(UserRole.MANAGER, UserRole.ADMIN)
+  async handleGetStockStats(@ConnectedSocket() client: AuthenticatedSocket) {
+    const user = this.getUserFromSocket(client);
+    if (!user) throw new UnauthorizedException('Non authentifié');
+    
+    const managerProfileId = user.role === UserRole.MANAGER ? user.managerProfileId : undefined;
+    const stats = await this.stockService.getStockStats(managerProfileId);
+    
+    client.emit('stock:stats', { stats, timestamp: new Date() });
+    return stats;
+  }
+
+  @SubscribeMessage('getRestockingSuggestions')
+  @Roles(UserRole.MANAGER)
+  async handleGetRestockingSuggestions(@ConnectedSocket() client: AuthenticatedSocket) {
+    const user = this.getUserFromSocket(client);
+    if (!user) throw new UnauthorizedException('Non authentifié');
+    
+    const suggestions = await this.stockService.getRestockingSuggestions(user.managerProfileId);
+    
+    client.emit('stock:suggestions', { suggestions, timestamp: new Date() });
+    return suggestions;
+  }
+
+  @SubscribeMessage('resolveAlert')
+  @Roles(UserRole.MANAGER)
+  async handleResolveAlert(
+    @MessageBody() data: { alertId: string },
+    @ConnectedSocket() client: AuthenticatedSocket
+  ) {
+    const user = this.getUserFromSocket(client);
+    if (!user) throw new UnauthorizedException('Non authentifié');
+    
+    const alert = await this.stockService.resolveAlert(data.alertId, user.managerProfileId);
+    
+    this.server.to(`manager:${user.managerProfileId}`).emit('stock:alert_resolved', {
+      alertId: data.alertId,
+      timestamp: new Date()
+    });
+    
+    client.emit('stock:alert_resolved', { alert, timestamp: new Date() });
+    return { success: true, alert };
+  }
+
+  @SubscribeMessage('batchResolveAlerts')
+  @Roles(UserRole.MANAGER)
+  async handleBatchResolveAlerts(@ConnectedSocket() client: AuthenticatedSocket) {
+    const user = this.getUserFromSocket(client);
+    if (!user) throw new UnauthorizedException('Non authentifié');
+    
+    const result = await this.stockService.batchResolveAlerts(user.managerProfileId);
+    
+    this.server.to(`manager:${user.managerProfileId}`).emit('stock:alerts_batch_resolved', {
+      resolved: result.resolved,
+      timestamp: new Date()
+    });
+    
+    return result;
+  }
+
+  @SubscribeMessage('getMovementHistory')
+  @Roles(UserRole.MANAGER, UserRole.ADMIN)
+  async handleGetMovementHistory(
+    @MessageBody() params: { productId?: string; type?: string; startDate?: string; endDate?: string; page?: number; limit?: number },
+    @ConnectedSocket() client: AuthenticatedSocket
+  ) {
+    const user = this.getUserFromSocket(client);
+    if (!user) throw new UnauthorizedException('Non authentifié');
+    
+    const managerProfileId = user.role === UserRole.MANAGER ? user.managerProfileId : undefined;
+    
+    const history = await this.stockService.getMovementHistory({
+      productId: params?.productId,
+      managerProfileId,
+      type: params?.type as any,
+      startDate: params?.startDate ? new Date(params.startDate) : undefined,
+      endDate: params?.endDate ? new Date(params.endDate) : undefined,
+      page: params?.page || 1,
+      limit: params?.limit || 50,
+    });
+    
+    client.emit('stock:history', { history, timestamp: new Date() });
+    return history;
+  }
+
+  @SubscribeMessage('getAlertConfig')
+  @Roles(UserRole.MANAGER)
+  async handleGetAlertConfig(@ConnectedSocket() client: AuthenticatedSocket) {
+    const user = this.getUserFromSocket(client);
+    if (!user) throw new UnauthorizedException('Non authentifié');
+    
+    const config = await this.stockService.getAlertConfig(user.managerProfileId);
+    return config;
+  }
+
+  // ✅ Correction: typage correct pour alertFrequency
+  @SubscribeMessage('updateAlertConfig')
+  @Roles(UserRole.MANAGER)
+  async handleUpdateAlertConfig(
+    @MessageBody() dto: { 
+      enableAlerts?: boolean; 
+      defaultThreshold?: number; 
+      notifyEmails?: string[]; 
+      alertFrequency?: AlertFrequency  // ✅ Utiliser AlertFrequency au lieu de string
+    },
+    @ConnectedSocket() client: AuthenticatedSocket
+  ) {
+    const user = this.getUserFromSocket(client);
+    if (!user) throw new UnauthorizedException('Non authentifié');
+    
+    // ✅ Passer le DTO typé correctement
+    const config = await this.stockService.updateAlertConfig(user.managerProfileId, {
+      enableAlerts: dto.enableAlerts,
+      defaultThreshold: dto.defaultThreshold,
+      notifyEmails: dto.notifyEmails,
+      alertFrequency: dto.alertFrequency, // Maintenant du bon type
+    });
+    
+    this.server.to(`manager:${user.managerProfileId}`).emit('stock:config_updated', {
+      config,
+      timestamp: new Date()
+    });
+    
+    return config;
+  }
+
+  @SubscribeMessage('getCriticalStockView')
+  @Roles(UserRole.MANAGER, UserRole.ADMIN)
+  async handleGetCriticalStockView(@ConnectedSocket() client: AuthenticatedSocket) {
+    const user = this.getUserFromSocket(client);
+    if (!user) throw new UnauthorizedException('Non authentifié');
+    
+    const managerProfileId = user.role === UserRole.MANAGER ? user.managerProfileId : undefined;
+    const view = await this.stockService.getCriticalStockView(managerProfileId);
+    
+    client.emit('stock:critical_view', { ...view, timestamp: new Date() });
+    return view;
+  }
+
+  @SubscribeMessage('getRollingInventory')
+  @Roles(UserRole.MANAGER)
+  async handleGetRollingInventory(
+    @MessageBody() options: { category?: 'A' | 'B' | 'C'; limit?: number },
+    @ConnectedSocket() client: AuthenticatedSocket
+  ) {
+    const user = this.getUserFromSocket(client);
+    if (!user) throw new UnauthorizedException('Non authentifié');
+    
+    const inventory = await this.stockService.getRollingInventoryList(
+      user.managerProfileId,
+      { category: options?.category, limit: options?.limit || 20 }
+    );
+    
+    client.emit('stock:rolling_inventory', { ...inventory, timestamp: new Date() });
+    return inventory;
+  }
+
+  // ==========================================================================
+  // EVENT EMITTERS
   // ==========================================================================
 
   emitStockAlert(alert: unknown, managerId: string): void {
@@ -126,20 +359,16 @@ export class StockGateway
     this.logger.log(`[Stock WS] stock:outage → produit ${productId}`);
   }
 
-  // ==========================================================================
-  // INTERNAL HELPERS
-  // ==========================================================================
-
-  /**
-   * [#11] Force-disconnect all stock-namespace sockets belonging to a manager
-   * whose company has been hard-deleted. Prevents stale sockets from receiving
-   * further events after the underlying DB records no longer exist.
-   */
   private disconnectManagerSockets(managerProfileId: string): void {
     if (!this.server) return;
     this.server.in(`manager:${managerProfileId}`).disconnectSockets(true);
     this.logger.log(
-      `[Stock WS] Sockets déconnectés pour manager:${managerProfileId} (suppression company)`,
+      `[Stock WS] Sockets déconnectés pour manager:${managerProfileId}`,
     );
+  }
+
+  beforeApplicationShutdown(): void {
+    this.stockSub?.unsubscribe();
+    this.companySub?.unsubscribe();
   }
 }

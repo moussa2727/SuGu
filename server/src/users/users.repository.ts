@@ -101,8 +101,11 @@ export class UsersRepository {
   }
 
   async findByEmail(email: string): Promise<User | null> {
-    return this.prisma.user.findUnique({
-      where: { email },
+    return this.prisma.user.findFirst({
+      where: {
+        email,
+        isDeleted: false,
+      },
     });
   }
 
@@ -201,23 +204,12 @@ export class UsersRepository {
   }
 
   async decrementLoginCount(id: string): Promise<void> {
-    const user = await this.prisma.user.findUnique({
-      where: { id },
-      select: { loginCount: true },
+    // Atomic: decrement only if count > 0 — avoids a read/write race condition
+    // and removes the need for a prior findUnique call.
+    await this.prisma.user.updateMany({
+      where: { id, loginCount: { gt: 0 } },
+      data: { loginCount: { decrement: 1 } },
     });
-
-    if (!user) {
-      throw new Error(`Utilisateur avec l'ID ${id} non trouvé`);
-    }
-
-    if (user.loginCount > 0) {
-      await this.prisma.user.update({
-        where: { id },
-        data: {
-          loginCount: { decrement: 1 },
-        },
-      });
-    }
   }
 
   async incrementLogoutCount(id: string): Promise<void> {
