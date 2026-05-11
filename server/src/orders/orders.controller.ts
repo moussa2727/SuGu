@@ -37,7 +37,10 @@ import { OrdersService } from './orders.service';
 import { UserRole } from '@prisma/client';
 
 import { InvoiceService } from '@/common/invoice/invoice.service';
-import type { CurrentUserPayload, CurrentUser as CurrentUserType } from '@/interfaces/current-user.interface';
+import type {
+  CurrentUserPayload,
+  CurrentUser as CurrentUserType,
+} from '@/interfaces/current-user.interface';
 
 @ApiTags('orders')
 @Controller('orders')
@@ -55,7 +58,8 @@ export class OrdersController {
   @Post()
   @ApiHeader({
     name: 'idempotency-key',
-    description: 'Clé d\'idempotence (UUID) pour éviter les doublons de commande',
+    description:
+      "Clé d'idempotence (UUID) pour éviter les doublons de commande",
     required: true,
   })
   create(
@@ -63,10 +67,8 @@ export class OrdersController {
     @CurrentUser() user: CurrentUserPayload,
     @IdempotencyKey() idempotencyKey: string,
   ) {
-    return this.idempotencyService.execute(
-      'create-order',
-      idempotencyKey,
-      () => this.ordersService.create(dto, user),
+    return this.idempotencyService.execute('create-order', idempotencyKey, () =>
+      this.ordersService.create(dto, user),
     );
   }
 
@@ -120,7 +122,8 @@ export class OrdersController {
   @Patch(':id/status')
   @ApiHeader({
     name: 'idempotency-key',
-    description: 'Clé d\'idempotence (UUID) pour éviter les doublons de changement de statut',
+    description:
+      "Clé d'idempotence (UUID) pour éviter les doublons de changement de statut",
     required: true,
   })
   updateStatus(
@@ -143,7 +146,8 @@ export class OrdersController {
   @Patch(':id/payment')
   @ApiHeader({
     name: 'idempotency-key',
-    description: 'Clé d\'idempotence (UUID) pour éviter les doublons de mise à jour paiement',
+    description:
+      "Clé d'idempotence (UUID) pour éviter les doublons de mise à jour paiement",
     required: true,
   })
   updatePaymentStatus(
@@ -167,7 +171,6 @@ export class OrdersController {
     return this.ordersService.remove(id, user);
   }
 
-
   // ── GET /orders/:id/invoice ───────────────────────────────────────────────────
 
   @Get(':id/invoice')
@@ -179,8 +182,11 @@ export class OrdersController {
     @CurrentUser() user: CurrentUserType,
     @Res() res: Response,
   ) {
-    const { buffer, filename } = await this.invoiceService.downloadInvoice(id, user);
-    
+    const { buffer, filename } = await this.invoiceService.downloadInvoice(
+      id,
+      user,
+    );
+
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
     res.setHeader('Content-Length', buffer.length);

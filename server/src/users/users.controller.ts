@@ -20,6 +20,10 @@ import {
   DefaultValuePipe,
   NotFoundException,
   Res,
+  UploadedFile,
+  UseInterceptors,
+  ConflictException,
+  InternalServerErrorException,
 } from '@nestjs/common';
 import type express from 'express';
 import {
@@ -60,6 +64,7 @@ import {
 
 // Services
 import { UsersService } from './users.service';
+import { FileInterceptor } from '@nestjs/platform-express';
 
 @ApiTags('users')
 @Controller('')
@@ -198,15 +203,23 @@ export class UsersController {
   // SECTION 3: ROUTES ADMIN (nécessite ADMIN uniquement)
   // ==========================================================================
 
-  @Post('admin/users')
-  @Roles(UserRole.ADMIN)
-  @ApiOperation({ summary: 'Créer un utilisateur (ADMIN)' })
-  @ApiResponse({ status: 201, type: UserResponseDto })
-  async createUser(
-    @Body() createUserDto: CreateUserDto,
-  ): Promise<UserResponseDto> {
-    return this.usersService.createUser(createUserDto);
+  // In users.controller.ts
+@Post('admin/users')
+@Roles(UserRole.ADMIN)
+@ApiOperation({ summary: 'Créer un utilisateur (ADMIN)' })
+@ApiResponse({ status: 201, type: UserResponseDto })
+@ApiResponse({ status: 409, description: 'Email ou téléphone déjà utilisé' })
+async createUser(@Body() createUserDto: CreateUserDto): Promise<UserResponseDto> {
+  try {
+    return await this.usersService.createUser(createUserDto);
+  } catch (error) {
+    if (error instanceof ConflictException) {
+      throw error; // Already has proper 409 status
+    }
+    console.log(`Failed to create user: ${error}`);
+    throw new InternalServerErrorException('Erreur lors de la création');
   }
+}
 
   @Get('admin/users')
   @Roles(UserRole.ADMIN)
@@ -259,7 +272,6 @@ export class UsersController {
   @ApiResponse({ status: 200, type: UserResponseDto })
   async findUserById(
     @Param('id') id: string,
-    @CurrentUser() admin: CurrentUserType,
   ): Promise<UserResponseDto> {
     const user = await this.usersService.findById(id);
     if (!user) {
@@ -303,13 +315,15 @@ export class UsersController {
 
   @Patch('admin/profile')
   @Roles(UserRole.ADMIN)
-  @ApiOperation({ summary: 'Mettre à jour son propre profil admin' })
+  @UseInterceptors(FileInterceptor('avatar'))
+  @ApiOperation({ summary: 'Mettre à jour son propre profil admin (ADMIN)' })
   @ApiResponse({ status: 200, type: UserResponseDto })
   async updateAdminProfile(
-    @CurrentUser() admin: CurrentUserType,
-    @Body() updateProfileDto: UpdateProfileDto,
+    @CurrentUser() user: CurrentUserType,
+    @Body() dto: UpdateProfileDto,
+    @UploadedFile() avatar?: Express.Multer.File,
   ): Promise<UserResponseDto> {
-    return this.usersService.updateAdminProfile(admin.id, updateProfileDto);
+    return this.usersService.updateAdminProfile(user.id, dto, avatar);
   }
 
   @Patch('admin/users/:id/status')
@@ -357,9 +371,7 @@ export class UsersController {
   @Roles(UserRole.ADMIN)
   @ApiOperation({ summary: "Lever la suspension d'un utilisateur (ADMIN)" })
   @ApiResponse({ status: 200 })
-  async unsuspendUser(
-    @Param('id') id: string,
-  ): Promise<UserResponseDto> {
+  async unsuspendUser(@Param('id') id: string): Promise<UserResponseDto> {
     return this.usersService.unsuspendUser(id);
   }
 

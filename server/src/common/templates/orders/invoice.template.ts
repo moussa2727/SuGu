@@ -4,7 +4,7 @@ export function generateInvoiceHTML(order: any): string {
   const date = new Date(order.createdAt).toLocaleDateString('fr-FR', {
     day: '2-digit',
     month: 'long',
-    year: 'numeric'
+    year: 'numeric',
   });
 
   return `<!DOCTYPE html>
@@ -235,7 +235,9 @@ export function generateInvoiceHTML(order: any): string {
           </tr>
         </thead>
         <tbody>
-          ${order.items.map((item: any) => `
+          ${order.items
+            .map(
+              (item: any) => `
             <tr>
               <td>
                 <div class="product-name">${escapeHtml(item.productName)}</div>
@@ -246,7 +248,9 @@ export function generateInvoiceHTML(order: any): string {
               <td class="amount">${item.unitPrice.toFixed(2)} €</td>
               <td class="amount">${(item.quantity * item.unitPrice).toFixed(2)} €</td>
             </tr>
-          `).join('')}
+          `,
+            )
+            .join('')}
         </tbody>
       </table>
       

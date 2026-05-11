@@ -50,12 +50,16 @@ export class WsJwtGuard implements CanActivate {
     }
 
     const client = context.switchToWs().getClient<Socket>();
-    
+
     const token = this.extractToken(client);
 
     if (!token) {
-      this.logger.warn(`No token provided for WebSocket connection from ${this.maskId(client.id)}`);
-      this.logger.debug(`Headers available: ${Object.keys(client.handshake.headers).join(', ')}`);
+      this.logger.warn(
+        `No token provided for WebSocket connection from ${this.maskId(client.id)}`,
+      );
+      this.logger.debug(
+        `Headers available: ${Object.keys(client.handshake.headers).join(', ')}`,
+      );
       throw new UnauthorizedException('Token manquant');
     }
 
@@ -67,18 +71,20 @@ export class WsJwtGuard implements CanActivate {
       }
 
       const payload = this.jwtService.verify<WsJwtPayload>(token, { secret });
-      
+
       if (payload.isDeleted === true) {
         throw new UnauthorizedException('Compte supprimé');
       }
-      
+
       if (payload.isActive === false) {
         throw new UnauthorizedException('Compte désactivé');
       }
-      
+
       (client as AuthenticatedSocket).user = payload;
-      
-      this.logger.debug(`WebSocket authenticated: ${this.maskEmail(payload.email)} (${payload.role})`);
+
+      this.logger.debug(
+        `WebSocket authenticated: ${this.maskEmail(payload.email)} (${payload.role})`,
+      );
       return true;
     } catch (error) {
       const err = error as Error;
@@ -97,7 +103,9 @@ export class WsJwtGuard implements CanActivate {
           return cookies['access_token'];
         }
       } catch (err) {
-        this.logger.warn(`Failed to parse cookies: ${err instanceof Error ? err.message : 'Unknown error'}`);
+        this.logger.warn(
+          `Failed to parse cookies: ${err instanceof Error ? err.message : 'Unknown error'}`,
+        );
       }
     }
 
@@ -158,28 +166,38 @@ export class WsJwtGuard implements CanActivate {
   static assertRole(client: Socket, requiredRoles: string[]): WsJwtPayload {
     const user = this.getUserFromSocket(client);
     if (!requiredRoles.includes(user.role)) {
-      throw new UnauthorizedException(`Role requis: ${requiredRoles.join(', ')}`);
+      throw new UnauthorizedException(
+        `Role requis: ${requiredRoles.join(', ')}`,
+      );
     }
     return user;
   }
 
-  static assertOwnManagerData(client: Socket, requestedManagerId: string): WsJwtPayload {
+  static assertOwnManagerData(
+    client: Socket,
+    requestedManagerId: string,
+  ): WsJwtPayload {
     const user = this.getUserFromSocket(client);
-    if (user.role === 'MANAGER' && user.managerProfileId !== requestedManagerId) {
-      throw new UnauthorizedException('Acces refuse - vous ne pouvez acceder qu a vos propres donnees');
+    if (
+      user.role === 'MANAGER' &&
+      user.managerProfileId !== requestedManagerId
+    ) {
+      throw new UnauthorizedException(
+        'Acces refuse - vous ne pouvez acceder qu a vos propres donnees',
+      );
     }
     return user;
   }
 
- static getManagerId(client: Socket): string {
-  const user = this.assertRole(client, ['MANAGER', 'ADMIN']);
-  if (user.role === 'MANAGER') {
-    if (!user.managerProfileId) {
-      throw new UnauthorizedException('Profil manager non trouve');
+  static getManagerId(client: Socket): string {
+    const user = this.assertRole(client, ['MANAGER', 'ADMIN']);
+    if (user.role === 'MANAGER') {
+      if (!user.managerProfileId) {
+        throw new UnauthorizedException('Profil manager non trouve');
+      }
+      return user.managerProfileId;
     }
-    return user.managerProfileId;
+
+    return user.managerProfileId || '';
   }
-  
-  return user.managerProfileId || '';
-}
 }

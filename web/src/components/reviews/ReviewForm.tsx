@@ -2,12 +2,12 @@
 
 import { useState } from 'react';
 import { Star, Send, X } from 'lucide-react';
-import { Button } from '@/components/ui/button';           // ✅ Correction
-import { Card } from '@/components/ui/card';               // ✅ Correction
-import { Input } from '@/components/ui/input';             // ✅ Correction
-import { Label } from '@/components/ui/label';             // ✅ Correction
-import { Textarea } from '@/components/ui/textarea';       // ✅ Correction
-import { cn } from '@/lib/utils';                          // ✅ Correction
+import { Button } from '@/components/ui/button';
+import { Card } from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Textarea } from '@/components/ui/textarea';
+import { cn } from '@/lib/utils';
 
 interface ReviewFormProps {
   productId: string;
@@ -21,7 +21,7 @@ interface ReviewFormProps {
     rating: number;
     title?: string;
     comment?: string;
-  }) => void;
+  }) => Promise<void>;
   onCancel?: () => void;
   loading?: boolean;
   className?: string;
@@ -32,15 +32,18 @@ export function ReviewForm({
   existingReview,
   onSubmit,
   onCancel,
-  loading,
+  loading: externalLoading,
   className,
 }: ReviewFormProps) {
   const [rating, setRating] = useState(existingReview?.rating || 0);
   const [title, setTitle] = useState(existingReview?.title || '');
   const [comment, setComment] = useState(existingReview?.comment || '');
   const [hoveredRating, setHoveredRating] = useState(0);
+  const [internalLoading, setInternalLoading] = useState(false);
 
-  const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
+  const isLoading = externalLoading || internalLoading;
+
+  const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
 
     if (rating === 0) {
@@ -48,23 +51,20 @@ export function ReviewForm({
       return;
     }
 
-    onSubmit({
-      rating,
-      title: title || undefined,
-      comment: comment || undefined,
-    });
+    setInternalLoading(true);
+    try {
+      await onSubmit({
+        rating,
+        title: title || undefined,
+        comment: comment || undefined,
+      });
+    } finally {
+      setInternalLoading(false);
+    }
   };
 
   const handleRatingClick = (star: number) => {
     setRating(star);
-  };
-
-  const handleTitleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    setTitle(e.target.value);
-  };
-
-  const handleCommentChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
-    setComment(e.target.value);
   };
 
   return (
@@ -113,7 +113,7 @@ export function ReviewForm({
           <Input
             id='title'
             value={title}
-            onChange={handleTitleChange}
+            onChange={(e) => setTitle(e.target.value)}
             placeholder='Excellent produit'
             maxLength={150}
           />
@@ -125,7 +125,7 @@ export function ReviewForm({
           <Textarea
             id='comment'
             value={comment}
-            onChange={handleCommentChange}
+            onChange={(e) => setComment(e.target.value)}
             placeholder='Partagez votre expérience avec ce produit...'
             rows={4}
             maxLength={2000}
@@ -134,11 +134,11 @@ export function ReviewForm({
 
         <Button
           type='submit'
-          disabled={loading}
+          disabled={isLoading}
           className='w-full bg-gray-900 hover:bg-gray-800'
         >
           <Send className='h-4 w-4 mr-2' />
-          {loading ? 'Envoi...' : existingReview ? 'Mettre à jour' : 'Publier'}
+          {isLoading ? 'Envoi...' : existingReview ? 'Mettre à jour' : 'Publier'}
         </Button>
       </form>
     </Card>

@@ -39,7 +39,7 @@ import { JwtAuthGuard, RolesGuard } from '@/common/guards';
     PrismaModule,
     MailModule,
     CacheModule,
-    UsersModule,                                    
+    UsersModule,
     PassportModule.register({ defaultStrategy: 'jwt' }),
     JwtModule.registerAsync({
       inject: [ConfigService],
@@ -68,11 +68,6 @@ import { JwtAuthGuard, RolesGuard } from '@/common/guards';
     JwtAuthGuard,
     RolesGuard,
   ],
-  exports: [
-    AuthService,
-    PassportModule,
-    JwtAuthGuard,
-    RolesGuard,
-  ],
+  exports: [AuthService, PassportModule, JwtAuthGuard, RolesGuard],
 })
 export class AuthModule {}

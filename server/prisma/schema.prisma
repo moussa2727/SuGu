@@ -71,15 +71,15 @@ enum NotificationChannel {
 }
 
 enum NotificationType {
-  DELIVERY          @map("delivery")
-  ORDER_STATUS      @map("order_status")
-  STOCK_ALERT       @map("stock_alert")
-  SYSTEM            @map("system")
-  MARKETING         @map("marketing")
-  COMMISSION        @map("commission")
-  REVIEW            @map("review")
-  COMPANY_STATUS    @map("company_status")
-  BROADCAST         @map("broadcast")
+  DELIVERY       @map("delivery")
+  ORDER_STATUS   @map("order_status")
+  STOCK_ALERT    @map("stock_alert")
+  SYSTEM         @map("system")
+  MARKETING      @map("marketing")
+  COMMISSION     @map("commission")
+  REVIEW         @map("review")
+  COMPANY_STATUS @map("company_status")
+  BROADCAST      @map("broadcast")
 }
 
 enum NotificationStatus {
@@ -100,9 +100,9 @@ model User {
   firstName String @map("first_name") @db.VarChar(50)
   lastName  String @map("last_name") @db.VarChar(50)
   phone     String @db.VarChar(20)
-  
+
   // Avatar fields
-  avatarUrl    String? @map("avatar_url") @db.VarChar(500)
+  avatarUrl      String? @map("avatar_url") @db.VarChar(500)
   avatarPublicId String? @map("avatar_public_id") @db.VarChar(255)
 
   isActive    Boolean   @default(true) @map("is_active")
@@ -122,8 +122,9 @@ model User {
   isDeleted Boolean   @default(false) @map("is_deleted")
   deletedAt DateTime? @map("deleted_at")
 
-  createdAt DateTime @default(now()) @map("created_at")
-  updatedAt DateTime @updatedAt @map("updated_at")
+  createdAt DateTime   @default(now()) @map("created_at")
+  updatedAt DateTime   @updatedAt @map("updated_at")
+  favorites Favorite[]
 
   // Relations
   sessions       Session[]
@@ -175,17 +176,17 @@ model ManagerProfile {
   commissionRate Float @default(2.5) @map("commission_rate")
 
   // Note moyenne company (moyenne des moyennes produits ayant au moins 1 avis)
-  averageRating Float @default(0) @map("average_rating")
-  ratedProductCount Int @default(0) @map("rated_product_count")
+  averageRating     Float @default(0) @map("average_rating")
+  ratedProductCount Int   @default(0) @map("rated_product_count")
 
   // Statut activation (cascade depuis admin)
-  isActive          Boolean   @default(true) @map("is_active")
-  deactivatedAt     DateTime? @map("deactivated_at")
-  deactivatedBy     String?   @map("deactivated_by")
-  deactivationReason String?  @map("deactivation_reason")
+  isActive           Boolean   @default(true) @map("is_active")
+  deactivatedAt      DateTime? @map("deactivated_at")
+  deactivatedBy      String?   @map("deactivated_by")
+  deactivationReason String?   @map("deactivation_reason")
 
   // Company activation (séparée du compte manager)
-  companyIsActive   Boolean   @default(true) @map("company_is_active")
+  companyIsActive      Boolean   @default(true) @map("company_is_active")
   companyDeactivatedAt DateTime? @map("company_deactivated_at")
   companyDeactivatedBy String?   @map("company_deactivated_by")
 
@@ -195,8 +196,8 @@ model ManagerProfile {
   // Relations
   products         Product[]
   stockAlertConfig StockAlertConfig?
-  commissions     Commission[]
-  notifications   Notification[] @relation("ManagerNotifications")
+  commissions      Commission[]
+  notifications    Notification[]    @relation("ManagerNotifications")
 
   @@index([companySlug])
   @@map("manager_profiles")
@@ -205,11 +206,11 @@ model ManagerProfile {
 // ==================== CATÉGORIES ====================
 
 model Category {
-  id          String  @id @default(cuid())
-  name        String  @unique @db.VarChar(100)
-  slug        String  @unique @db.VarChar(120)
-  isActive    Boolean @default(true) @map("is_active")
-  sortOrder   Int     @default(0) @map("sort_order")
+  id        String  @id @default(cuid())
+  name      String  @unique @db.VarChar(100)
+  slug      String  @unique @db.VarChar(120)
+  isActive  Boolean @default(true) @map("is_active")
+  sortOrder Int     @default(0) @map("sort_order")
 
   parentId String?    @map("parent_id")
   parent   Category?  @relation("CategoryTree", fields: [parentId], references: [id])
@@ -289,7 +290,6 @@ model Product {
   deletedAt     DateTime? @map("deleted_at")
   deactivatedBy String?   @map("deactivated_by")
 
-
   // Audit
   createdBy String  @map("created_by")
   updatedBy String? @map("updated_by")
@@ -318,6 +318,7 @@ model Product {
   views          ProductView[]
   priceHistory   PriceHistory[]
   promotionView  PromotionView?
+  favorites      Favorite[]
 
   @@index([slug])
   @@index([managerProfileId, isActive, isDeleted])
@@ -384,6 +385,47 @@ model ProductView {
   @@index([viewedAt])
   @@index([productId, viewedAt])
   @@map("product_views")
+}
+
+// ============================================================================
+// FAVORITES MODELS - Version complète et corrigée
+// ============================================================================
+
+model Favorite {
+  id        String   @id @default(cuid())
+  userId    String?  @map("user_id")
+  sessionId String?  @map("session_id")
+  productId String   @map("product_id")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  // Relations avec les modèles existants
+  user    User?   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  // Contraintes d'unicité
+  @@unique([userId, productId])
+  @@unique([sessionId, productId])
+  // Index pour les performances
+  @@index([userId])
+  @@index([sessionId])
+  @@index([productId])
+  @@index([createdAt])
+  // Nom de la table en base de données
+  @@map("favorites")
+}
+
+model FavoriteSession {
+  id        String   @id @default(cuid())
+  sessionId String   @unique @map("session_id")
+  expiresAt DateTime @map("expires_at")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  // Index pour les performances
+  @@index([sessionId])
+  @@index([expiresAt])
+  // Nom de la table en base de données
+  @@map("favorite_sessions")
 }
 
 // ==================== MOUVEMENTS DE STOCK ====================
@@ -569,7 +611,10 @@ model Cart {
   updatedAt DateTime @updatedAt @map("updated_at")
 
   items CartItem[]
+  // CORRECTION: Un seul panier ACTIF par utilisateur ou par session
 
+  @@unique([userId, status])
+  @@unique([sessionId, status])
   @@index([userId])
   @@index([sessionId])
   @@index([status])
@@ -640,11 +685,11 @@ model Order {
   items   OrderItem[]
   history OrderHistory[]
 
-    invoiceUrl      String?
-  invoicePublicId String?
-  invoiceVersion  Int      @default(1)
+  invoiceUrl         String?
+  invoicePublicId    String?
+  invoiceVersion     Int              @default(1)
   invoiceGeneratedAt DateTime?
-    invoiceHistory  InvoiceHistory[]  // ← Relation inverse
+  invoiceHistory     InvoiceHistory[] // ← Relation inverse
 
   @@index([clientId])
   @@index([orderStatus])
@@ -661,8 +706,8 @@ model InvoiceHistory {
   publicId    String
   version     Int
   generatedAt DateTime @default(now())
-  generatedBy String   // userId
-  reason      String?  // "auto_after_payment", "manual_regenerate"
+  generatedBy String // userId
+  reason      String? // "auto_after_payment", "manual_regenerate"
 }
 
 // ==================== LIGNES DE COMMANDE ====================
@@ -716,8 +761,8 @@ model Notification {
   id     String @id @default(cuid())
   userId String @map("user_id")
   user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
-  
-  managerProfileId String? @map("manager_profile_id")
+
+  managerProfileId String?         @map("manager_profile_id")
   managerProfile   ManagerProfile? @relation("ManagerNotifications", fields: [managerProfileId], references: [id], onDelete: Cascade)
 
   title   String
@@ -738,9 +783,9 @@ model Notification {
   createdAt   DateTime  @default(now()) @map("created_at")
 
   // Soft delete et broadcast
-  isDeleted    Boolean   @default(false) @map("is_deleted")
-  deletedAt    DateTime? @map("deleted_at")
-  isBroadcast  Boolean   @default(false) @map("is_broadcast")
+  isDeleted     Boolean   @default(false) @map("is_deleted")
+  deletedAt     DateTime? @map("deleted_at")
+  isBroadcast   Boolean   @default(false) @map("is_broadcast")
   broadcastRole UserRole? @map("broadcast_role")
 
   @@index([userId, isRead])
@@ -912,8 +957,8 @@ model AuditLog {
 // ==================== COMMISSIONS MANAGER ====================
 
 model Commission {
-  id               String @id @default(cuid())
-  managerProfileId String @map("manager_profile_id")
+  id               String         @id @default(cuid())
+  managerProfileId String         @map("manager_profile_id")
   managerProfile   ManagerProfile @relation(fields: [managerProfileId], references: [id], onDelete: Cascade)
 
   // Période glissante 14 jours

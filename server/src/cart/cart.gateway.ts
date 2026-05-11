@@ -1,199 +1,247 @@
+// cart.gateway.ts
+// ============================================================================
+// CART GATEWAY — étend BaseGateway
+// ============================================================================
+
 import {
   WebSocketGateway,
-  WebSocketServer,
-  OnGatewayConnection,
-  OnGatewayDisconnect,
   SubscribeMessage,
   ConnectedSocket,
 } from '@nestjs/websockets';
-import { Server, Socket } from 'socket.io';
-import { Logger, UseGuards } from '@nestjs/common';
+import { UseGuards } from '@nestjs/common';
 import { WsJwtGuard } from '@/common/guards/ws-jwt.guard';
-import { UserRole } from '@prisma/client';
-
-// ============================================================================
+import {
+  AppEventsService,
+  OrdersRealtimeEvent,
+} from '@/common/events/app-events.service';
+import * as baseGateway from '@/common/events/base.gateway';
 
 @WebSocketGateway({
-  namespace: 'cart',
-  cors: {
-    origin: process.env.FRONTEND_URL,
-    credentials: true,
-  },
+  namespace: '/cart',
+  cors: { origin: process.env.FRONTEND_URL, credentials: true },
   transports: ['websocket', 'polling'],
 })
 @UseGuards(WsJwtGuard)
-export class CartGateway implements OnGatewayConnection, OnGatewayDisconnect {
-  @WebSocketServer() server!: Server;
-  private readonly logger = new Logger(CartGateway.name);
+export class CartGateway extends baseGateway.BaseGateway {
+  constructor(appEvents: AppEventsService) {
+    super(
+      {
+        namespace: '/cart',
+        verboseLogging: process.env['NODE_ENV'] === 'development',
+      },
+      appEvents,
+    );
+  }
 
   // ==========================================================================
-  // CONNEXION / DÉCONNEXION
+  // IMPLÉMENTATION DE L'ABSTRACTION - GESTION DES ÉVÉNEMENTS MÉTIER
   // ==========================================================================
 
-  handleConnection(client: Socket) {
-    const user = this.getUserFromSocket(client);
-    if (!user) {
-      client.disconnect();
-      return;
+  protected override onOrderEvent(event: OrdersRealtimeEvent): void {
+    switch (event.type) {
+      case 'order:created': {
+        const managerProfileId = event.order.managerProfileId;
+        if (managerProfileId) {
+          this.emitToManager(managerProfileId, 'order:created', {
+            orderId: event.order.id,
+            orderNumber: event.order.orderNumber,
+            totalAmount: event.order.totalAmount,
+            managerProfileId,
+            timestamp: new Date().toISOString(),
+          });
+        }
+
+        // Notifier également le client qui a passé la commande
+        if (event.clientId) {
+          this.emitToUser(event.clientId, 'order:created', {
+            orderId: event.order.id,
+            orderNumber: event.order.orderNumber,
+            totalAmount: event.order.totalAmount,
+            status: event.order.orderStatus,
+            timestamp: new Date().toISOString(),
+          });
+        }
+        break;
+      }
+
+      case 'order:status_changed': {
+        // Notifier le manager
+        if (event.managerProfileId) {
+          this.emitToManager(event.managerProfileId, 'order:status_changed', {
+            orderId: event.orderId,
+            orderNumber: event.orderNumber,
+            oldStatus: event.oldStatus,
+            newStatus: event.newStatus,
+            timestamp: new Date().toISOString(),
+          });
+        }
+
+        // Notifier le client
+        if (event.clientId) {
+          this.emitToUser(event.clientId, 'order:status_changed', {
+            orderId: event.orderId,
+            orderNumber: event.orderNumber,
+            oldStatus: event.oldStatus,
+            newStatus: event.newStatus,
+            timestamp: new Date().toISOString(),
+          });
+        }
+        break;
+      }
+
+      case 'order:payment_updated': {
+        // Notifier le manager
+        if (event.managerProfileId) {
+          this.emitToManager(event.managerProfileId, 'order:payment_updated', {
+            orderId: event.orderId,
+            orderNumber: event.orderNumber,
+            paymentStatus: event.paymentStatus,
+            timestamp: new Date().toISOString(),
+          });
+        }
+
+        // Notifier le client
+        if (event.clientId) {
+          this.emitToUser(event.clientId, 'order:payment_updated', {
+            orderId: event.orderId,
+            orderNumber: event.orderNumber,
+            paymentStatus: event.paymentStatus,
+            timestamp: new Date().toISOString(),
+          });
+        }
+        break;
+      }
+
+      case 'order:cancelled': {
+        // Notifier le manager
+        if (event.managerProfileId) {
+          this.emitToManager(event.managerProfileId, 'order:cancelled', {
+            orderId: event.orderId,
+            orderNumber: event.orderNumber,
+            reason: event.reason || 'Annulée',
+            timestamp: new Date().toISOString(),
+          });
+        }
+
+        // Notifier le client
+        if (event.clientId) {
+          this.emitToUser(event.clientId, 'order:cancelled', {
+            orderId: event.orderId,
+            orderNumber: event.orderNumber,
+            reason: event.reason || 'Votre commande a été annulée',
+            timestamp: new Date().toISOString(),
+          });
+        }
+        break;
+      }
+
+      default: {
+        // Exhaustive type check - garantit que tous les types sont gérés
+        const _exhaustiveCheck: never = event;
+        this.logger.warn(
+          `Unhandled order event type: ${(_exhaustiveCheck as any).type}`,
+        );
+      }
     }
-
-    // Rejoindre la room personnelle — SEULE room pour le panier
-    void client.join(`user:${user.id}`);
-
-    // Les MANAGERS rejoignent leur company room pour recevoir order:created
-    if (user.role === UserRole.MANAGER && user.managerProfileId) {
-      void client.join(`company:${user.managerProfileId}`);
-    }
-
-    this.logger.log(`[Cart WS] Client connecté: ${user.id} (${user.role})`);
-  }
-
-  handleDisconnect(client: Socket) {
-    const user = this.getUserFromSocket(client);
-    this.logger.log(`[Cart WS] Client déconnecté: ${user?.id ?? client.id}`);
   }
 
   // ==========================================================================
-  // HEALTH CHECK
+  // MÉTHODES D'ÉMISSION (appelées par CartService)
   // ==========================================================================
 
-  @SubscribeMessage('ping')
-  handlePing(@ConnectedSocket() client: Socket): void {
-    client.emit('pong');
-  }
-
-  // ==========================================================================
-  // ÉMISSION D'ÉVÉNEMENTS — appelés depuis CartService
-  // Règle : user:{userId} UNIQUEMENT — jamais admins
-  // ==========================================================================
-
-  /**
-   * Panier mis à jour (ajout, modification, suppression d'article)
-   * Cible : user:{userId} uniquement
-   */
   emitCartUpdated(cart: unknown, userId: string): void {
-    this.server.to(`user:${userId}`).emit('cart:updated', {
+    this.emitToUser(userId, 'cart:updated', {
       cart,
       userId,
-      timestamp: new Date(),
+      timestamp: new Date().toISOString(),
     });
-    this.logger.log(`[Cart WS] cart:updated → user:${userId}`);
   }
 
-  /**
-   * Panier vidé
-   * Cible : user:{userId} uniquement
-   */
   emitCartCleared(userId: string): void {
-    this.server.to(`user:${userId}`).emit('cart:cleared', {
+    this.emitToUser(userId, 'cart:cleared', {
       userId,
       itemCount: 0,
-      timestamp: new Date(),
+      timestamp: new Date().toISOString(),
     });
-    this.logger.log(`[Cart WS] cart:cleared → user:${userId}`);
   }
 
-  /**
-   * Checkout réussi — panier converti en commande
-   * Cible : user:{userId} uniquement
-   */
   emitCartConverted(cart: unknown, userId: string, order: unknown): void {
-    this.server.to(`user:${userId}`).emit('cart:converted', {
+    this.emitToUser(userId, 'cart:converted', {
       cart,
       order,
       userId,
-      timestamp: new Date(),
+      timestamp: new Date().toISOString(),
     });
-    this.logger.log(`[Cart WS] cart:converted → user:${userId}`);
   }
 
-  /**
-   * Article devenu indisponible (propagation désactivation produit)
-   * Cible : user:{userId} uniquement
-   */
   emitItemUnavailable(userId: string, productId: string): void {
-    this.server.to(`user:${userId}`).emit('cart:item_unavailable', {
+    this.emitToUser(userId, 'cart:item_unavailable', {
       productId,
       userId,
-      timestamp: new Date(),
+      timestamp: new Date().toISOString(),
     });
-    this.logger.log(
-      `[Cart WS] cart:item_unavailable → user:${userId} pour produit ${productId}`,
-    );
   }
 
-  /**
-   * Prix d'un article modifié (propagation changement prix)
-   * Cible : user:{userId} uniquement
-   */
   emitPriceChanged(userId: string, productId: string): void {
-    this.server.to(`user:${userId}`).emit('cart:price_changed', {
+    this.emitToUser(userId, 'cart:price_changed', {
       productId,
       userId,
-      timestamp: new Date(),
+      timestamp: new Date().toISOString(),
     });
-    this.logger.log(
-      `[Cart WS] cart:price_changed → user:${userId} pour produit ${productId}`,
-    );
   }
 
-  /**
-   * Stock insuffisant pour la quantité en panier
-   * Cible : user:{userId} uniquement
-   */
   emitStockChanged(userId: string, productId: string): void {
-    this.server.to(`user:${userId}`).emit('cart:stock_changed', {
+    this.emitToUser(userId, 'cart:stock_changed', {
       productId,
       userId,
-      timestamp: new Date(),
+      timestamp: new Date().toISOString(),
     });
-    this.logger.log(
-      `[Cart WS] cart:stock_changed → user:${userId} pour produit ${productId}`,
-    );
   }
 
-  /**
-   * Panier CLIENT expiré après 30 jours d'inactivité
-   * Cible : user:{userId} uniquement
-   */
   emitCartExpired(userId: string): void {
-    this.server.to(`user:${userId}`).emit('cart:expired', {
+    this.emitToUser(userId, 'cart:expired', {
       userId,
-      timestamp: new Date(),
+      timestamp: new Date().toISOString(),
     });
-    this.logger.log(`[Cart WS] cart:expired → user:${userId}`);
-  }
-
-  /**
-   * Nouvelle commande créée — émettre sur la room company du manager
-   * Cible : company:{managerProfileId}
-   */
-  emitOrderCreated(
-    orderId: string,
-    orderNumber: string,
-    managerProfileId: string,
-  ): void {
-    this.server.to(`company:${managerProfileId}`).emit('order:created', {
-      orderId,
-      orderNumber,
-      managerProfileId,
-      timestamp: new Date(),
-    });
-    this.logger.log(`[Cart WS] order:created → company:${managerProfileId}`);
   }
 
   // ==========================================================================
-  // UTILITAIRES
+  // MESSAGE HANDLERS
   // ==========================================================================
 
-  private getUserFromSocket(
-    client: Socket,
-  ): { id: string; role: UserRole; managerProfileId?: string } | null {
-    const user = (
-      client as unknown as {
-        user?: { id: string; role: UserRole; managerProfileId?: string };
-      }
-    ).user;
-    return user ?? null;
+  @SubscribeMessage('ping')
+  handlePing(@ConnectedSocket() client: baseGateway.AuthenticatedSocket): void {
+    client.emit('pong', { timestamp: new Date().toISOString() });
+  }
+
+  @SubscribeMessage('cart:refresh')
+  async handleRefresh(
+    @ConnectedSocket() client: baseGateway.AuthenticatedSocket,
+  ): Promise<void> {
+    const user = this.getUserFromSocket(client);
+    if (user && user.id) {
+      // Demander au client de recharger son panier via HTTP
+      client.emit('cart:needs_refresh', {
+        timestamp: new Date().toISOString(),
+      });
+    }
+  }
+
+  // ==========================================================================
+  // SURCHARGE DE sendInitialData
+  // ==========================================================================
+
+  protected override async sendInitialData(
+    socket: baseGateway.AuthenticatedSocket,
+    user: baseGateway.AuthenticatedSocket['user'] | null,
+  ): Promise<void> {
+    if (!user) return;
+
+    socket.emit('connected', {
+      namespace: this.config.namespace,
+      userId: user.id,
+      role: user.role,
+      timestamp: new Date().toISOString(),
+    });
   }
 }

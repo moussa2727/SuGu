@@ -1,327 +1,341 @@
+// categories.gateway.ts
+// ============================================================================
+// CATEGORIES GATEWAY — étend BaseGateway
+// ============================================================================
+
 import {
   WebSocketGateway,
-  WebSocketServer,
   SubscribeMessage,
   MessageBody,
   ConnectedSocket,
-  OnGatewayConnection,
-  OnGatewayDisconnect,
-  OnGatewayInit,
 } from '@nestjs/websockets';
-import { Server, Socket } from 'socket.io';
-import { Logger, UseGuards, UnauthorizedException } from '@nestjs/common';
+import { UseGuards } from '@nestjs/common';
 import { CategoriesService } from './categories.service';
 import { CreateCategoryDto, UpdateCategoryDto } from './dto';
 import { UserRole } from '@prisma/client';
-import { Category } from '@prisma/client';
-import { Subscription } from 'rxjs';
-import { AppEventsService } from '@/common/events/app-events.service';
+import {
+  AppEventsService,
+  CategoriesRealtimeEvent,
+} from '@/common/events/app-events.service';
+import * as baseGateway from '@/common/events/base.gateway';
 import { WsJwtGuard } from '@/common/guards/ws-jwt.guard';
+import { RolesGuard } from '@/common/guards/roles.guard';
 import { Roles } from '@/common/decorators/roles.decorator';
 
-interface AuthenticatedSocket extends Socket {
-  user?: {
-    id: string;
-    email: string;
-    role: UserRole;
-    managerProfileId?: string;
-  };
-}
-
-interface CategoryEventPayload {
-  category?: Category;
-  categories?: Category[];
-  tree?: unknown[];
-  id?: string;
-  orders?: { id: string; sortOrder: number }[];
-  userId?: string;
-  timestamp?: Date;
+// Définir un type de retour simple pour éviter les problèmes d'export
+interface CategoryResponse {
+  id: string;
+  name: string;
+  slug: string;
+  description: string | null;
+  photoUrl: string | null;
+  parentId: string | null;
+  sortOrder: number;
+  isActive: boolean;
+  createdAt: Date;
+  updatedAt: Date;
+  parent?: CategoryResponse | null;
+  children?: CategoryResponse[];
+  managerCount?: number;
+  productCount?: number;
 }
 
 @WebSocketGateway({
-  namespace: 'categories',
-  cors: {
-    origin: process.env.FRONTEND_URL,
-    credentials: true,
-  },
+  namespace: '/categories',
+  cors: { origin: process.env.FRONTEND_URL, credentials: true },
   transports: ['websocket', 'polling'],
 })
-@UseGuards(WsJwtGuard) // ✅ Garde unifié avec les autres gateways
-export class CategoriesGateway
-  implements OnGatewayInit, OnGatewayConnection, OnGatewayDisconnect
-{
-  @WebSocketServer() server!: Server;
-  private readonly logger = new Logger(CategoriesGateway.name);
-
-  private connectedUsers = new Map<string, Set<string>>();
-  private userSockets = new Map<string, AuthenticatedSocket>();
-  private realtimeSub?: Subscription;
-
+@UseGuards(WsJwtGuard)
+export class CategoriesGateway extends baseGateway.BaseGateway {
   constructor(
     private readonly categoriesService: CategoriesService,
-    private readonly appEvents: AppEventsService,
-  ) {}
-
-  afterInit(_server: Server) {
-    this.logger.log('Categories WebSocket Gateway initialized');
-
-    // Brancher les événements métier (service) -> websocket (gateway)
-    this.realtimeSub?.unsubscribe();
-    this.realtimeSub = this.appEvents.categories$.subscribe(async (evt) => {
-      switch (evt.type) {
-        case 'category:created':
-          this.emitCategoryCreated(evt.category as Category, evt.userId);
-          break;
-        case 'category:updated':
-          this.emitCategoryUpdated(evt.category as Category, evt.userId);
-          break;
-        case 'category:deleted':
-          this.emitCategoryDeleted(evt.categoryId, evt.userId);
-          break;
-        case 'tree:reordered':
-          this.emitTreeReordered(evt.tree, evt.userId);
-          break;
-      }
-    });
-  }
-
-  // ✅ Authentication gérée par WsJwtGuard - plus besoin de vérifier manuellement
-  handleConnection(client: AuthenticatedSocket) {
-    const user = this.getUserFromSocket(client);
-    if (!user) {
-      this.logger.warn(`Client non authentifié déconnecté: ${client.id}`);
-      client.disconnect();
-      return;
-    }
-
-    this.userSockets.set(client.id, client);
-    void this.joinAppropriateRooms(client);
-
-    this.logger.log(
-      `Client connecté: ${client.id} (User: ${user.id}, Role: ${user.role})`,
+    appEvents: AppEventsService,
+  ) {
+    super(
+      {
+        namespace: '/categories',
+        verboseLogging: process.env.NODE_ENV === 'development',
+        allowUnauthenticated: true,
+      },
+      appEvents,
     );
-
-    void this.sendInitialData(client);
   }
 
-  handleDisconnect(client: AuthenticatedSocket) {
-    this.userSockets.delete(client.id);
-    this.removeFromAllRooms(client);
-    this.logger.log(`Client déconnecté: ${client.id}`);
-  }
+  // ── AppEvents handler ──────────────────────────────────────────────────────
 
-  // ✅ Nouvelle méthode utilitaire cohérente avec les autres gateways
-  private getUserFromSocket(
-    client: AuthenticatedSocket,
-  ): { id: string; email: string; role: UserRole; managerProfileId?: string } | null {
-    return client.user ?? null;
-  }
+  protected override onCategoryEvent(evt: CategoriesRealtimeEvent): void {
+    switch (evt.type) {
+      case 'category:created':
+        this.broadcastToPublic('category:created', { category: evt.category });
+        this.emitToAdmins('admin:category:created', {
+          category: evt.category,
+          triggeredBy: evt.triggeredBy,
+          timestamp: new Date().toISOString(),
+        });
+        this.refreshTreeForAll();
+        break;
 
-  // ==================== GESTION DES ROOMS ====================
+      case 'category:updated':
+        this.broadcastToPublic('category:updated', { category: evt.category });
+        this.emitToAdmins('admin:category:updated', {
+          category: evt.category,
+          triggeredBy: evt.triggeredBy,
+          timestamp: new Date().toISOString(),
+        });
+        this.refreshTreeForAll();
+        break;
 
-  private async joinAppropriateRooms(client: AuthenticatedSocket) {
-    const user = this.getUserFromSocket(client);
-    if (!user) return;
+      case 'category:deleted':
+        this.broadcastToPublic('category:deleted', {
+          categoryId: evt.categoryId,
+        });
+        this.emitToAdmins('admin:category:deleted', {
+          categoryId: evt.categoryId,
+          triggeredBy: evt.triggeredBy,
+          timestamp: new Date().toISOString(),
+        });
+        this.refreshTreeForAll();
+        break;
 
-    // Room publique pour tous les utilisateurs (catégories actives)
-    await client.join('categories:public');
+      case 'tree:reordered':
+        this.broadcastToPublic('tree:updated', { tree: evt.tree });
+        this.emitToAdmins('admin:tree:reordered', {
+          tree: evt.tree,
+          triggeredBy: evt.triggeredBy,
+          timestamp: new Date().toISOString(),
+        });
+        break;
 
-    // Room pour les managers/admins (accès catégories inactives)
-    if (user.role === UserRole.ADMIN || user.role === UserRole.MANAGER) {
-      await client.join('categories:admin');
-    }
-
-    // Room spécifique au manager
-    if (user.managerProfileId) {
-      await client.join(`manager:${user.managerProfileId}`);
-    }
-
-    this.addUserToRoom('categories:public', client.id);
-    if (user.role === UserRole.ADMIN || user.role === UserRole.MANAGER) {
-      this.addUserToRoom('categories:admin', client.id);
-    }
-  }
-
-  private removeFromAllRooms(client: AuthenticatedSocket) {
-    this.connectedUsers.forEach((users, room) => {
-      users.delete(client.id);
-      if (users.size === 0) {
-        this.connectedUsers.delete(room);
+      default: {
+        const _exhaustiveCheck: never = evt;
+        this.logger.warn(
+          `Unhandled category event type: ${(_exhaustiveCheck as any).type}`,
+        );
       }
-    });
-  }
-
-  private addUserToRoom(room: string, socketId: string) {
-    if (!this.connectedUsers.has(room)) {
-      this.connectedUsers.set(room, new Set());
     }
-    this.connectedUsers.get(room)?.add(socketId);
   }
 
-  // ==================== MESSAGES CLIENTS ====================
+  // ── Room assignment override ───────────────────────────────────────────────
+
+  protected override async joinUserRooms(
+    socket: baseGateway.AuthenticatedSocket,
+    user: baseGateway.AuthenticatedSocket['user'],
+  ): Promise<void> {
+    await super.joinUserRooms(socket, user);
+
+    if (user.role === UserRole.ADMIN || user.role === UserRole.MANAGER) {
+      await socket.join('categories:admin');
+      if (this.config.verboseLogging) {
+        this.logger.debug(
+          `User ${this.maskId(user.id)} joined categories:admin room`,
+        );
+      }
+    }
+  }
+
+  // ── sendInitialData ────────────────────────────────────────────────────────
+
+  protected override async sendInitialData(
+    socket: baseGateway.AuthenticatedSocket,
+    user: baseGateway.AuthenticatedSocket['user'] | null,
+  ): Promise<void> {
+    socket.emit('connected', {
+      namespace: this.config.namespace,
+      userId: user?.id,
+      role: user?.role,
+      timestamp: new Date().toISOString(),
+    });
+
+    try {
+      const isPrivileged =
+        user &&
+        (user.role === UserRole.ADMIN || user.role === UserRole.MANAGER);
+
+      const [categories, tree] = await Promise.all([
+        isPrivileged
+          ? this.categoriesService.findAllForManager()
+          : this.categoriesService.findAll(),
+        isPrivileged
+          ? this.categoriesService.getFullTree()
+          : this.categoriesService.getTree(),
+      ]);
+
+      socket.emit('categories:loaded', {
+        categories,
+        timestamp: new Date().toISOString(),
+      });
+
+      socket.emit('tree:loaded', {
+        tree,
+        timestamp: new Date().toISOString(),
+      });
+
+      if (this.config.verboseLogging) {
+        this.logger.debug(
+          `Initial categories data sent to ${user ? this.maskId(user.id) : 'anonymous'}`,
+        );
+      }
+    } catch (error) {
+      this.logger.error("Erreur lors de l'envoi des données initiales:", error);
+      this.emitError(
+        socket,
+        'Erreur lors du chargement des catégories',
+        'CATEGORIES_LOAD_ERROR',
+      );
+    }
+  }
+
+  // ── Message handlers ───────────────────────────────────────────────────────
 
   @SubscribeMessage('getCategories')
-  async handleGetCategories(@ConnectedSocket() client: AuthenticatedSocket) {
-    try {
-      const user = this.getUserFromSocket(client);
-      if (!user) throw new UnauthorizedException('Non authentifié');
+  async handleGetCategories(
+    @ConnectedSocket() client: baseGateway.AuthenticatedSocket,
+  ): Promise<CategoryResponse[]> {
+    const user = this.getUserFromSocket(client);
+    const isPrivileged =
+      user && (user.role === UserRole.ADMIN || user.role === UserRole.MANAGER);
 
-      // Selon le rôle, retourne les catégories actives ou toutes
-      let categories;
-      if (user.role === UserRole.ADMIN || user.role === UserRole.MANAGER) {
-        categories = await this.categoriesService.findAllForManager();
-      } else {
-        categories = await this.categoriesService.findAll();
-      }
+    const categories = isPrivileged
+      ? await this.categoriesService.findAllForManager()
+      : await this.categoriesService.findAll();
 
-      client.emit('categories:loaded', {
-        categories,
-        timestamp: new Date(),
-      });
-    } catch (_error) {
-      client.emit('error', {
-        message: 'Erreur lors du chargement des catégories',
-      });
-    }
+    client.emit('categories:loaded', {
+      categories,
+      timestamp: new Date().toISOString(),
+    });
+
+    return categories as CategoryResponse[];
   }
 
   @SubscribeMessage('getTree')
-  async handleGetTree(@ConnectedSocket() client: AuthenticatedSocket) {
-    try {
-      const user = this.getUserFromSocket(client);
-      if (!user) throw new UnauthorizedException('Non authentifié');
+  async handleGetTree(
+    @ConnectedSocket() client: baseGateway.AuthenticatedSocket,
+  ): Promise<CategoryResponse[]> {
+    const user = this.getUserFromSocket(client);
+    const isPrivileged =
+      user && (user.role === UserRole.ADMIN || user.role === UserRole.MANAGER);
 
-      // Selon le rôle, retourne l'arbre actif ou complet
-      let tree;
-      if (user.role === UserRole.ADMIN || user.role === UserRole.MANAGER) {
-        tree = await this.categoriesService.getFullTree();
-      } else {
-        tree = await this.categoriesService.getTree();
-      }
+    const tree = isPrivileged
+      ? await this.categoriesService.getFullTree()
+      : await this.categoriesService.getTree();
 
-      client.emit('tree:loaded', {
-        tree,
-        timestamp: new Date(),
-      });
-    } catch (_error) {
-      client.emit('error', {
-        message: "Erreur lors du chargement de l'arborescence",
-      });
-    }
+    client.emit('tree:loaded', {
+      tree,
+      timestamp: new Date().toISOString(),
+    });
+
+    return tree as CategoryResponse[];
   }
 
   @SubscribeMessage('createCategory')
-  @Roles(UserRole.ADMIN) // ✅ Utiliser Roles decorator au lieu de vérification manuelle
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.ADMIN)
   async handleCreateCategory(
     @MessageBody() createDto: CreateCategoryDto,
-    @ConnectedSocket() client: AuthenticatedSocket,
-  ): Promise<{ success: boolean; category?: any; error?: string }> {
+    @ConnectedSocket() client: baseGateway.AuthenticatedSocket,
+  ): Promise<{
+    success: boolean;
+    category?: CategoryResponse;
+    error?: string;
+  }> {
     try {
-      const user = this.getUserFromSocket(client);
-      if (!user) throw new UnauthorizedException('Non authentifié');
-
+      const user = this.getRequiredUser(client);
       const category = await this.categoriesService.create(createDto);
 
-      this.broadcastCategoryEvent('category:created', { category }, client);
+      if (this.config.verboseLogging) {
+        this.logger.log(
+          `Category created by ${this.maskId(user.id)}: ${category.name}`,
+        );
+      }
 
-      this.server.to('categories:admin').emit('admin:category:created', {
-        category,
-        createdBy: user.id,
-        timestamp: new Date(),
-      });
-
-      return { success: true, category };
+      return { success: true, category: category as CategoryResponse };
     } catch (error) {
       const errorMessage =
         error instanceof Error ? error.message : String(error);
-      client.emit('error', { message: errorMessage });
+      this.emitError(client, errorMessage, 'CATEGORY_CREATE_FAILED');
       return { success: false, error: errorMessage };
     }
   }
 
   @SubscribeMessage('updateCategory')
+  @UseGuards(RolesGuard)
   @Roles(UserRole.ADMIN)
   async handleUpdateCategory(
     @MessageBody() data: { id: string; updateDto: UpdateCategoryDto },
-    @ConnectedSocket() client: AuthenticatedSocket,
-  ): Promise<{ success: boolean; category?: any; error?: string }> {
+    @ConnectedSocket() client: baseGateway.AuthenticatedSocket,
+  ): Promise<{
+    success: boolean;
+    category?: CategoryResponse;
+    error?: string;
+  }> {
     try {
-      const user = this.getUserFromSocket(client);
-      if (!user) throw new UnauthorizedException('Non authentifié');
+      const user = this.getRequiredUser(client);
+      const category = await this.categoriesService.update(
+        data.id,
+        data.updateDto,
+      );
 
-      const { id, updateDto } = data;
-      const category = await this.categoriesService.update(id, updateDto);
+      if (this.config.verboseLogging) {
+        this.logger.log(
+          `Category updated by ${this.maskId(user.id)}: ${data.id}`,
+        );
+      }
 
-      this.broadcastCategoryEvent('category:updated', { category }, client);
-
-      this.server.to('categories:admin').emit('admin:category:updated', {
-        category,
-        updatedBy: user.id,
-        timestamp: new Date(),
-      });
-
-      return { success: true, category };
+      return { success: true, category: category as CategoryResponse };
     } catch (error) {
       const errorMessage =
         error instanceof Error ? error.message : String(error);
-      client.emit('error', { message: errorMessage });
+      this.emitError(client, errorMessage, 'CATEGORY_UPDATE_FAILED');
       return { success: false, error: errorMessage };
     }
   }
 
   @SubscribeMessage('deleteCategory')
+  @UseGuards(RolesGuard)
   @Roles(UserRole.ADMIN)
   async handleDeleteCategory(
     @MessageBody() data: { id: string },
-    @ConnectedSocket() client: AuthenticatedSocket,
+    @ConnectedSocket() client: baseGateway.AuthenticatedSocket,
   ): Promise<{ success: boolean; error?: string }> {
     try {
-      const user = this.getUserFromSocket(client);
-      if (!user) throw new UnauthorizedException('Non authentifié');
+      const user = this.getRequiredUser(client);
+      await this.categoriesService.remove(data.id);
 
-      const { id } = data;
-      await this.categoriesService.remove(id);
-
-      this.broadcastCategoryEvent('category:deleted', { id }, client);
-
-      this.server.to('categories:admin').emit('admin:category:deleted', {
-        id,
-        deletedBy: user.id,
-        timestamp: new Date(),
-      });
+      if (this.config.verboseLogging) {
+        this.logger.log(
+          `Category deleted by ${this.maskId(user.id)}: ${data.id}`,
+        );
+      }
 
       return { success: true };
     } catch (error) {
       const errorMessage =
         error instanceof Error ? error.message : String(error);
-      client.emit('error', { message: errorMessage });
+      this.emitError(client, errorMessage, 'CATEGORY_DELETE_FAILED');
       return { success: false, error: errorMessage };
     }
   }
 
   @SubscribeMessage('reorderCategories')
+  @UseGuards(RolesGuard)
   @Roles(UserRole.ADMIN)
   async handleReorderCategories(
     @MessageBody() data: { orders: { id: string; sortOrder: number }[] },
-    @ConnectedSocket() client: AuthenticatedSocket,
+    @ConnectedSocket() client: baseGateway.AuthenticatedSocket,
   ): Promise<{ success: boolean; error?: string }> {
     try {
-      const { orders } = data;
-      await this.categoriesService.reorder(orders);
+      const user = this.getRequiredUser(client);
+      await this.categoriesService.reorder(data.orders);
 
-      this.broadcastCategoryEvent('categories:reordered', { orders }, client);
-
-      const tree = await this.categoriesService.getFullTree();
-      this.server.to('categories:public').emit('tree:updated', {
-        tree,
-        timestamp: new Date(),
-      });
+      if (this.config.verboseLogging) {
+        this.logger.log(`Categories reordered by ${this.maskId(user.id)}`);
+      }
 
       return { success: true };
     } catch (error) {
       const errorMessage =
         error instanceof Error ? error.message : String(error);
-      client.emit('error', { message: errorMessage });
+      this.emitError(client, errorMessage, 'CATEGORY_REORDER_FAILED');
       return { success: false, error: errorMessage };
     }
   }
@@ -329,254 +343,92 @@ export class CategoriesGateway
   @SubscribeMessage('subscribeToCategory')
   async handleSubscribeToCategory(
     @MessageBody() data: { categoryId: string },
-    @ConnectedSocket() client: AuthenticatedSocket,
-  ) {
-    const { categoryId } = data;
-    await client.join(`category:${categoryId}`);
+    @ConnectedSocket() client: baseGateway.AuthenticatedSocket,
+  ): Promise<{ success: boolean; message?: string }> {
+    await client.join(`category:${data.categoryId}`);
+    client.emit('subscribed:category', {
+      categoryId: data.categoryId,
+      timestamp: new Date().toISOString(),
+    });
 
-    client.emit('subscribed:category', { categoryId });
-    this.logger.log(`Client ${client.id} abonné à la catégorie ${categoryId}`);
+    if (this.config.verboseLogging) {
+      const user = this.getUserFromSocket(client);
+      this.logger.debug(
+        `Subscribed to category ${data.categoryId}: ${user ? this.maskId(user.id) : 'anonymous'}`,
+      );
+    }
+
+    return {
+      success: true,
+      message: `Subscribed to category ${data.categoryId}`,
+    };
   }
 
   @SubscribeMessage('unsubscribeFromCategory')
   async handleUnsubscribeFromCategory(
     @MessageBody() data: { categoryId: string },
-    @ConnectedSocket() client: AuthenticatedSocket,
-  ) {
-    const { categoryId } = data;
-    await client.leave(`category:${categoryId}`);
+    @ConnectedSocket() client: baseGateway.AuthenticatedSocket,
+  ): Promise<{ success: boolean; message?: string }> {
+    await client.leave(`category:${data.categoryId}`);
+    client.emit('unsubscribed:category', {
+      categoryId: data.categoryId,
+      timestamp: new Date().toISOString(),
+    });
 
-    client.emit('unsubscribed:category', { categoryId });
-    this.logger.log(
-      `Client ${client.id} désabonné de la catégorie ${categoryId}`,
-    );
-  }
-
-  // ==================== UTILITAIRES ====================
-
-  private async sendInitialData(client: AuthenticatedSocket) {
-    try {
-      const user = this.getUserFromSocket(client);
-      if (!user) return;
-
-      // Envoi des catégories selon le rôle
-      let categories;
-      let tree;
-
-      if (user.role === UserRole.ADMIN || user.role === UserRole.MANAGER) {
-        categories = await this.categoriesService.findAllForManager();
-        tree = await this.categoriesService.getFullTree();
-      } else {
-        categories = await this.categoriesService.findAll();
-        tree = await this.categoriesService.getTree();
-      }
-
-      client.emit('categories:loaded', { categories, timestamp: new Date() });
-      client.emit('tree:loaded', { tree, timestamp: new Date() });
-
-      this.updateConnectedUsersCount();
-    } catch (error) {
-      this.logger.error("Erreur lors de l'envoi des données initiales:", error);
-    }
-  }
-
-  private broadcastCategoryEvent(
-    event: string,
-    payload: CategoryEventPayload,
-    excludeClient?: AuthenticatedSocket,
-  ) {
-    const data = {
-      ...payload,
-      timestamp: new Date(),
+    return {
+      success: true,
+      message: `Unsubscribed from category ${data.categoryId}`,
     };
-
-    // Diffuser à tous les clients publics
-    if (excludeClient) {
-      this.server
-        .to('categories:public')
-        .except(excludeClient.id)
-        .emit(event, data);
-    } else {
-      this.server.to('categories:public').emit(event, data);
-    }
-
-    // Mettre à jour l'arbre pour tous si nécessaire
-    if (
-      [
-        'category:created',
-        'category:updated',
-        'category:deleted',
-        'categories:reordered',
-      ].includes(event)
-    ) {
-      void this.refreshTreeForAll();
-    }
   }
 
-  private async refreshTreeForAll() {
+  @SubscribeMessage('ping')
+  handlePing(@ConnectedSocket() client: baseGateway.AuthenticatedSocket): void {
+    client.emit('pong', {
+      timestamp: new Date().toISOString(),
+      namespace: this.config.namespace,
+    });
+  }
+
+  // ── Private helpers ────────────────────────────────────────────────────────
+
+  /** Émet vers la room publique (tous les utilisateurs connectés) */
+  private broadcastToPublic(event: string, data: Record<string, any>): void {
+    if (!this.server) return;
+
+    this.server.to('public').emit(event, {
+      ...data,
+      _meta: {
+        timestamp: new Date().toISOString(),
+        broadcast: true,
+      },
+    });
+  }
+
+  /** Rafraîchit l'arbre pour les clients publics et les admins/managers */
+  private async refreshTreeForAll(): Promise<void> {
+    if (!this.server) return;
+
     try {
-      // Rafraîchir l'arbre actif pour les clients
-      const activeTree = await this.categoriesService.getTree();
-      this.server.to('categories:public').emit('tree:updated', {
+      const [activeTree, fullTree] = await Promise.all([
+        this.categoriesService.getTree(),
+        this.categoriesService.getFullTree(),
+      ]);
+
+      this.server.to('public').emit('tree:updated', {
         tree: activeTree,
-        timestamp: new Date(),
+        _meta: { timestamp: new Date().toISOString() },
       });
 
-      // Rafraîchir l'arbre complet pour les admins/managers
-      const fullTree = await this.categoriesService.getFullTree();
       this.server.to('categories:admin').emit('admin:tree:updated', {
         tree: fullTree,
-        timestamp: new Date(),
+        _meta: { timestamp: new Date().toISOString() },
       });
+
+      if (this.config.verboseLogging) {
+        this.logger.debug('Tree refreshed for all clients');
+      }
     } catch (error) {
-      this.logger.error(
-        "Erreur lors du rafraîchissement de l'arborescence:",
-        error,
-      );
+      this.logger.error('Erreur refreshTreeForAll:', error);
     }
-  }
-
-  private updateConnectedUsersCount() {
-    const publicCount = this.connectedUsers.get('categories:public')?.size || 0;
-    const adminCount = this.connectedUsers.get('categories:admin')?.size || 0;
-
-    this.server.to('categories:public').emit('users:connected', {
-      publicCount,
-      adminCount,
-      timestamp: new Date(),
-    });
-  }
-
-  // ==================== MÉTHODES PUBLIQUES ====================
-
-  /**
-   * Notifier tous les clients d'un changement de catégorie
-   * Appelé depuis d'autres services (ex: après un changement via API REST)
-   */
-  notifyCategoryChange(event: string, data: CategoryEventPayload) {
-    this.broadcastCategoryEvent(event, data);
-  }
-
-  /**
-   * Notifier les administrateurs d'un événement spécifique
-   */
-  notifyAdmins(event: string, data: CategoryEventPayload) {
-    this.server.to('categories:admin').emit(`admin:${event}`, {
-      ...data,
-      timestamp: new Date(),
-    });
-  }
-
-  /**
-   * Notifier les utilisateurs abonnés à une catégorie spécifique
-   */
-  notifyCategorySubscribers(
-    categoryId: string,
-    event: string,
-    data: CategoryEventPayload,
-  ) {
-    this.server.to(`category:${categoryId}`).emit(event, {
-      ...data,
-      categoryId,
-      timestamp: new Date(),
-    });
-  }
-
-  /**
-   * Émettre un événement de création de catégorie
-   */
-  emitCategoryCreated(category: Category, userId: string): void {
-    if (!this.server) return;
-    this.broadcastCategoryEvent('category:created', { category });
-    this.server.to('categories:admin').emit('admin:category:created', {
-      category,
-      userId,
-      timestamp: new Date(),
-    });
-    this.logger.log(`WebSocket émis: category:created par ${userId}`);
-  }
-
-  /**
-   * Émettre un événement de mise à jour de catégorie
-   */
-  emitCategoryUpdated(category: Category, userId: string): void {
-    if (!this.server) return;
-    this.broadcastCategoryEvent('category:updated', { category });
-    this.server.to('categories:admin').emit('admin:category:updated', {
-      category,
-      userId,
-      timestamp: new Date(),
-    });
-    this.logger.log(`WebSocket émis: category:updated par ${userId}`);
-  }
-
-  /**
-   * Émettre un événement de suppression de catégorie
-   */
-  emitCategoryDeleted(categoryId: string, userId: string): void {
-    if (!this.server) return;
-    this.broadcastCategoryEvent('category:deleted', { id: categoryId });
-    this.server.to('categories:admin').emit('admin:category:deleted', {
-      categoryId,
-      userId,
-      timestamp: new Date(),
-    });
-    this.logger.log(
-      `WebSocket émis: category:deleted ${categoryId} par ${userId}`,
-    );
-  }
-
-  /**
-   * Émettre un événement de réorganisation de l'arbre
-   */
-  emitTreeReordered(tree: unknown[], userId: string): void {
-    if (!this.server) return;
-    this.server.to('categories:public').emit('tree:updated', {
-      tree,
-      timestamp: new Date(),
-    });
-    this.server.to('categories:admin').emit('admin:tree:reordered', {
-      tree,
-      userId,
-      timestamp: new Date(),
-    });
-    this.logger.log(`WebSocket émis: tree:reordered par ${userId}`);
-  }
-
-  /**
-   * Émettre un événement de mutation de l'arbre complète
-   */
-  emitTreeMutated(tree: unknown[], mutation: string, userId: string): void {
-    this.server.to('categories:public').emit('tree:mutated', {
-      tree,
-      mutation,
-      timestamp: new Date(),
-    });
-    this.server.to('categories:admin').emit('admin:tree:mutated', {
-      tree,
-      mutation,
-      userId,
-      timestamp: new Date(),
-    });
-    this.logger.log(`WebSocket émis: tree:mutated - ${mutation} par ${userId}`);
-  }
-
-  /**
-   * Obtenir les statistiques de connexion
-   */
-  getConnectionStats() {
-    return {
-      totalConnections: this.userSockets.size,
-      publicUsers: this.connectedUsers.get('categories:public')?.size || 0,
-      adminUsers: this.connectedUsers.get('categories:admin')?.size || 0,
-      rooms: Array.from(this.connectedUsers.keys()),
-    };
-  }
-
-  /**
-   * Forcer le rafraîchissement de l'arbre pour tous les clients
-   */
-  async forceRefreshTree(): Promise<void> {
-    await this.refreshTreeForAll();
   }
 }

@@ -60,9 +60,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
         throw new UnauthorizedException('Compte temporairement verrouillé');
       }
 
-      this.logger.debug(
-        `JWT validate -> 200 (${Date.now() - startTime}ms)`,
-      );
+      this.logger.debug(`JWT validate -> 200 (${Date.now() - startTime}ms)`);
       return {
         id: user.id,
         email: user.email,

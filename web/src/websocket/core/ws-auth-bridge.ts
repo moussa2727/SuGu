@@ -1,18 +1,40 @@
+// websocket/core/ws-auth-bridge.ts
 // ============================================================================
-// AUTH STORE INTEGRATION — WS lifecycle helpers
-// ============================================================================
-// The WS lifecycle (initialize / teardown) is driven exclusively by WsProvider.
-// This module exposes onTokenRefreshed(), called by your auth interceptor after
-// a successful token refresh so all sockets re-handshake with the new token.
+// Pont entre l'auth store et les sockets Socket.IO
+// Permet à ApiClient et AuthProvider de notifier les sockets lors d'un
+// refresh de token ou d'un logout, sans importer le ws store directement.
 // ============================================================================
 
-import { wsManager } from './ws-manager';
+type TokenCallback = (token: string) => void;
+type LogoutCallback = () => void;
 
-/**
- * Call this from your HTTP auth interceptor after a silent token refresh
- * succeeds. Pass the new accessToken so every socket re-handshakes with
- * the updated credentials.
- */
-export function onTokenRefreshed(accessToken: string): void {
-  void wsManager.reconnectAll(accessToken);
+const tokenSubscribers: TokenCallback[] = [];
+const logoutSubscribers: LogoutCallback[] = [];
+
+/** Appelé par ApiClient ou AuthProvider quand un nouveau token est obtenu */
+export function onTokenRefreshed(token: string): void {
+  tokenSubscribers.forEach((cb) => cb(token));
+}
+
+/** Appelé par ApiClient ou AuthProvider lors d'un logout/session expirée */
+export function onLogout(): void {
+  logoutSubscribers.forEach((cb) => cb());
+}
+
+/** Enregistre un callback à appeler quand le token est rafraîchi */
+export function subscribeToTokenRefresh(cb: TokenCallback): () => void {
+  tokenSubscribers.push(cb);
+  return () => {
+    const idx = tokenSubscribers.indexOf(cb);
+    if (idx !== -1) tokenSubscribers.splice(idx, 1);
+  };
+}
+
+/** Enregistre un callback à appeler lors d'un logout */
+export function subscribeToLogout(cb: LogoutCallback): () => void {
+  logoutSubscribers.push(cb);
+  return () => {
+    const idx = logoutSubscribers.indexOf(cb);
+    if (idx !== -1) logoutSubscribers.splice(idx, 1);
+  };
 }

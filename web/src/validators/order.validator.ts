@@ -1,8 +1,5 @@
-  
+// validators/order.validator.ts (Corrigé)
 // ============================================================================
-// ZOD VALIDATORS - ORDER
-// ============================================================================
-// validators/order.validator.ts
 
 import { z } from 'zod';
 

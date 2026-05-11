@@ -1,7 +1,5 @@
+// validators/stock.validator.ts (Corrigé)
 // ============================================================================
-// ZOD VALIDATORS - STOCK
-// ============================================================================
-// validators/stock.validator.ts
 
 import { z } from 'zod';
 
@@ -9,8 +7,8 @@ export const stockMovementSchema = z.object({
   quantity: z.number()
     .int('La quantité doit être un nombre entier')
     .positive('La quantité doit être positive'),
-  type: z.enum(['IMPORT', 'ORDER', 'ADJUSTMENT', 'RETURN'], {
-    message: 'Type de mouvement invalide',
+  type: z.enum(['ADD', 'REMOVE'], {
+    message: 'Le type doit être ADD ou REMOVE',
   }),
   reason: z.string().optional(),
   reference: z.string().optional(),
@@ -30,7 +28,7 @@ export const stockAlertConfigSchema = z.object({
     .min(0, 'Le seuil ne peut pas être négatif')
     .optional(),
   notifyEmails: z.array(z.string().email('Email invalide')).optional(),
-  alertFrequency: z.enum(['DAILY', 'WEEKLY', 'REAL_TIME']).optional(),
+  alertFrequency: z.enum(['DAILY', 'WEEKLY', 'MONTHLY']).optional(),
 });
 
 export const stockHistoryQuerySchema = z.object({

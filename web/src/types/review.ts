@@ -1,15 +1,13 @@
+// types/review.ts (Corrigé)
 // ============================================================================
-// TYPES - REVIEWS
-// ============================================================================
-// types/review.ts
 
 export interface Review {
   id: string;
   userId: string;
   productId: string;
   rating: number;
-  title: string;
-  comment: string;
+  title?: string;
+  comment?: string;
   isVerified: boolean;
   isVisible: boolean;
   likeCount: number;

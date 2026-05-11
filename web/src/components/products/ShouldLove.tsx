@@ -1,12 +1,11 @@
 'use client';
 
 import { useState } from 'react';
-import { useRouter } from 'next/navigation';
 import { ChevronLeft, ChevronRight, Sparkles } from 'lucide-react';
 import { ProductGrid } from '@/components/products/ProductGrid';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
-import { Product } from '@/types/product';
+import type { Product } from '@/types/product';
 import { useFavorites } from '@/hooks/useFavorites';
 
 interface ShouldLoveProps {
@@ -28,8 +27,8 @@ export function ShouldLove({
   className,
   onAddToCart,
 }: ShouldLoveProps) {
-  const router = useRouter();
-  const { favorites, toggleFavorite, isFavorite } = useFavorites();
+  // ✅ useFavorites est utilisé mais pas nécessaire pour l'affichage
+  // Le ProductGrid utilisera son propre hook
   const [currentPage, setCurrentPage] = useState(0);
   const itemsPerPage = 4;
 
@@ -42,10 +41,6 @@ export function ShouldLove({
 
   const handlePrev = () => setCurrentPage(p => Math.max(0, p - 1));
   const handleNext = () => setCurrentPage(p => Math.min(totalPages - 1, p + 1));
-
-  const handleToggleFavorite = (product: Product) => {
-    toggleFavorite(product.id);
-  };
 
   if (loading) {
     return (
@@ -100,12 +95,11 @@ export function ShouldLove({
         )}
       </div>
 
+      {/* ✅ ProductGrid utilise son propre hook useFavorites, plus besoin de passer favoriteIds */}
       <ProductGrid
         products={currentProducts}
         columns={4}
-        favoriteIds={favorites}
         onAddToCart={onAddToCart}
-        onToggleFavorite={handleToggleFavorite}
       />
     </div>
   );

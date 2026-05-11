@@ -14,7 +14,6 @@ import { AnalyticsModule } from '@/analytics/analytics.module';
 import { OrdersController } from './orders.controller';
 import { OrdersGateway } from './orders.gateway';
 import { OrdersService } from './orders.service';
-import { RealTimeSalesService } from '@/common/events/real-time-sales.service';
 import { InvoiceModule } from '@/common/invoice/invoice.module';
 import { IdempotencyService } from '@/common/services/idempotency.service';
 
@@ -37,7 +36,7 @@ import { IdempotencyService } from '@/common/services/idempotency.service';
     }),
   ],
   controllers: [OrdersController],
-  providers: [OrdersService, OrdersGateway, RealTimeSalesService, IdempotencyService],
+  providers: [OrdersService, OrdersGateway, IdempotencyService],
   exports: [OrdersService],
 })
 export class OrdersModule {}

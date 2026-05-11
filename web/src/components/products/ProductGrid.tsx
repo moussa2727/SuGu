@@ -1,23 +1,24 @@
+// components/products/ProductGrid.tsx - Version corrigée
 'use client';
 
 import { Package } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { ProductCard } from './ProductCard';
-import { Product } from '@/types/product';
+import type { Product } from '@/types/product';
+import { useFavorites } from '@/hooks/useFavorites';
 
 interface ProductGridProps {
   products: Product[];
   variant?: 'default' | 'compact' | 'horizontal';
   columns?: 1 | 2 | 3 | 4 | 5 | 6;
   showActions?: boolean;
-  showCategory?: boolean;
+  showFavoriteButton?: boolean; // ✅ Changé : showCategory -> showFavoriteButton
   className?: string;
   loading?: boolean;
   emptyMessage?: string;
-  favoriteIds?: string[];
   onProductClick?: (product: Product) => void;
   onAddToCart?: (product: Product, quantity: number) => void;
-  onToggleFavorite?: (product: Product) => void;
+  onRemoveFavorite?: (productId: string, productName: string) => void;
 }
 
 export function ProductGrid({
@@ -25,15 +26,29 @@ export function ProductGrid({
   variant = 'default',
   columns = 4,
   showActions = true,
-  showCategory = false,
+  showFavoriteButton = true, // ✅ Changé : showCategory -> showFavoriteButton
   className,
   loading = false,
   emptyMessage = 'Aucun produit trouvé',
-  favoriteIds = [],
   onProductClick,
   onAddToCart,
-  onToggleFavorite,
+  onRemoveFavorite,
 }: ProductGridProps) {
+  // Utilisation du hook useFavorites
+  const { toggleFavorite, isFavorite } = useFavorites();
+
+  // Gestionnaire pour le toggle des favoris
+  const handleToggleFavorite = (productId: string, productName: string) => {
+    // Si on a un callback externe, on l'utilise (pour la confirmation, etc.)
+    if (onRemoveFavorite && isFavorite(productId)) {
+      onRemoveFavorite(productId, productName);
+    }
+    // Sinon, on utilise directement le toggle du store
+    if (!onRemoveFavorite) {
+      toggleFavorite(productId);
+    }
+  };
+
   const gridCols = {
     1: 'grid-cols-1',
     2: 'grid-cols-1 sm:grid-cols-2',
@@ -83,10 +98,11 @@ export function ProductGrid({
           product={product}
           variant={variant}
           showActions={showActions}
-          showCategory={showCategory}
-          isFavorite={favoriteIds.includes(product.id)}
+          showFavoriteButton={showFavoriteButton}
+          isFavorite={isFavorite(product.id)}
           onAddToCart={onAddToCart}
-          onToggleFavorite={onToggleFavorite}
+          onToggleFavorite={() => handleToggleFavorite(product.id, product.name)}
+          onClick={onProductClick ? () => onProductClick(product) : undefined}
         />
       ))}
     </div>

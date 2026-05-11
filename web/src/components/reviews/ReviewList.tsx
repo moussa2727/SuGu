@@ -1,8 +1,8 @@
 'use client';
 
 import { Star, ThumbsUp, User, Calendar } from 'lucide-react';
-import { cn } from '@/lib/utils';                          // ✅ Correction
-import { Review } from '@/types/review';                   // ✅ Correction
+import { cn } from '@/lib/utils';
+import type { Review } from '@/types/review';
 
 interface ReviewListProps {
   reviews: Review[];
@@ -11,7 +11,7 @@ interface ReviewListProps {
   distribution?: Record<number, number>;
   loading?: boolean;
   className?: string;
-  onLike?: (reviewId: string) => void;
+  onLike?: (reviewId: string) => Promise<void>;
 }
 
 export function ReviewList({
@@ -38,6 +38,12 @@ export function ReviewList({
     }
     if (firstName) return firstName[0].toUpperCase();
     return 'U';
+  };
+
+  const handleLike = async (reviewId: string) => {
+    if (onLike) {
+      await onLike(reviewId);
+    }
   };
 
   if (loading) {
@@ -179,7 +185,7 @@ export function ReviewList({
 
                 <div className='flex items-center gap-4 mt-3'>
                   <button
-                    onClick={() => onLike?.(review.id)}
+                    onClick={() => handleLike(review.id)}
                     className='flex items-center gap-1 text-sm text-gray-500 hover:text-gray-700 transition-colors'
                   >
                     <ThumbsUp className='h-4 w-4' />

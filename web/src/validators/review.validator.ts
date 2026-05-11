@@ -1,7 +1,5 @@
+// validators/review.validator.ts (Corrigé)
 // ============================================================================
-// ZOD VALIDATORS - REVIEWS
-// ============================================================================
-// validators/review.validator.ts
 
 import { z } from 'zod';
 

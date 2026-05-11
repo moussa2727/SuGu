@@ -1,37 +1,23 @@
-// ============================================================================
-// USERS GATEWAY
-// ============================================================================
-
+// users/users.gateway.ts
 import {
   WebSocketGateway,
   SubscribeMessage,
   MessageBody,
-  OnGatewayInit,
   ConnectedSocket,
-  OnGatewayConnection,
-  OnGatewayDisconnect,
 } from '@nestjs/websockets';
 import {
   UseGuards,
-  Logger,
-  UnauthorizedException,
   ForbiddenException,
   NotFoundException,
 } from '@nestjs/common';
-import { Server, Socket } from 'socket.io';
-
-// Guards WebSocket
-import { WsJwtGuard } from '@/common/guards/ws-jwt.guard';
-
-// Services
-import { UsersService } from './users.service';
-
-// Types
 import { UserRole } from '@prisma/client';
-
-// ============================================================================
-// TYPES POUR LES PAYLOADS WEBSOCKET
-// ============================================================================
+import { WsJwtGuard } from '@/common/guards/ws-jwt.guard';
+import { RolesGuard } from '@/common/guards/roles.guard';
+import { Roles } from '@/common/decorators/roles.decorator';
+import { UsersService } from './users.service';
+import { BaseGateway } from '@/common/events/base.gateway';
+import type { AuthenticatedSocket } from '@/common/events/base.gateway';
+import { AppEventsService } from '@/common/events/app-events.service';
 
 interface UpdateProfilePayload {
   firstName?: string;
@@ -44,126 +30,88 @@ interface ChangePasswordPayload {
   newPassword: string;
 }
 
-// ============================================================================
-// WEBSOCKET GATEWAY
-// ============================================================================
+interface UpdateUserStatusPayload {
+  id: string;
+  isActive: boolean;
+  reason?: string;
+}
+
+interface UpdateUserRolePayload {
+  id: string;
+  role: UserRole;
+  reason?: string;
+}
+
+interface SuspendUserPayload {
+  id: string;
+  until: string;
+  reason: string;
+}
 
 @WebSocketGateway({
   namespace: '/users',
-  cors: { origin: '*', credentials: true },
+  cors: { origin: process.env.FRONTEND_URL, credentials: true },
 })
-@UseGuards(WsJwtGuard)
-export class UsersGateway
-  implements OnGatewayInit, OnGatewayConnection, OnGatewayDisconnect
-{
-  private readonly logger = new Logger(UsersGateway.name);
-  private server!: Server;
-  private connectedClients: Map<string, Socket> = new Map();
-
-  constructor(private readonly usersService: UsersService) {}
-
-  // ==========================================================================
-  // LIFECYCLE HOOKS
-  // ==========================================================================
-
-  afterInit(server: Server) {
-    this.server = server;
-    this.logger.log('Users Gateway initialisé');
+@UseGuards(WsJwtGuard, RolesGuard)
+export class UsersGateway extends BaseGateway {
+  constructor(
+    private readonly usersService: UsersService,
+    appEvents: AppEventsService,
+  ) {
+    super(
+      {
+        namespace: '/users',
+        verboseLogging: process.env.NODE_ENV !== 'production',
+        allowUnauthenticated: false,
+        autoRooms: {
+          [UserRole.ADMIN]: ['users:admin'],
+          [UserRole.MANAGER]: ['users:manager'],
+          [UserRole.CLIENT]: ['users:client'],
+        },
+      },
+      appEvents,
+    );
   }
 
-  handleConnection(client: Socket) {
-    const userId = this.getUserIdFromSocket(client);
-    if (userId) {
-      this.connectedClients.set(userId, client);
-      this.logger.log(`Client connecté: ${client.id} (user: ${userId})`);
-      this.broadcastUserStatus(userId, 'online');
-    } else {
-      this.logger.log(`Client connecté non authentifié: ${client.id}`);
+  protected override async sendInitialData(
+    socket: AuthenticatedSocket,
+    user: AuthenticatedSocket['user'],
+  ): Promise<void> {
+    if (!user) return;
+
+    const userData = await this.usersService.findById(user.id);
+    if (userData) {
+      socket.emit('users:profile', {
+        user: this.usersService.toResponseDto(userData),
+        timestamp: new Date(),
+      });
+    }
+
+    if (user.role === UserRole.ADMIN) {
+      const stats = await this.usersService.getStatistics();
+      socket.emit('users:statistics', { stats, timestamp: new Date() });
     }
   }
 
-  handleDisconnect(client: Socket) {
-    const userId = this.getUserIdFromSocket(client);
-    if (userId) {
-      this.connectedClients.delete(userId);
-      this.logger.log(`Client déconnecté: ${client.id} (user: ${userId})`);
-      this.broadcastUserStatus(userId, 'offline');
-    }
-  }
-
-  // ==========================================================================
-  // MÉTHODES PRIVÉES UTILITAIRES
-  // ==========================================================================
-
-  private getUserFromSocket(client: Socket): {
-    id: string;
-    email: string;
-    role: UserRole;
-  } {
-    const user = (
-      client as unknown as {
-        user?: { id: string; email: string; role: UserRole };
-      }
-    ).user;
-    if (!user) {
-      throw new UnauthorizedException('Utilisateur non authentifié');
-    }
-    return user;
-  }
-
-  private getUserIdFromSocket(client: Socket): string | null {
-    const user = (client as unknown as { user?: { id: string } }).user;
-    return user?.id || null;
-  }
-
-  private checkAdminAccess(userRole: UserRole): void {
-    if (userRole !== UserRole.ADMIN) {
-      throw new ForbiddenException('Accès réservé aux administrateurs');
-    }
-  }
-
-  private broadcastUserStatus(
-    userId: string,
-    status: 'online' | 'offline',
-  ): void {
-    // Broadcast only to admins — individual clients don't need to know who
-    // else is online/offline.
-    this.server.to('admins').emit('userStatusChanged', {
-      userId,
-      status,
-      timestamp: new Date(),
-    });
-  }
-
-  // ==========================================================================
-  // HANDLERS USER
-  // ==========================================================================
-
-  @SubscribeMessage('ping')
-  handlePing(@ConnectedSocket() client: Socket): void {
-    client.emit('pong');
-  }
-
-  @SubscribeMessage('getProfile')
-  async getProfile(@ConnectedSocket() client: Socket) {
-    const user = this.getUserFromSocket(client);
+  @SubscribeMessage('users:getProfile')
+  async getProfile(@ConnectedSocket() client: AuthenticatedSocket) {
+    const user = this.getRequiredUser(client);
     const userData = await this.usersService.findById(user.id);
     if (!userData) {
-      throw new UnauthorizedException('Utilisateur non trouvé');
+      throw new NotFoundException('Utilisateur non trouvé');
     }
     return this.usersService.toResponseDto(userData);
   }
 
-  @SubscribeMessage('updateProfile')
+  @SubscribeMessage('users:updateProfile')
   async updateProfile(
     @MessageBody() payload: UpdateProfilePayload,
-    @ConnectedSocket() client: Socket,
+    @ConnectedSocket() client: AuthenticatedSocket,
   ) {
-    const user = this.getUserFromSocket(client);
+    const user = this.getRequiredUser(client);
     const result = await this.usersService.update(user.id, payload, user.role);
 
-    // Notify only the user's own other sessions, not everyone
-    this.server.to(`user:${user.id}`).emit('profileUpdated', {
+    this.emitToUser(user.id, 'users:profileUpdated', {
       userId: user.id,
       updatedAt: new Date(),
     });
@@ -171,43 +119,44 @@ export class UsersGateway
     return result;
   }
 
-  @SubscribeMessage('changePassword')
+  @SubscribeMessage('users:changePassword')
   async changePassword(
     @MessageBody() payload: ChangePasswordPayload,
-    @ConnectedSocket() client: Socket,
+    @ConnectedSocket() client: AuthenticatedSocket,
   ) {
-    const user = this.getUserFromSocket(client);
+    const user = this.getRequiredUser(client);
     await this.usersService.changePassword(
       user.id,
       payload.oldPassword,
       payload.newPassword,
     );
 
-    // Notify only this user's other sessions to force re-auth
-    this.server.to(`user:${user.id}`).emit('passwordChanged', { userId: user.id });
+    this.emitToUser(user.id, 'users:passwordChanged', {
+      userId: user.id,
+      timestamp: new Date(),
+    });
 
     return { message: 'Mot de passe changé avec succès' };
   }
 
-  @SubscribeMessage('getMySessions')
-  async getMySessions(@ConnectedSocket() client: Socket) {
-    const user = this.getUserFromSocket(client);
+  @SubscribeMessage('users:getMySessions')
+  async getMySessions(@ConnectedSocket() client: AuthenticatedSocket) {
+    const user = this.getRequiredUser(client);
     return this.usersService.getUserSessions(user.id);
   }
 
-  @SubscribeMessage('revokeSession')
+  @SubscribeMessage('users:revokeSession')
   async revokeSession(
     @MessageBody('sessionId') sessionId: string,
-    @ConnectedSocket() client: Socket,
+    @ConnectedSocket() client: AuthenticatedSocket,
   ) {
-    const user = this.getUserFromSocket(client);
+    const user = this.getRequiredUser(client);
     await this.usersService.revokeSession(user.id, sessionId);
 
-    // Si la session révoquée est celle-ci, déconnecter
     const clientSessionId = (client.handshake.auth as { sessionId?: string })
       ?.sessionId;
     if (sessionId === clientSessionId) {
-      client.emit('sessionRevoked', {
+      client.emit('users:sessionRevoked', {
         message: 'Cette session a été révoquée',
       });
       client.disconnect();
@@ -216,38 +165,32 @@ export class UsersGateway
     return { success: true };
   }
 
-  @SubscribeMessage('getOnlineStatus')
+  @SubscribeMessage('users:getOnlineStatus')
   getOnlineStatus(@MessageBody('userId') userId: string) {
-    const isOnline = this.connectedClients.has(userId);
+    const isOnline = this.userSockets.has(userId);
     return { userId, isOnline, lastSeen: isOnline ? new Date() : null };
   }
 
-  // ==========================================================================
-  // HANDLERS ADMIN
-  // ==========================================================================
-
-  @SubscribeMessage('getAllUsers')
+  @SubscribeMessage('users:getAll')
+  @Roles(UserRole.ADMIN)
   async getAllUsers(
     @MessageBody() payload: { page: number; limit: number },
-    @ConnectedSocket() client: Socket,
+    @ConnectedSocket() client: AuthenticatedSocket,
   ) {
-    const user = this.getUserFromSocket(client);
-    this.checkAdminAccess(user.role);
-
+    this.getRequiredUser(client);
     return this.usersService.findAll({
-      page: payload.page || 1,
-      limit: payload.limit || 10,
+      page: payload?.page || 1,
+      limit: payload?.limit || 10,
     });
   }
 
-  @SubscribeMessage('getUserById')
+  @SubscribeMessage('users:getById')
+  @Roles(UserRole.ADMIN)
   async getUserById(
     @MessageBody('id') id: string,
-    @ConnectedSocket() client: Socket,
+    @ConnectedSocket() client: AuthenticatedSocket,
   ) {
-    const admin = this.getUserFromSocket(client);
-    this.checkAdminAccess(admin.role);
-
+    this.getRequiredUser(client);
     const userData = await this.usersService.findById(id);
     if (!userData) {
       throw new NotFoundException('Utilisateur non trouvé');
@@ -255,13 +198,13 @@ export class UsersGateway
     return this.usersService.toResponseDto(userData);
   }
 
-  @SubscribeMessage('updateUserStatus')
+  @SubscribeMessage('users:updateStatus')
+  @Roles(UserRole.ADMIN)
   async updateUserStatus(
-    @MessageBody() payload: { id: string; isActive: boolean; reason?: string },
-    @ConnectedSocket() client: Socket,
+    @MessageBody() payload: UpdateUserStatusPayload,
+    @ConnectedSocket() client: AuthenticatedSocket,
   ) {
-    const admin = this.getUserFromSocket(client);
-    this.checkAdminAccess(admin.role);
+    const admin = this.getRequiredUser(client);
 
     if (payload.id === admin.id) {
       throw new ForbiddenException(
@@ -275,23 +218,28 @@ export class UsersGateway
       admin.id,
     );
 
-    this.server.to(`user:${payload.id}`).to('admins').emit('userStatusChangedByAdmin', {
+    this.emitToUser(payload.id, 'users:statusChangedByAdmin', {
       userId: payload.id,
       isActive: payload.isActive,
       reason: payload.reason,
+      changedBy: admin.id,
+    });
+    this.emitToAdmins('users:statusChanged', {
+      userId: payload.id,
+      isActive: payload.isActive,
       changedBy: admin.id,
     });
 
     return result;
   }
 
-  @SubscribeMessage('updateUserRole')
+  @SubscribeMessage('users:updateRole')
+  @Roles(UserRole.ADMIN)
   async updateUserRole(
-    @MessageBody() payload: { id: string; role: UserRole; reason?: string },
-    @ConnectedSocket() client: Socket,
+    @MessageBody() payload: UpdateUserRolePayload,
+    @ConnectedSocket() client: AuthenticatedSocket,
   ) {
-    const admin = this.getUserFromSocket(client);
-    this.checkAdminAccess(admin.role);
+    const admin = this.getRequiredUser(client);
 
     if (payload.id === admin.id) {
       throw new ForbiddenException(
@@ -305,7 +253,12 @@ export class UsersGateway
       admin.id,
     );
 
-    this.server.to(`user:${payload.id}`).to('admins').emit('userRoleChanged', {
+    this.emitToUser(payload.id, 'users:roleChanged', {
+      userId: payload.id,
+      newRole: payload.role,
+      changedBy: admin.id,
+    });
+    this.emitToAdmins('users:roleChanged', {
       userId: payload.id,
       newRole: payload.role,
       changedBy: admin.id,
@@ -314,13 +267,13 @@ export class UsersGateway
     return result;
   }
 
-  @SubscribeMessage('deleteUser')
+  @SubscribeMessage('users:delete')
+  @Roles(UserRole.ADMIN)
   async deleteUser(
     @MessageBody('id') id: string,
-    @ConnectedSocket() client: Socket,
+    @ConnectedSocket() client: AuthenticatedSocket,
   ) {
-    const admin = this.getUserFromSocket(client);
-    this.checkAdminAccess(admin.role);
+    const admin = this.getRequiredUser(client);
 
     if (id === admin.id) {
       throw new ForbiddenException(
@@ -330,44 +283,34 @@ export class UsersGateway
 
     await this.usersService.remove(id, admin.id);
 
-    this.server.to('admins').emit('userDeleted', { userId: id, deletedBy: admin.id });
-
-    // Déconnecter l'utilisateur supprimé
-    const userSocket = this.connectedClients.get(id);
-    if (userSocket) {
-      userSocket.emit('accountDeleted', {
-        message: 'Votre compte a été supprimé',
-      });
-      userSocket.disconnect();
-    }
+    this.emitToAdmins('users:deleted', { userId: id, deletedBy: admin.id });
+    this.disconnectUserSockets(id, 'Votre compte a été supprimé');
 
     return { success: true, message: 'Utilisateur supprimé' };
   }
 
-  @SubscribeMessage('getOnlineUsers')
-  getOnlineUsers(@ConnectedSocket() client: Socket) {
-    const admin = this.getUserFromSocket(client);
-    this.checkAdminAccess(admin.role);
-
-    const onlineUsers = Array.from(this.connectedClients.keys());
+  @SubscribeMessage('users:getOnline')
+  @Roles(UserRole.ADMIN)
+  getOnlineUsers(@ConnectedSocket() client: AuthenticatedSocket) {
+    this.getRequiredUser(client);
+    const onlineUsers = Array.from(this.userSockets.keys());
     return { onlineUsers, count: onlineUsers.length };
   }
 
-  @SubscribeMessage('getUserStatistics')
-  async getUserStatistics(@ConnectedSocket() client: Socket) {
-    const admin = this.getUserFromSocket(client);
-    this.checkAdminAccess(admin.role);
-
+  @SubscribeMessage('users:getStatistics')
+  @Roles(UserRole.ADMIN)
+  async getUserStatistics(@ConnectedSocket() client: AuthenticatedSocket) {
+    this.getRequiredUser(client);
     return this.usersService.getStatistics();
   }
 
-  @SubscribeMessage('suspendUser')
+  @SubscribeMessage('users:suspend')
+  @Roles(UserRole.ADMIN)
   async suspendUser(
-    @MessageBody() payload: { id: string; until: string; reason: string },
-    @ConnectedSocket() client: Socket,
+    @MessageBody() payload: SuspendUserPayload,
+    @ConnectedSocket() client: AuthenticatedSocket,
   ) {
-    const admin = this.getUserFromSocket(client);
-    this.checkAdminAccess(admin.role);
+    const admin = this.getRequiredUser(client);
 
     const result = await this.usersService.suspendUser(
       payload.id,
@@ -376,12 +319,28 @@ export class UsersGateway
       admin.id,
     );
 
-    this.server.to(`user:${payload.id}`).to('admins').emit('userSuspended', {
+    this.emitToUser(payload.id, 'users:suspended', {
       userId: payload.id,
       until: payload.until,
       reason: payload.reason,
     });
+    this.emitToAdmins('users:suspended', {
+      userId: payload.id,
+      until: payload.until,
+      reason: payload.reason,
+      suspendedBy: admin.id,
+    });
+
+    this.disconnectUserSockets(
+      payload.id,
+      `Compte suspendu jusqu'au ${new Date(payload.until).toLocaleString()}`,
+    );
 
     return result;
+  }
+
+  @SubscribeMessage('users:ping')
+  handlePing(@ConnectedSocket() client: AuthenticatedSocket): void {
+    client.emit('users:pong', { timestamp: new Date() });
   }
 }

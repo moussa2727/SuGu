@@ -1,5 +1,5 @@
-// types/orders.types.ts
-// Basé sur les enums Prisma du backend
+// types/order.ts (Corrigé)
+// ============================================================================
 
 export enum OrderStatus {
   PENDING = 'PENDING',
@@ -14,6 +14,14 @@ export enum PaymentStatus {
   PAID = 'PAID',
   FAILED = 'FAILED',
   REFUNDED = 'REFUNDED',
+}
+
+export interface OrderHistory {
+  id: string;
+  status: string;
+  description?: string;
+  changedBy?: string;
+  createdAt: Date;
 }
 
 export interface OrderItem {
@@ -44,6 +52,7 @@ export interface Order {
   paymentStatus: PaymentStatus;
   deliveryStatus?: string;
   items: OrderItem[];
+  history?: OrderHistory[];
   createdAt: Date;
   updatedAt: Date;
 }
@@ -58,6 +67,45 @@ export interface OrderListResponse {
   };
 }
 
+export interface CreateOrderItemData {
+  productId: string;
+  productName: string;
+  unitPrice: number;
+  quantity: number;
+}
+
+export interface CreateOrderData {
+  clientId: string;
+  clientName: string;
+  clientPhone: string;
+  clientEmail: string;
+  shippingCost?: number;
+  discount?: number;
+  notes?: string;
+  orderStatus?: OrderStatus;
+  paymentStatus?: PaymentStatus;
+  items: CreateOrderItemData[];
+}
+
+export interface UpdateOrderData {
+  clientName?: string;
+  clientPhone?: string;
+  clientEmail?: string;
+  shippingCost?: number;
+  discount?: number;
+  notes?: string;
+  orderStatus?: OrderStatus;
+  paymentStatus?: PaymentStatus;
+}
+
+export interface UpdateOrderStatusData {
+  orderStatus: OrderStatus;
+  reason?: string;
+}
+
+export interface UpdatePaymentStatusData {
+  paymentStatus: PaymentStatus;
+}
 
 export interface OrderQueryParams {
   page?: number;
@@ -69,4 +117,19 @@ export interface OrderQueryParams {
   dateTo?: string;
   sortBy?: 'createdAt' | 'totalAmount' | 'updatedAt';
   sortOrder?: 'asc' | 'desc';
+}
+
+export interface CommissionQueryParams {
+  days?: number;
+}
+
+export interface CommissionSummary {
+  days: number;
+  totalRevenue: number;
+  itemCount: number;
+  since: Date;
+}
+
+export interface InvoiceCheckResult {
+  exists: boolean;
 }

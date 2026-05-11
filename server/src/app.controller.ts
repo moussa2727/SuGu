@@ -20,7 +20,7 @@ export class AppController {
   @Get('health')
   getHealth() {
     const memoryUsage = process.memoryUsage();
-    
+
     return {
       status: 'OK',
       timestamp: new Date().toISOString(),
@@ -51,7 +51,6 @@ export class AppController {
         totalMemory: `${Math.round(require('os').totalmem() / 1024 / 1024)} MB`,
         freeMemory: `${Math.round(require('os').freemem() / 1024 / 1024)} MB`,
       },
-    
     };
   }
 
@@ -60,14 +59,13 @@ export class AppController {
     const hours = Math.floor((seconds % 86400) / 3600);
     const minutes = Math.floor((seconds % 3600) / 60);
     const secs = Math.floor(seconds % 60);
-    
+
     const parts = [];
     if (days > 0) parts.push(`${days}j`);
     if (hours > 0) parts.push(`${hours}h`);
     if (minutes > 0) parts.push(`${minutes}m`);
     if (secs > 0 || parts.length === 0) parts.push(`${secs}s`);
-    
+
     return parts.join(' ');
   }
-
 }

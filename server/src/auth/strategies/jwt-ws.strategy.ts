@@ -50,9 +50,7 @@ export class JwtWsStrategy extends PassportStrategy(Strategy, 'jwt-ws') {
       const token = this.extractToken(client);
 
       if (!token) {
-        this.logger.warn(
-          `WebSocket auth failed: No token provided for client`,
-        );
+        this.logger.warn(`WebSocket auth failed: No token provided for client`);
         throw new UnauthorizedException('Token manquant');
       }
 
@@ -63,7 +61,9 @@ export class JwtWsStrategy extends PassportStrategy(Strategy, 'jwt-ws') {
 
       try {
         payload = jwt.verify(token, jwtSecret!);
-        this.logger.debug(`Token décodé: sub=${payload.sub}, role=${payload.role}`);
+        this.logger.debug(
+          `Token décodé: sub=${payload.sub}, role=${payload.role}`,
+        );
       } catch (err) {
         this.logger.warn(
           `WebSocket auth failed: Invalid token for client - ${(err as Error).message}`,
@@ -106,7 +106,7 @@ export class JwtWsStrategy extends PassportStrategy(Strategy, 'jwt-ws') {
 
       // ✅ Récupérer le managerProfileId si l'utilisateur est MANAGER
       let managerProfileId: string | undefined = undefined;
-      
+
       if (user.role === 'MANAGER') {
         const profile = await this.usersRepository.findManagerProfile(user.id);
         if (!profile?.isActive || !profile?.companyIsActive) {
@@ -116,7 +116,9 @@ export class JwtWsStrategy extends PassportStrategy(Strategy, 'jwt-ws') {
           throw new UnauthorizedException('Company ou manager désactivé');
         }
         managerProfileId = profile?.id;
-        this.logger.debug(`Manager ${user.id} a managerProfileId: ${managerProfileId}`);
+        this.logger.debug(
+          `Manager ${user.id} a managerProfileId: ${managerProfileId}`,
+        );
       }
 
       // ✅ Utiliser le managerProfileId du payload s'il existe (priorité au token)
@@ -135,7 +137,9 @@ export class JwtWsStrategy extends PassportStrategy(Strategy, 'jwt-ws') {
         managerProfileId: managerProfileId, // ✅ Attacher managerProfileId
       };
 
-      this.logger.log(`WebSocket auth success: User ${user.email} (${user.role}) connected${managerProfileId ? `, managerProfileId: ${managerProfileId}` : ''}`);
+      this.logger.log(
+        `WebSocket auth success: User ${user.email} (${user.role}) connected${managerProfileId ? `, managerProfileId: ${managerProfileId}` : ''}`,
+      );
 
       return (client as AuthenticatedSocket).user;
     } catch (error) {

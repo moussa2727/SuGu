@@ -66,17 +66,11 @@ export function LoginForm({ onSuccess, onError }: LoginFormProps) {
         return;
       }
 
-      const result = await login(validation.data);
-
-      if (result.error) {
-        onError?.(result.error);
-        return;
-      }
-
+      await login(validation.data);
       onSuccess?.();
+      
     } catch (err) {
-      const errorMessage =
-        err instanceof Error ? err.message : 'Erreur de connexion';
+      const errorMessage = err instanceof Error ? err.message : 'Erreur de connexion';
       onError?.(errorMessage);
     }
   };
@@ -138,7 +132,7 @@ export function LoginForm({ onSuccess, onError }: LoginFormProps) {
               />
               <Label
                 htmlFor='remember_me'
-                className='text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70'
+                className='text-sm font-medium leading-none'
               >
                 Se souvenir de moi
               </Label>

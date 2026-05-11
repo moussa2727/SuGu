@@ -1,7 +1,5 @@
+// stores/review.store.ts (Corrigé)
 // ============================================================================
-// STORE - REVIEWS
-// ============================================================================
-// stores/review.store.ts
 
 import { create } from 'zustand';
 import { reviewService } from '@/services/review.service';

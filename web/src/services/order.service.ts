@@ -1,7 +1,5 @@
+// services/order.service.ts (Corrigé)
 // ============================================================================
-// SERVICE - ORDER
-// ============================================================================
-// services/order.service.ts
 
 import { apiClient } from '@/lib/api-client';
 import type {
@@ -27,15 +25,42 @@ class OrderService {
     return OrderService.instance;
   }
 
+  private generateUUID(): string {
+    if (typeof crypto !== 'undefined' && crypto.randomUUID) {
+      return crypto.randomUUID();
+    }
+    return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+      const r = (Math.random() * 16) | 0;
+      const v = c === 'x' ? r : (r & 0x3) | 0x8;
+      return v.toString(16);
+    });
+  }
+
   // ==================== CRUD ====================
 
   async createOrder(data: CreateOrderData): Promise<Order> {
-    const response = await apiClient.post<Order>('/orders', data);
-    return response.data;
+    const idempotencyKey = this.generateUUID();
+    // ✅ Utiliser fetch directement pour les headers personnalisés
+    const baseURL = process.env.NEXT_PUBLIC_API_URL;
+    const response = await fetch(`${baseURL}/orders`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'idempotency-key': idempotencyKey,
+      },
+      credentials: 'include',
+      body: JSON.stringify(data),
+    });
+
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}));
+      throw new Error(error.message || `HTTP ${response.status}`);
+    }
+
+    return response.json();
   }
 
   async getOrders(params?: OrderQueryParams): Promise<OrderListResponse> {
-    // Convertir OrderQueryParams en Record<string, unknown> pour apiClient
     const queryParams: Record<string, unknown> = {};
     if (params) {
       Object.entries(params).forEach(([key, value]) => {
@@ -60,13 +85,47 @@ class OrderService {
   }
 
   async updateOrderStatus(id: string, data: UpdateOrderStatusData): Promise<Order> {
-    const response = await apiClient.patch<Order>(`/orders/${id}/status`, data);
-    return response.data;
+    const idempotencyKey = this.generateUUID();
+    // ✅ Utiliser fetch directement pour les headers personnalisés
+    const baseURL = process.env.NEXT_PUBLIC_API_URL;
+    const response = await fetch(`${baseURL}/orders/${id}/status`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        'idempotency-key': idempotencyKey,
+      },
+      credentials: 'include',
+      body: JSON.stringify(data),
+    });
+
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}));
+      throw new Error(error.message || `HTTP ${response.status}`);
+    }
+
+    return response.json();
   }
 
   async updatePaymentStatus(id: string, data: UpdatePaymentStatusData): Promise<Order> {
-    const response = await apiClient.patch<Order>(`/orders/${id}/payment`, data);
-    return response.data;
+    const idempotencyKey = this.generateUUID();
+    // ✅ Utiliser fetch directement pour les headers personnalisés
+    const baseURL = process.env.NEXT_PUBLIC_API_URL;
+    const response = await fetch(`${baseURL}/orders/${id}/payment`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        'idempotency-key': idempotencyKey,
+      },
+      credentials: 'include',
+      body: JSON.stringify(data),
+    });
+
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}));
+      throw new Error(error.message || `HTTP ${response.status}`);
+    }
+
+    return response.json();
   }
 
   async deleteOrder(id: string): Promise<void> {
@@ -76,7 +135,6 @@ class OrderService {
   // ==================== COMMISSION ====================
 
   async getCommissionSummary(params?: CommissionQueryParams): Promise<CommissionSummary> {
-    // Convertir CommissionQueryParams en Record<string, unknown> pour apiClient
     const queryParams: Record<string, unknown> = {};
     if (params) {
       Object.entries(params).forEach(([key, value]) => {
@@ -93,7 +151,6 @@ class OrderService {
   // ==================== FACTURES ====================
 
   async downloadInvoice(orderId: string): Promise<Blob> {
-    // Utilisation de fetch directement pour gérer le blob
     const baseURL = process.env.NEXT_PUBLIC_API_URL;
     const response = await fetch(`${baseURL}/orders/${orderId}/invoice`, {
       method: 'GET',

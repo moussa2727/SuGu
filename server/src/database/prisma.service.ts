@@ -30,8 +30,6 @@ export class PrismaService
   }
 }
 
-
-
 // prisma.service.ts
 // import { Injectable, OnModuleInit, OnModuleDestroy, Logger } from '@nestjs/common';
 // import { PrismaClient, Prisma } from '@prisma/client';
@@ -352,7 +350,7 @@ export class PrismaService
 // // Export du type pour les transactions
 // export type PrismaTransactionClient = Prisma.TransactionClient;
 
-// Corrige : src/orders/orders.controller.ts	Import JwtAuthGuard inutilisé assure toi de l'uiliser; 
+// Corrige : src/orders/orders.controller.ts	Import JwtAuthGuard inutilisé assure toi de l'uiliser;
 // Applique: // logger.service.ts
 // interface StructuredLog {
 //   level: string;

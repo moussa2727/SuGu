@@ -60,30 +60,22 @@ export class RefreshTokenStrategy extends PassportStrategy(
       const user = await this.usersRepository.findById(payload.sub);
 
       if (!user) {
-        this.logger.warn(
-          `Refresh token validation failed: User  not found`,
-        );
+        this.logger.warn(`Refresh token validation failed: User  not found`);
         throw new UnauthorizedException('Utilisateur non trouvé');
       }
 
       if (!user.isActive) {
-        this.logger.warn(
-          `Refresh token validation failed: User  is inactive`,
-        );
+        this.logger.warn(`Refresh token validation failed: User  is inactive`);
         throw new UnauthorizedException('Compte utilisateur désactivé');
       }
 
       if (user.isDeleted) {
-        this.logger.warn(
-          `Refresh token validation failed: User is deleted`,
-        );
+        this.logger.warn(`Refresh token validation failed: User is deleted`);
         throw new UnauthorizedException('Compte utilisateur supprimé');
       }
 
       if (user.logoutUntil && new Date() < user.logoutUntil) {
-        this.logger.warn(
-          `Refresh token validation failed: User  is suspended`,
-        );
+        this.logger.warn(`Refresh token validation failed: User  is suspended`);
         throw new UnauthorizedException('Compte temporairement suspendu');
       }
 

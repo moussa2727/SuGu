@@ -117,7 +117,7 @@ export function ManagerSidebar({
       <div className="flex h-14 items-center justify-between px-3 border-b border-blue-100/60">
         {(!collapsed || mobileOpen) && (
           <div className="flex items-center gap-2">
-            <div className="h-7 w-7 rounded-lg bg-gradient-to-br from-blue-400 to-blue-500 flex items-center justify-center shadow-md">
+            <div className="h-7 w-7 rounded-lg bg-linear-to-br from-blue-400 to-blue-500 flex items-center justify-center shadow-md">
               <span className="text-white font-bold text-xs">MG</span>
             </div>
             <span className="font-semibold text-gray-800 dark:text-white text-xs">
@@ -140,10 +140,7 @@ export function ManagerSidebar({
       {/* WebSocket Status - intégré dans la sidebar */}
       {(!collapsed || mobileOpen) && (
         <div className="px-2 pt-2">
-          <WebSocketStatus 
-            namespace="orders" 
-            showDetailed={false}
-          />
+          <WebSocketStatus compact />
         </div>
       )}
 
@@ -154,14 +151,17 @@ export function ManagerSidebar({
           const active = isActive(item.href);
           
           // Déterminer le namespace WebSocket pour chaque item
-          const getWsNamespace = (href: string): 'orders' | 'products' | 'users' | 'auth' => {
-            switch (href) {
-              case '/orders': return 'orders';
-              case '/products': return 'products';
-              case '/profile': return 'users';
-              default: return 'auth';
-            }
-          };
+         const getWsNamespace = (href: string): 'orders' | 'products' | 'users' | 'auth' | 'companies' | 'stock' | 'reviews' | 'analytics' => {
+          switch (href) {
+            case '/orders': return 'orders';
+            case '/products': return 'products';
+            case '/profile': return 'users';
+            case '/companies': return 'companies';
+            case '/reviews': return 'reviews';
+            case '/analytics': return 'analytics';
+            default: return 'auth';
+          }
+        };
 
           return (
             <Link
@@ -186,15 +186,6 @@ export function ManagerSidebar({
               {(!collapsed || mobileOpen) && (
                 <div className="flex-1 flex items-center justify-between">
                   <span className="text-sm font-medium">{item.name}</span>
-                  {/* Indicateur WebSocket pour les pages temps réel */}
-                  {!collapsed && !mobileOpen && (
-                    <div className="opacity-50 scale-75">
-                      <WebSocketStatus 
-                        namespace={getWsNamespace(item.href)}
-                        showDetailed={false}
-                      />
-                    </div>
-                  )}
                 </div>
               )}
               {/* Tooltip for collapsed desktop */}
@@ -211,7 +202,7 @@ export function ManagerSidebar({
       {/* User Section - version compacte */}
       <div className="border-t border-blue-100/60 p-3 space-y-2">
         <div className="flex items-center gap-2">
-          <div className="h-8 w-8 rounded-full bg-gradient-to-br from-blue-400 to-blue-500 flex items-center justify-center text-white font-medium shadow-sm overflow-hidden flex-shrink-0">
+          <div className="h-8 w-8 rounded-full bg-linear-to-br from-blue-400 to-blue-500 flex items-center justify-center text-white font-medium shadow-sm overflow-hidden shrink-0">
             {isLoading ? (
               <Skeleton className="h-full w-full rounded-full" />
             ) : user?.avatarUrl ? (

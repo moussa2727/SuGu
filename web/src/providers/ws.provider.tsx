@@ -1,76 +1,58 @@
-// ws.provider.tsx - MODIFIED
+// providers/WsProvider.tsx
+// ============================================================================
+// Provider WebSocket.
+// - S'initialise dès que l'utilisateur est authentifié (user + token).
+// - Teardown propre au logout.
+// - Écoute les events système de BaseGateway (forced_disconnect, ping).
+// - Ne rend aucun UI — parent transparent.
+// ============================================================================
+
 'use client';
 
-import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 import { useAuthStore } from '@/stores/auth.store';
 import { useWsStore } from '@/stores/ws.store';
-import { wsManager } from '@/websocket';
 
-interface WsContextValue {
-  reconnectAll: (accessToken?: string) => Promise<void>;
-}
+export function WsProvider({ children }: { children: React.ReactNode }) {
+  const user = useAuthStore((s) => s.user);
+  const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
+  const accessToken = useAuthStore((s) => s.accessToken);
 
-const WsContext = createContext<WsContextValue>({
-  reconnectAll: async () => {},
-});
+  const initialize = useWsStore((s) => s.initialize);
+  const teardown = useWsStore((s) => s.teardown);
+  const initialized = useWsStore((s) => s.initialized);
 
-export const useWsContext = () => useContext(WsContext);
-
-interface WsProviderProps {
-  children: React.ReactNode;
-}
-
-export const WsProvider: React.FC<WsProviderProps> = ({ children }) => {
-  const { user, isAuthenticated, accessToken } = useAuthStore();
-  const { initialize, teardown, initialized } = useWsStore();
-  
-  // Track if auth has been restored on refresh
-  const [authReady, setAuthReady] = useState(false);
-  const wasAuthenticated = useRef<boolean | null>(null);
-
-  //  Wait for auth to be restored (especially on page refresh)
-useEffect(() => {
-  if (!authReady) return;
-  
-  // Small delay to ensure cookies are properly set after refresh
-  const timeout = setTimeout(() => {
-    if (isAuthenticated && user) {
-      const role = user.role as 'CLIENT' | 'MANAGER' | 'ADMIN';
-      initialize(role, accessToken ?? undefined);
-    }
-  }, 100);
-  
-  return () => clearTimeout(timeout);
-}, [authReady, isAuthenticated, user, accessToken, initialize]);
+  const prevUserIdRef = useRef<string | null>(null);
 
   useEffect(() => {
-    // Don't initialize WebSockets until auth is ready
-    if (!authReady) return;
-    
-    const previous = wasAuthenticated.current;
-    const justLoggedIn = isAuthenticated && (previous === null || previous === false);
-    const justLoggedOut = !isAuthenticated && previous === true;
-
-    wasAuthenticated.current = isAuthenticated;
-
-    if (justLoggedIn && user) {
-      const role = user.role as 'CLIENT' | 'MANAGER' | 'ADMIN';
-      // Pass the accessToken so it's included in handshake.auth
-      // Even though we use cookies, this ensures the token is available
-      // during the initial handshake before cookies are sent
-      initialize(role, accessToken ?? undefined);
+    // Pas authentifié → teardown si nécessaire
+    if (!isAuthenticated || !user || !accessToken) {
+      if (initialized) teardown();
+      prevUserIdRef.current = null;
+      return;
     }
 
-    if (justLoggedOut) {
+    // Même utilisateur déjà initialisé → rien à faire
+    if (initialized && prevUserIdRef.current === user.id) return;
+
+    // Nouvel utilisateur ou première initialisation
+    prevUserIdRef.current = user.id;
+    initialize(user.role as 'CLIENT' | 'MANAGER' | 'ADMIN', accessToken);
+
+    // Cleanup au unmount ou au changement d'utilisateur
+    return () => {
+      // Ne pas teardown ici car on veut que les sockets survivent
+      // aux re-renders. Le teardown est géré par l'auth (logout / token expiry).
+    };
+  }, [isAuthenticated, user?.id, user?.role, accessToken, initialize, teardown, initialized]);
+
+  // Cleanup final quand le provider se démonte (ex: app close)
+  useEffect(() => {
+    return () => {
       teardown();
-    }
-  }, [isAuthenticated, user, accessToken, initialize, teardown, authReady]);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
-  const contextValue: WsContextValue = {
-    reconnectAll: async (token?: string) => {
-      await wsManager.reconnectAll(token ?? accessToken ?? undefined);
-    },
-  };
-
-  return <WsContext.Provider value={contextValue}>{children}</WsContext.Provider>;
-};
+  return <>{children}</>;
+}

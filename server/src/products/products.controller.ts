@@ -57,7 +57,6 @@ export class ProductsController {
   constructor(
     private readonly productsService: ProductsService,
     private readonly idempotencyService: IdempotencyService,
-
   ) {}
 
   // ==================== MANAGER: create / modify / delete ====================
@@ -73,7 +72,12 @@ export class ProductsController {
     return this.idempotencyService.execute(
       `create-product:${req.user.id}`,
       idempotencyKey,
-      () => this.productsService.create(createProductDto, req.user.id, req.user.role),
+      () =>
+        this.productsService.create(
+          createProductDto,
+          req.user.id,
+          req.user.role,
+        ),
     );
   }
 
@@ -266,11 +270,19 @@ export class ProductsController {
     return this.idempotencyService.execute(
       `stock-movement:${id}:${data.type}:${data.quantity}`,
       idempotencyKey,
-      () => this.productsService.updateStockManual(id, data.quantity, data.type, req.user.id, data.reason, data.reference),
+      () =>
+        this.productsService.updateStockManual(
+          id,
+          data.quantity,
+          data.type,
+          req.user.id,
+          data.reason,
+          data.reference,
+        ),
     );
   }
 
-   @Post(':id/price')
+  @Post(':id/price')
   @Roles(UserRole.MANAGER)
   @ApiHeader({ name: 'idempotency-key', required: true })
   async updatePrice(
@@ -282,7 +294,14 @@ export class ProductsController {
     return this.idempotencyService.execute(
       `price-update:${id}:${data.price}`,
       idempotencyKey,
-      () => this.productsService.updatePrice(id, data.price, data.discountPrice ?? null, req.user.id, data.reason),
+      () =>
+        this.productsService.updatePrice(
+          id,
+          data.price,
+          data.discountPrice ?? null,
+          req.user.id,
+          data.reason,
+        ),
     );
   }
 
@@ -307,7 +326,7 @@ export class ProductsController {
    * service used the param as a userId. Route now uses :managerProfileId and
    * the service accepts a managerProfileId directly.
    */
- @Post('admin/deactivate-manager-products/:managerProfileId')
+  @Post('admin/deactivate-manager-products/:managerProfileId')
   @Roles(UserRole.ADMIN)
   @ApiHeader({ name: 'idempotency-key', required: true })
   async deactivateManagerProducts(
@@ -318,10 +337,13 @@ export class ProductsController {
     return this.idempotencyService.execute(
       `deactivate-manager-products:${managerProfileId}`,
       idempotencyKey,
-      () => this.productsService.deactivateManagerProducts(managerProfileId, req.user.id),
+      () =>
+        this.productsService.deactivateManagerProducts(
+          managerProfileId,
+          req.user.id,
+        ),
     );
   }
-
 
   @Get('admin/low-stock-alerts')
   @Roles(UserRole.ADMIN)

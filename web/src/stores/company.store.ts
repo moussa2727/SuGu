@@ -162,35 +162,32 @@ export const useCompanyStore = create<CompanyStoreState>((set, get) => ({
   },
 
   // ==================== ADMIN ACTIONS ====================
-
-// Dans company.store.ts
-
-fetchAllCompanies: async (params = {}) => {
-  set({ isLoading: true, error: null });
-  try {
-    const { page = 1, limit = 10 } = params;
-    const response = await companyService.getAllCompanies({ ...params, page, limit });
-    
-    // Maintenant response a toujours la structure { data, meta }
-    set({
-      companies: response.data || [],
-      total: response.meta?.total || 0,
-      page: response.meta?.page || page,
-      limit: response.meta?.limit || limit,
-      isLoading: false,
-      error: null,
-    });
-  } catch (error: any) {
-    if (error?.response?.status !== 401) {
-      set({ 
-        isLoading: false, 
-        error: error instanceof Error ? error.message : 'Erreur lors du chargement des entreprises' 
+  fetchAllCompanies: async (params = {}) => {
+    set({ isLoading: true, error: null });
+    try {
+      const { page = 1, limit = 10 } = params;
+      const response = await companyService.getAllCompanies({ ...params, page, limit });
+      
+      // La réponse a toujours la structure { data, meta }
+      set({
+        companies: response.data || [],
+        total: response.meta?.total || 0,
+        page: response.meta?.page || page,
+        limit: response.meta?.limit || limit,
+        isLoading: false,
+        error: null,
       });
-    } else {
-      set({ isLoading: false });
+    } catch (error: any) {
+      if (error?.response?.status !== 401) {
+        set({ 
+          isLoading: false, 
+          error: error instanceof Error ? error.message : 'Erreur lors du chargement des entreprises' 
+        });
+      } else {
+        set({ isLoading: false });
+      }
     }
-  }
-},
+  },
   fetchCompanyById: async (id) => {
     set({ isLoading: true, error: null });
     try {

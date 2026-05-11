@@ -1,5 +1,5 @@
 // ============================================================================
-// STOCK SERVICE - CORRIGÉ POUR SUPPORTER MANAGER | ADMIN
+// STOCK SERVICE - CORRIGÉ POUR LES TYPES PRISMA
 // ============================================================================
 
 import {
@@ -45,6 +45,18 @@ type ProductWithAlertConfig = Product & {
   };
 };
 
+// Type pour l'alerte avec le nom du produit (pour l'événement)
+interface StockAlertEventData {
+  id: string;
+  productId: string;
+  productName: string;
+  currentStock: number;
+  threshold: number;
+  message: string;
+  createdAt: Date;
+  isResolved: boolean;
+}
+
 @Injectable()
 export class StockService {
   private readonly logger = new Logger(StockService.name);
@@ -71,7 +83,9 @@ export class StockService {
   }> {
     // MANAGER only - must have managerProfileId
     if (!managerProfileId) {
-      throw new BadRequestException('Seuls les managers peuvent modifier le stock');
+      throw new BadRequestException(
+        'Seuls les managers peuvent modifier le stock',
+      );
     }
 
     const { quantity, reason, reference } = movementDto;
@@ -113,17 +127,25 @@ export class StockService {
 
     await this.invalidateProductCache(productId);
 
+    //  Correction: utiliser la structure correcte pour stock:movement
     this.appEvents.emitStock({
       type: 'stock:movement',
-      movement: result.movement,
+      movement: {
+        productId: result.movement.productId,
+        quantity: result.movement.quantity,
+        type: 'in',
+      },
       productId,
-      managerId: managerProfileId,
+      triggeredBy: managerProfileId,
     });
+
+    //  Correction: utiliser triggeredBy au lieu de managerId
     this.appEvents.emitStock({
       type: 'stock:update',
       productId,
       newStock: result.product.stockQuantity,
-      managerId: managerProfileId,
+      oldStock: result.movement.oldStock,
+      triggeredBy: managerProfileId,
     });
 
     this.logger.log(
@@ -144,7 +166,9 @@ export class StockService {
   }> {
     // MANAGER only - must have managerProfileId
     if (!managerProfileId) {
-      throw new BadRequestException('Seuls les managers peuvent modifier le stock');
+      throw new BadRequestException(
+        'Seuls les managers peuvent modifier le stock',
+      );
     }
 
     const { quantity, reason, reference } = movementDto;
@@ -197,24 +221,33 @@ export class StockService {
 
     await this.invalidateProductCache(productId);
 
+    //  Correction: utiliser la structure correcte pour stock:movement
     this.appEvents.emitStock({
       type: 'stock:movement',
-      movement: result.movement,
+      movement: {
+        productId: result.movement.productId,
+        quantity: result.movement.quantity,
+        type: 'out',
+      },
       productId,
-      managerId: managerProfileId,
+      triggeredBy: managerProfileId,
     });
+
+    //  Correction: utiliser triggeredBy au lieu de managerId
     this.appEvents.emitStock({
       type: 'stock:update',
       productId,
       newStock: result.product.stockQuantity,
-      managerId: managerProfileId,
+      oldStock: result.movement.oldStock,
+      triggeredBy: managerProfileId,
     });
 
     if (result.product.isOutOfStock) {
+      //  Correction: utiliser triggeredBy au lieu de managerId
       this.appEvents.emitStock({
         type: 'stock:outage',
         productId,
-        managerId: managerProfileId,
+        triggeredBy: managerProfileId,
       });
     }
 
@@ -484,7 +517,10 @@ export class StockService {
     }
 
     // Si managerProfileId est fourni, vérifier l'ownership
-    if (managerProfileId && alert.product.managerProfileId !== managerProfileId) {
+    if (
+      managerProfileId &&
+      alert.product.managerProfileId !== managerProfileId
+    ) {
       throw new BadRequestException(
         "Vous n'êtes pas autorisé à résoudre cette alerte",
       );
@@ -734,10 +770,15 @@ export class StockService {
     );
   }
 
-  async updateAlertConfig(managerProfileId: string | undefined, dto: StockAlertConfigDto) {
+  async updateAlertConfig(
+    managerProfileId: string | undefined,
+    dto: StockAlertConfigDto,
+  ) {
     // MANAGER only
     if (!managerProfileId) {
-      throw new BadRequestException('Seuls les managers peuvent modifier la configuration');
+      throw new BadRequestException(
+        'Seuls les managers peuvent modifier la configuration',
+      );
     }
 
     return this.prisma.stockAlertConfig.upsert({
@@ -764,8 +805,10 @@ export class StockService {
     totalStockValue: number;
     unresolvedAlerts: number;
   }> {
-    const config = managerProfileId 
-      ? await this.prisma.stockAlertConfig.findUnique({ where: { managerProfileId } })
+    const config = managerProfileId
+      ? await this.prisma.stockAlertConfig.findUnique({
+          where: { managerProfileId },
+        })
       : null;
     const threshold = config?.defaultThreshold ?? DEFAULT_ALERT_THRESHOLD;
 
@@ -780,7 +823,9 @@ export class StockService {
     const [totalProducts, outOfStock, lowStock, products, unresolvedAlerts] =
       await Promise.all([
         this.prisma.product.count({ where: productWhere }),
-        this.prisma.product.count({ where: { ...productWhere, isOutOfStock: true } }),
+        this.prisma.product.count({
+          where: { ...productWhere, isOutOfStock: true },
+        }),
         this.prisma.product.count({
           where: {
             ...productWhere,
@@ -882,7 +927,23 @@ export class StockService {
 
     for (const [managerId, alerts] of alertsByManager.entries()) {
       for (const alert of alerts) {
-        this.appEvents.emitStock({ type: 'stock:alert', alert, managerId });
+        //  Utiliser le type StockAlertEventData
+        const alertEventData: StockAlertEventData = {
+          id: alert.id,
+          productId: alert.productId,
+          productName: alert.productName,
+          currentStock: alert.currentStock,
+          threshold: alert.threshold,
+          message: alert.message,
+          createdAt: alert.createdAt,
+          isResolved: false,
+        };
+
+        this.appEvents.emitStock({
+          type: 'stock:alert',
+          alert: alertEventData,
+          triggeredBy: managerId,
+        });
       }
     }
   }
@@ -965,6 +1026,7 @@ export class StockService {
         reference?: string | null;
         threshold: number;
         currentStock: number;
+        message: string;
         createdAt: Date;
       }>
     >
@@ -993,6 +1055,7 @@ export class StockService {
         reference?: string | null;
         threshold: number;
         currentStock: number;
+        message: string;
         createdAt: Date;
       }>
     >();
@@ -1007,6 +1070,7 @@ export class StockService {
         reference: alert.product.reference,
         threshold: alert.threshold,
         currentStock: alert.currentStock,
+        message: alert.message,
         createdAt: alert.createdAt,
       });
     }
@@ -1033,6 +1097,7 @@ export class StockService {
     });
     if (existing) return existing;
 
+    //  Créer l'alerte
     const alert = await tx.stockAlert.create({
       data: {
         productId,
@@ -1042,7 +1107,23 @@ export class StockService {
       },
     });
 
-    this.appEvents.emitStock({ type: 'stock:alert', alert, managerId });
+    //  Pour l'événement, utiliser StockAlertEventData
+    const alertEventData: StockAlertEventData = {
+      id: alert.id,
+      productId: alert.productId,
+      productName: productName,
+      currentStock: alert.currentStock,
+      threshold: alert.threshold,
+      message: alert.message,
+      createdAt: alert.createdAt,
+      isResolved: alert.isResolved,
+    };
+
+    this.appEvents.emitStock({
+      type: 'stock:alert',
+      alert: alertEventData,
+      triggeredBy: managerId,
+    });
 
     return alert;
   }

@@ -1,7 +1,5 @@
+// services/product.service.ts (Corrigé)
 // ============================================================================
-// SERVICE - PRODUCTS
-// ============================================================================
-// services/product.service.ts
 
 import { apiClient } from '@/lib/api-client';
 import type {
@@ -30,8 +28,6 @@ class ProductService {
     }
     return ProductService.instance;
   }
-
-  // ==================== MÉTHODE PRIVÉE POUR UPLOAD ====================
 
   private async uploadFile<T>(
     url: string,
@@ -68,29 +64,17 @@ class ProductService {
 
   // ==================== PUBLIC ROUTES ====================
 
-  // services/product.service.ts
-
-async getAllProducts(params: ProductQueryParams = {}): Promise<ProductListResponse> {
-  const queryParams: Record<string, unknown> = {};
-  Object.entries(params).forEach(([key, value]) => {
-    if (value !== undefined && value !== null) {
-      queryParams[key] = value;
-    }
-  });
-  
-  const response = await apiClient.get<ProductListResponse>('/products', { params: queryParams });
-  
-  const responseData = response.data as any;
-  if (responseData && 'data' in responseData && 'meta' in responseData) {
-    return responseData;
+  async getAllProducts(params: ProductQueryParams = {}): Promise<ProductListResponse> {
+    const queryParams: Record<string, unknown> = {};
+    Object.entries(params).forEach(([key, value]) => {
+      if (value !== undefined && value !== null) {
+        queryParams[key] = value;
+      }
+    });
+    
+    const response = await apiClient.get<ProductListResponse>('/products', { params: queryParams });
+    return response.data;
   }
-  
-  if (responseData && 'data' in responseData && responseData.data && 'meta' in responseData.data) {
-    return responseData.data;
-  }
-  
-  return response.data as ProductListResponse;
-}
 
   async getProductById(id: string): Promise<Product> {
     const response = await apiClient.get<Product>(`/products/${id}`);
@@ -98,9 +82,8 @@ async getAllProducts(params: ProductQueryParams = {}): Promise<ProductListRespon
   }
 
   async getProductDetails(id: string, sessionId?: string): Promise<ProductDetail> {
-    // Pour les détails avec sessionId, on utilise fetch directement
     if (sessionId) {
-      const baseURL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:10000/api/v2';
+      const baseURL = process.env.NEXT_PUBLIC_API_URL;
       const response = await fetch(`${baseURL}/products/${id}/details`, {
         method: 'GET',
         headers: {
@@ -127,8 +110,7 @@ async getAllProducts(params: ProductQueryParams = {}): Promise<ProductListRespon
   }
 
   async recordProductView(id: string, sessionId: string): Promise<void> {
-    // Utilisation de fetch directement pour le header x-session-id
-    const baseURL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:10000/api/v2';
+    const baseURL = process.env.NEXT_PUBLIC_API_URL;
     await fetch(`${baseURL}/products/${id}/view`, {
       method: 'POST',
       headers: {
@@ -217,7 +199,7 @@ async getAllProducts(params: ProductQueryParams = {}): Promise<ProductListRespon
     altText?: string
   ): Promise<ProductImage> {
     const additionalData: Record<string, string> = {};
-    if (isPrimary) additionalData.isPrimary = 'true';
+    if (isPrimary !== undefined) additionalData.isPrimary = String(isPrimary);
     if (altText) additionalData.altText = altText;
     
     return this.uploadFile<ProductImage>(`/products/${productId}/images`, file, additionalData);

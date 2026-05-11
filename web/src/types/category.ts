@@ -1,8 +1,6 @@
-  
 // ============================================================================
-// TYPES - CATEGORIES
+// TYPES - CATEGORIES (Corrigé)
 // ============================================================================
-// types/category.ts
 
 export interface Category {
   id: string;
@@ -21,7 +19,7 @@ export interface Category {
 export interface CreateCategoryData {
   name: string;
   slug?: string;
-  parentId?: string;
+  parentId?: string;      // ✅ optionnel, pas nullable dans CreateCategoryDto
   isActive?: boolean;
   sortOrder?: number;
 }
@@ -29,7 +27,7 @@ export interface CreateCategoryData {
 export interface UpdateCategoryData {
   name?: string;
   slug?: string;
-  parentId?: string | null;
+  parentId?: string | null;  // ✅ nullable: true dans UpdateCategoryDto
   isActive?: boolean;
   sortOrder?: number;
 }

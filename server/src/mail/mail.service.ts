@@ -23,7 +23,6 @@ import {
   OrderConfirmationTemplateData,
   orderStatusTemplate,
   OrderStatusTemplateData,
-  InvoiceTemplateData,
 } from '@/common/templates/orders';
 import { adminAlertSimpleTemplate } from '@/common/templates/admin';
 import { failedJobsSimpleTemplate } from '@/common/templates/admin';

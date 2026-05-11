@@ -7,9 +7,10 @@ import { Suspense, useEffect, useState } from 'react';
 import { AuthRedirectGuard } from '@/components/auth/AuthRedirectGuard';
 import { ManagerSidebar } from '@/components/shared/managers/manager-sidebar';
 import { cn } from '@/lib/utils';
-import { useWsStore } from '@/websocket';
 import { useAuthStore } from '@/stores/auth.store';
 import { ManagerLoader } from '@/components/shared/managers/manager-loader';
+import WebSocketStatus from '@/components/websocket/WebSocketStatus';
+import { useWsStore } from '@/stores/ws.store';
 
 export default function ManagersLayout({
   children,
@@ -18,7 +19,7 @@ export default function ManagersLayout({
 }) {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [isMounted, setIsMounted] = useState(false);
-  const { connectNamespace, initialized } = useWsStore();
+  const { initialized } = useWsStore();
   const accessToken = useAuthStore((s) => s.accessToken);
 
   useEffect(() => {
@@ -27,21 +28,20 @@ export default function ManagersLayout({
 
   useEffect(() => {
     if (!initialized || !accessToken) return;
-
-    connectNamespace('companies', accessToken);
-    connectNamespace('stock', accessToken);
-    connectNamespace('reviews', accessToken);
-    connectNamespace('analytics', accessToken);
-    connectNamespace('categories', accessToken);
-    connectNamespace('products', accessToken);
-    connectNamespace('users', accessToken);
-    connectNamespace('orders', accessToken);
-    // 'contacts' is ADMIN-only — not connected here
-  }, [initialized, accessToken, connectNamespace]);
+    
+    if (process.env.NODE_ENV === 'development') {
+      console.log('[Manager Layout] WebSocket initialized, accessToken present');
+    }
+  }, [initialized, accessToken]);
 
   return (
     <AuthRedirectGuard allowedRoles={['MANAGER']}>
       <div className='relative min-h-screen w-full'>
+        <div className="fixed top-4 right-4 z-50">
+                       <WebSocketStatus compact />
+         
+        </div>
+        
         <ManagerSidebar
           collapsed={sidebarCollapsed}
           onToggle={() => setSidebarCollapsed(!sidebarCollapsed)}

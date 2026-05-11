@@ -59,7 +59,7 @@ export default function ProductPage({ params }: ProductPageProps) {
   const [reviewTitle, setReviewTitle] = useState('');
   const [reviewComment, setReviewComment] = useState('');
 
-  // Favoris - stockage local simple
+  // Favoris - stockage local simple (gardé pour l'affichage local)
   const [favorites, setFavorites] = useState<string[]>([]);
 
   useEffect(() => {
@@ -75,11 +75,6 @@ export default function ProductPage({ params }: ProductPageProps) {
       : [...favorites, productId];
     setFavorites(newFavorites);
     localStorage.setItem('favorites', JSON.stringify(newFavorites));
-  };
-
-  // Fonction wrapper pour ProductGrid (prend un objet Product)
-  const handleToggleFavorite = (product: Product) => {
-    toggleFavorite(product.id);
   };
 
   // Vérifier si l'utilisateur a déjà donné son avis
@@ -542,11 +537,11 @@ export default function ProductPage({ params }: ProductPageProps) {
             <h2 className='text-lg font-semibold text-gray-900 mb-6'>
               Produits similaires
             </h2>
+            {/* ✅ CORRECTION: Supprimer favoriteIds et onToggleFavorite */}
+            {/* ProductGrid utilise maintenant son propre hook useFavorites */}
             <ProductGrid
               products={relatedProducts}
               columns={4}
-              favoriteIds={favorites}
-              onToggleFavorite={handleToggleFavorite}
             />
           </div>
         )}

@@ -1,7 +1,5 @@
+// services/review.service.ts (Corrigé)
 // ============================================================================
-// SERVICE - REVIEWS
-// ============================================================================
-// services/review.service.ts
 
 import { apiClient } from '@/lib/api-client';
 import type {
@@ -26,17 +24,44 @@ class ReviewService {
     return ReviewService.instance;
   }
 
+  private generateUUID(): string {
+    if (typeof crypto !== 'undefined' && crypto.randomUUID) {
+      return crypto.randomUUID();
+    }
+    return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+      const r = (Math.random() * 16) | 0;
+      const v = c === 'x' ? r : (r & 0x3) | 0x8;
+      return v.toString(16);
+    });
+  }
+
   // ==================== CREATE ====================
 
   async createReview(data: CreateReviewData): Promise<Review> {
-    const response = await apiClient.post<Review>('/reviews', data);
-    return response.data;
+    const idempotencyKey = this.generateUUID();
+    // ✅ Utiliser fetch directement pour les headers personnalisés
+    const baseURL = process.env.NEXT_PUBLIC_API_URL;
+    const response = await fetch(`${baseURL}/reviews`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'idempotency-key': idempotencyKey,
+      },
+      credentials: 'include',
+      body: JSON.stringify(data),
+    });
+
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}));
+      throw new Error(error.message || `HTTP ${response.status}`);
+    }
+
+    return response.json();
   }
 
   // ==================== READ ====================
 
   async getReviews(params?: ReviewQueryParams): Promise<ReviewListResponse> {
-    // Convertir ReviewQueryParams en Record<string, unknown> pour apiClient
     const queryParams: Record<string, unknown> = {};
     if (params) {
       Object.entries(params).forEach(([key, value]) => {
@@ -51,7 +76,6 @@ class ReviewService {
   }
 
   async getMyReviews(params?: Omit<ReviewQueryParams, 'userId'>): Promise<ReviewListResponse> {
-    // Convertir les paramètres en Record<string, unknown> pour apiClient
     const queryParams: Record<string, unknown> = {};
     if (params) {
       Object.entries(params).forEach(([key, value]) => {
@@ -66,7 +90,6 @@ class ReviewService {
   }
 
   async getProductReviews(productId: string, params?: Omit<ReviewQueryParams, 'productId'>): Promise<ReviewListResponse> {
-    // Convertir les paramètres en Record<string, unknown> pour apiClient
     const queryParams: Record<string, unknown> = {};
     if (params) {
       Object.entries(params).forEach(([key, value]) => {
@@ -81,7 +104,6 @@ class ReviewService {
   }
 
   async getProductReviewsForManager(productId: string, params?: ReviewQueryParams): Promise<ReviewListResponse> {
-    // Convertir ReviewQueryParams en Record<string, unknown> pour apiClient
     const queryParams: Record<string, unknown> = {};
     if (params) {
       Object.entries(params).forEach(([key, value]) => {
@@ -118,8 +140,25 @@ class ReviewService {
   }
 
   async moderateReview(id: string, data: ModerateReviewData): Promise<Review> {
-    const response = await apiClient.patch<Review>(`/reviews/${id}/moderate`, data);
-    return response.data;
+    const idempotencyKey = this.generateUUID();
+    // ✅ Utiliser fetch directement pour les headers personnalisés
+    const baseURL = process.env.NEXT_PUBLIC_API_URL;
+    const response = await fetch(`${baseURL}/reviews/${id}/moderate`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        'idempotency-key': idempotencyKey,
+      },
+      credentials: 'include',
+      body: JSON.stringify(data),
+    });
+
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}));
+      throw new Error(error.message || `HTTP ${response.status}`);
+    }
+
+    return response.json();
   }
 
   // ==================== DELETE ====================

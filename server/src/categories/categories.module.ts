@@ -1,23 +1,10 @@
-// ============================================================================
-// CATEGORIES MODULE - Configuration centrale du module catégories
-// ============================================================================
-// Ordre d'export: Repository -> Service -> Gateway -> Controller
-// ============================================================================
-
+// categories.module.ts
 import { Module } from '@nestjs/common';
 import { JwtModule } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
-
-// Modules externes
 import { PrismaModule } from '@/database/prisma.module';
-
-// Controllers
 import { CategoriesController } from './categories.controller';
-
-// Gateway
 import { CategoriesGateway } from './categories.gateway';
-
-// Services (ordre: repository -> service principal)
 import { CategoriesRepository } from './categories.repository';
 import { CategoriesService } from './categories.service';
 

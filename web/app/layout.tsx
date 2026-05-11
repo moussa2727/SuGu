@@ -1,17 +1,14 @@
 // app/layout.tsx
 import { ReactNode } from 'react';
-import { WsProvider } from '@/websocket';
+import { Metadata } from 'next';
 import { AuthProvider } from '@/providers/AuthProvider';
-import './globals.css';
 import { CartProvider } from '@/providers/CartProvider';
+import './globals.css';
+import { WsProvider } from '@/providers/ws.provider';
 
-interface RootLayoutProps {
-  children: ReactNode;
-}
-
-export const metadata = {
-  title: 'SuGu',
-  description: 'Marketplace en ligne',
+export const metadata: Metadata = {
+  title: 'SuGu - Marketplace en ligne',
+  description: 'Découvrez notre marketplace avec des milliers de produits',
   robots: {
     index: true,
     follow: true,
@@ -25,7 +22,7 @@ export const metadata = {
   },
 };
 
-export default function RootLayout({ children }: RootLayoutProps) {
+export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang='fr'>
       <body>

@@ -147,7 +147,7 @@ export class ReviewsController {
 
   // ── PATCH /reviews/:id/moderate ───────────────────────────────────────────────
 
- @UseGuards(JwtAuthGuard, RolesGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('ADMIN')
   @Patch(':id/moderate')
   @ApiHeader({ name: 'idempotency-key', required: true })

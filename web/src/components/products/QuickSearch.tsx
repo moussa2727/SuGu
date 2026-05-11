@@ -5,10 +5,10 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { Search, X, Loader2 } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { useDebounce } from '@/hooks/useDebounce';
+import { useProduct } from '@/hooks/useProduct';
 import { parseSearchQuery } from '@/lib/search-utils';
 import { cn } from '@/lib/utils';
-import { productService } from '@/services/product.service';
-import { Product } from '@/types/product';  // ✅ Utiliser Product au lieu de ProductResponse
+import type { Product } from '@/types/product';
 
 interface QuickSearchProps {
   className?: string;
@@ -27,14 +27,23 @@ export function QuickSearch({
   const searchParams = useSearchParams();
   const containerRef = useRef<HTMLDivElement>(null);
 
-  const initialQuery =
-    searchParams.get('q') || searchParams.get('search') || '';
-  const [query, setQuery] = useState(initialQuery);
+  // ✅ Utilisation du hook useProduct
+  const { fetchProducts, products, isLoading: productLoading } = useProduct();
+  
+  const [query, setQuery] = useState('');
   const [results, setResults] = useState<Product[]>([]);
   const [isOpen, setIsOpen] = useState(false);
-  const [isLoading, setIsLoading] = useState(false);
+  const [isSearching, setIsSearching] = useState(false);
 
   const debouncedQuery = useDebounce(query, delay);
+
+  // Charger la query initiale depuis l'URL
+  useEffect(() => {
+    const initialQuery = searchParams.get('q') || searchParams.get('search') || '';
+    if (initialQuery) {
+      setQuery(initialQuery);
+    }
+  }, [searchParams]);
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
@@ -49,13 +58,14 @@ export function QuickSearch({
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
+  // ✅ Recherche via le store
   const searchProducts = useCallback(async (searchQuery: string) => {
     if (!searchQuery.trim()) {
       setResults([]);
       return;
     }
 
-    setIsLoading(true);
+    setIsSearching(true);
     try {
       const parsed = parseSearchQuery(searchQuery);
 
@@ -77,17 +87,25 @@ export function QuickSearch({
         params.reference = parsed.reference;
       }
 
-      const response = await productService.getAllProducts(params);
+      // ✅ Utilisation du store au lieu du service direct
+      await fetchProducts(params);
       
-      // ✅ Extraire les données correctement
-      const productsData = response.data || [];
-      setResults(productsData);
+      // Les produits sont maintenant dans le store
+      // Nous devons les récupérer via le store ou via le résultat de fetchProducts
+      setResults(products);
     } catch {
       setResults([]);
     } finally {
-      setIsLoading(false);
+      setIsSearching(false);
     }
-  }, []);
+  }, [fetchProducts, products]);
+
+  // Mettre à jour les résultats quand products change
+  useEffect(() => {
+    if (!productLoading && products.length > 0) {
+      setResults(products);
+    }
+  }, [products, productLoading]);
 
   useEffect(() => {
     searchProducts(debouncedQuery);
@@ -132,6 +150,8 @@ export function QuickSearch({
     });
     setIsOpen(false);
   };
+
+  const isLoading = isSearching || productLoading;
 
   return (
     <div ref={containerRef} className={cn('relative w-full', className)}>

@@ -1,4 +1,5 @@
-// services/stock.service.ts
+// services/stock.service.ts (Corrigé)
+// ============================================================================
 
 import { apiClient } from '@/lib/api-client';
 import type {

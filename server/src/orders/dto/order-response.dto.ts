@@ -90,6 +90,12 @@ export class OrderResponseDto {
   @ApiPropertyOptional({ example: 'En préparation' })
   deliveryStatus?: string;
 
+  @ApiPropertyOptional({
+    example: 'uuid',
+    description: 'ID du manager (vendeur) principal de la commande',
+  })
+  managerProfileId?: string;
+
   @ApiProperty({ type: [OrderItemResponseDto] })
   items!: OrderItemResponseDto[];
 

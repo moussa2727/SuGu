@@ -3,102 +3,121 @@ import {
   WebSocketGateway,
   SubscribeMessage,
   MessageBody,
-  OnGatewayInit,
   ConnectedSocket,
-  OnGatewayConnection,
-  OnGatewayDisconnect,
-  WebSocketServer,
 } from '@nestjs/websockets';
-import { UseGuards, Logger, UnauthorizedException } from '@nestjs/common';
-import { Server, Socket } from 'socket.io';
+import { UseGuards } from '@nestjs/common';
 import { ContactsService } from './contacts.service';
+import { RespondContactDto } from './dto';
+import { UserRole } from '@prisma/client';
+import {
+  AppEventsService,
+  ContactsRealtimeEvent,
+} from '@/common/events/app-events.service';
+import * as baseGateway from '@/common/events/base.gateway';
 import { WsJwtGuard } from '@/common/guards/ws-jwt.guard';
 import { RolesGuard } from '@/common/guards/roles.guard';
 import { Roles } from '@/common/decorators/roles.decorator';
-import { UserRole } from '@prisma/client';
-import { Subscription } from 'rxjs';
-import { AppEventsService } from '@/common/events/app-events.service';
 
 @WebSocketGateway({
   namespace: '/contacts',
-  cors: { origin: process.env['FRONTEND_URL'] },
+  cors: { origin: process.env['FRONTEND_URL'], credentials: true },
+  transports: ['websocket', 'polling'],
 })
 @UseGuards(WsJwtGuard, RolesGuard)
-export class ContactsGateway
-  // Fix: OnGatewayInit was missing from implements — NestJS detected afterInit
-  // by name, but the contract was not enforced and the omission was misleading.
-  implements OnGatewayInit, OnGatewayConnection, OnGatewayDisconnect
-{
-  private readonly logger = new Logger(ContactsGateway.name);
-  private realtimeSub?: Subscription;
-
-  @WebSocketServer() server!: Server;
-
+export class ContactsGateway extends baseGateway.BaseGateway {
   constructor(
     private readonly contactsService: ContactsService,
-    private readonly appEvents: AppEventsService,
-  ) {}
-
-  afterInit(_server: Server) {
-    this.logger.log('Contacts WebSocket Gateway initialisé');
-
-    this.realtimeSub?.unsubscribe();
-    this.realtimeSub = this.appEvents.contacts$.subscribe((evt) => {
-      switch (evt.type) {
-        case 'contact:created':
-          this.emitContactCreated(evt.contact, evt.unreadCount);
-          break;
-        case 'contact:responded':
-          this.emitContactResponded(evt.contactId, evt.contact, evt.repliedToEmail);
-          break;
-        case 'contact:read':
-          this.emitContactRead(evt.contactId, evt.unreadCount);
-          break;
-        case 'contacts:all_read':
-          this.emitContactsAllRead(evt.count);
-          break;
-        case 'contact:deleted':
-          this.emitContactDeleted(evt.contactId, evt.permanent, evt.unreadCount);
-          break;
-        case 'contacts:statistics_updated':
-          this.emitStatisticsUpdated(evt.statistics);
-          break;
-      }
-    });
+    appEvents: AppEventsService,
+  ) {
+    super({ namespace: '/contacts', verboseLogging: false }, appEvents);
   }
 
-  handleConnection(client: Socket) {
-    this.logger.log(`Client connecté: ${client.id}`);
-  }
+  // ── AppEvents handler ──────────────────────────────────────────────────────
 
-  handleDisconnect(client: Socket) {
-    this.logger.log(`Client déconnecté: ${client.id}`);
-  }
+  protected override onContactEvent(evt: ContactsRealtimeEvent): void {
+    switch (evt.type) {
+      case 'contact:created':
+        this.emitToAdmins('contact:created', {
+          contact: evt.contact,
+          unreadCount: evt.unreadCount,
+        });
+        break;
 
-  // Fix: cleanup subscription on shutdown to avoid memory leaks
-  beforeApplicationShutdown(): void {
-    this.realtimeSub?.unsubscribe();
-  }
+      case 'contact:responded':
+        this.emitToAdmins('contact:responded', {
+          contactId: evt.contactId,
+          contact: evt.contact,
+          repliedToEmail: evt.repliedToEmail,
+        });
+        break;
 
-  private getUserFromSocket(client: Socket): {
-    id: string;
-    email: string;
-    role: UserRole;
-  } {
-    const user = (client as unknown as { user: { id: string; email: string; role: UserRole } }).user;
-    if (!user) {
-      throw new UnauthorizedException('Utilisateur non authentifié');
+      case 'contact:read':
+        this.emitToAdmins('contact:read', {
+          contactId: evt.contactId,
+          unreadCount: evt.unreadCount,
+        });
+        break;
+
+      case 'contacts:all_read':
+        this.emitToAdmins('contacts:all_read', {
+          count: evt.count,
+        });
+        break;
+
+      case 'contact:deleted':
+        this.emitToAdmins('contact:deleted', {
+          contactId: evt.contactId,
+          permanent: evt.permanent,
+          unreadCount: evt.unreadCount,
+        });
+        break;
+
+      case 'contacts:statistics_updated':
+        this.emitToAdmins('statistics:updated', {
+          statistics: evt.statistics,
+        });
+        break;
     }
-    return user;
   }
 
-  // ==================== MESSAGE HANDLERS ====================
+  // ── Room assignment override ───────────────────────────────────────────────
+
+  protected override async joinUserRooms(
+    socket: baseGateway.AuthenticatedSocket,
+    user: baseGateway.AuthenticatedSocket['user'],
+  ): Promise<void> {
+    await super.joinUserRooms(socket, user);
+
+    // Les admins rejoignent automatiquement la room contacts
+    if (user.role === UserRole.ADMIN) {
+      await socket.join('contacts-live');
+    }
+  }
+
+  // ── sendInitialData ────────────────────────────────────────────────────────
+
+  protected override async sendInitialData(
+    socket: baseGateway.AuthenticatedSocket,
+    user: baseGateway.AuthenticatedSocket['user'] | null,
+  ): Promise<void> {
+    if (user?.role === UserRole.ADMIN) {
+      const [unreadCount, statistics] = await Promise.all([
+        this.contactsService.getUnreadCount(),
+        this.contactsService.getStatistics(user.id),
+      ]);
+
+      socket.emit('unread-count-update', unreadCount);
+      socket.emit('statistics:updated', { statistics, timestamp: new Date() });
+    }
+  }
+
+  // ── Message handlers ───────────────────────────────────────────────────────
 
   @SubscribeMessage('get-unread-count')
   @Roles(UserRole.ADMIN)
-  async handleGetUnreadCount(@ConnectedSocket() client: Socket) {
-    // Fix: getUserFromSocket result was assigned but never used — removed unused variable
-    this.getUserFromSocket(client);
+  async handleGetUnreadCount(
+    @ConnectedSocket() client: baseGateway.AuthenticatedSocket,
+  ) {
     const result = await this.contactsService.getUnreadCount();
     client.emit('unread-count-update', result);
     return result;
@@ -106,104 +125,126 @@ export class ContactsGateway
 
   @SubscribeMessage('get-statistics')
   @Roles(UserRole.ADMIN)
-  async handleGetStatistics(@ConnectedSocket() client: Socket) {
-    // Fix: same — result was assigned to `user` but never used
-    this.getUserFromSocket(client);
-    return this.contactsService.getStatistics();
+  async handleGetStatistics(
+    @ConnectedSocket() client: baseGateway.AuthenticatedSocket,
+  ) {
+    const user = this.getRequiredUser(client);
+    return this.contactsService.getStatistics(user.id);
   }
 
   @SubscribeMessage('subscribe-contacts')
   @Roles(UserRole.ADMIN)
-  async handleSubscribe(@ConnectedSocket() client: Socket) {
-    const user = this.getUserFromSocket(client);
-    client.join('admins');
-    client.join('contacts-live');
-    client.emit('subscribed', { channel: 'contacts-live', timestamp: new Date() });
+  async handleSubscribe(
+    @ConnectedSocket() client: baseGateway.AuthenticatedSocket,
+  ) {
+    const user = this.getRequiredUser(client);
+    await client.join('contacts-live');
+    client.emit('subscribed', {
+      channel: 'contacts-live',
+      timestamp: new Date(),
+    });
     this.logger.log(`Admin ${user.email} subscribed to contacts-live`);
     return { success: true };
   }
 
   @SubscribeMessage('unsubscribe-contacts')
   @Roles(UserRole.ADMIN)
-  async handleUnsubscribe(@ConnectedSocket() client: Socket) {
-    client.leave('contacts-live');
-    client.emit('unsubscribed', { channel: 'contacts-live', timestamp: new Date() });
+  async handleUnsubscribe(
+    @ConnectedSocket() client: baseGateway.AuthenticatedSocket,
+  ) {
+    await client.leave('contacts-live');
+    client.emit('unsubscribed', {
+      channel: 'contacts-live',
+      timestamp: new Date(),
+    });
     return { success: true };
   }
 
+  @SubscribeMessage('respond-contact')
+  @Roles(UserRole.ADMIN)
+  async handleRespondContact(
+    @MessageBody() data: { id: string; dto: RespondContactDto },
+    @ConnectedSocket() client: baseGateway.AuthenticatedSocket,
+  ): Promise<{ success: boolean; contact?: any; error?: string }> {
+    try {
+      const user = this.getRequiredUser(client);
+      const contact = await this.contactsService.respond(
+        data.id,
+        data.dto,
+        user.id,
+      );
+      return { success: true, contact };
+    } catch (error) {
+      const errorMessage =
+        error instanceof Error ? error.message : String(error);
+      client.emit('error', { message: errorMessage });
+      return { success: false, error: errorMessage };
+    }
+  }
+
+  @SubscribeMessage('mark-read')
+  @Roles(UserRole.ADMIN)
+  async handleMarkRead(
+    @MessageBody() data: { id: string; isRead: boolean },
+    @ConnectedSocket() client: baseGateway.AuthenticatedSocket,
+  ): Promise<{ success: boolean; contact?: any; error?: string }> {
+    try {
+      const user = this.getRequiredUser(client);
+      const contact = await this.contactsService.markAsRead(
+        data.id,
+        data.isRead,
+        user.id,
+      );
+      return { success: true, contact };
+    } catch (error) {
+      const errorMessage =
+        error instanceof Error ? error.message : String(error);
+      client.emit('error', { message: errorMessage });
+      return { success: false, error: errorMessage };
+    }
+  }
+
+  @SubscribeMessage('mark-all-read')
+  @Roles(UserRole.ADMIN)
+  async handleMarkAllRead(
+    @ConnectedSocket() client: baseGateway.AuthenticatedSocket,
+  ): Promise<{ success: boolean; count?: number; error?: string }> {
+    try {
+      const user = this.getRequiredUser(client);
+      const result = await this.contactsService.markAllAsRead(user.id);
+      return { success: true, count: result.count };
+    } catch (error) {
+      const errorMessage =
+        error instanceof Error ? error.message : String(error);
+      client.emit('error', { message: errorMessage });
+      return { success: false, error: errorMessage };
+    }
+  }
+
+  @SubscribeMessage('delete-contact')
+  @Roles(UserRole.ADMIN)
+  async handleDeleteContact(
+    @MessageBody() data: { id: string; permanent?: boolean },
+    @ConnectedSocket() client: baseGateway.AuthenticatedSocket,
+  ): Promise<{ success: boolean; error?: string }> {
+    try {
+      const user = this.getRequiredUser(client);
+      await this.contactsService.remove(
+        data.id,
+        user.id,
+        data.permanent || false,
+      );
+      return { success: true };
+    } catch (error) {
+      const errorMessage =
+        error instanceof Error ? error.message : String(error);
+      client.emit('error', { message: errorMessage });
+      return { success: false, error: errorMessage };
+    }
+  }
+
   @SubscribeMessage('ping')
-  handlePing(@ConnectedSocket() client: Socket): void {
+  handlePing(@ConnectedSocket() client: baseGateway.AuthenticatedSocket): void {
     client.emit('pong', { timestamp: new Date() });
-  }
-
-  // ==================== EMIT HELPERS ====================
-
-  private emitContactCreated(contact: unknown, unreadCount: number): void {
-    if (!this.server) return;
-    this.server.to('admins').to('contacts-live').emit('contact:created', {
-      contact,
-      unreadCount,
-      timestamp: new Date(),
-    });
-    this.logger.log(`WebSocket émis: contact:created`);
-  }
-
-  private emitContactResponded(contactId: string, contact: unknown, repliedToEmail: string): void {
-    if (!this.server) return;
-    this.server.to('admins').to('contacts-live').emit('contact:responded', {
-      contactId,
-      contact,
-      repliedToEmail,
-      timestamp: new Date(),
-    });
-    this.logger.log(`WebSocket émis: contact:responded pour ${contactId}`);
-  }
-
-  private emitContactRead(contactId: string, unreadCount: number): void {
-    if (!this.server) return;
-    this.server.to('admins').to('contacts-live').emit('contact:read', {
-      contactId,
-      unreadCount,
-      timestamp: new Date(),
-    });
-    this.logger.log(`WebSocket émis: contact:read pour ${contactId}`);
-  }
-
-  private emitContactsAllRead(count: number): void {
-    if (!this.server) return;
-    this.server.to('admins').to('contacts-live').emit('contacts:all_read', {
-      count,
-      timestamp: new Date(),
-    });
-    this.logger.log(`WebSocket émis: contacts:all_read (${count} messages)`);
-  }
-
-  private emitContactDeleted(contactId: string, permanent: boolean, unreadCount: number): void {
-    if (!this.server) return;
-    this.server.to('admins').to('contacts-live').emit('contact:deleted', {
-      contactId,
-      permanent,
-      unreadCount,
-      timestamp: new Date(),
-    });
-    this.logger.log(`WebSocket émis: contact:deleted pour ${contactId}`);
-  }
-
-  private emitStatisticsUpdated(statistics: {
-    total: number;
-    unread: number;
-    responded: number;
-    pending: number;
-    responseRate: number;
-    today: number;
-    thisWeek: number;
-    thisMonth: number;
-  }): void {
-    if (!this.server) return;
-    this.server.to('admins').to('contacts-live').emit('statistics:updated', {
-      statistics,
-      timestamp: new Date(),
-    });
-    this.logger.log(`WebSocket émis: statistics:updated`);
   }
 }

@@ -1,7 +1,5 @@
+// services/cart.service.ts (Corrigé)
 // ============================================================================
-// SERVICE - CART
-// ============================================================================
-// services/cart.service.ts
 
 import { apiClient } from '@/lib/api-client';
 import type {
@@ -22,12 +20,10 @@ class CartService {
     return CartService.instance;
   }
 
-  // Génère un UUID v4 valide
   private generateUUID(): string {
     if (typeof crypto !== 'undefined' && crypto.randomUUID) {
       return crypto.randomUUID();
     }
-    // Fallback pour les environnements sans crypto.randomUUID
     return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
       const r = (Math.random() * 16) | 0;
       const v = c === 'x' ? r : (r & 0x3) | 0x8;
@@ -35,7 +31,6 @@ class CartService {
     });
   }
 
-  // ==================== MÉTHODE PRIVÉE POUR HEADERS ====================
   private async requestWithHeaders<T>(
     method: string,
     url: string,
@@ -69,27 +64,9 @@ class CartService {
 
   // ==================== ROUTES ANONYMES ====================
 
-  // services/cart.service.ts
-
-private getOrCreateSessionId(sessionId?: string): string {
-  if (sessionId) return sessionId;
-  
-  if (typeof window !== 'undefined') {
-    const stored = localStorage.getItem('x-session-id');
-    if (stored) return stored;
-    
-    const newSessionId = crypto.randomUUID();
-    localStorage.setItem('x-session-id', newSessionId);
-    return newSessionId;
+  async getAnonymousCart(sessionId: string): Promise<CartResponse> {
+    return this.requestWithHeaders<CartResponse>('GET', '/cart/anonymous', sessionId);
   }
-  
-  throw new Error('Session ID requis - impossible de générer en SSR');
-}
-
-async getAnonymousCart(sessionId?: string): Promise<CartResponse> {
-  const finalSessionId = this.getOrCreateSessionId(sessionId);
-  return this.requestWithHeaders<CartResponse>('GET', '/cart/anonymous', finalSessionId);
-}
 
   async addToAnonymousCart(sessionId: string, data: AddToCartData): Promise<CartResponse> {
     return this.requestWithHeaders<CartResponse>('POST', '/cart/anonymous/add', sessionId, data);
@@ -152,7 +129,11 @@ async getAnonymousCart(sessionId?: string): Promise<CartResponse> {
     return response.data;
   }
 
-  // ✅ CORRECTION : Générer un UUID valide
+  async revalidateCart(): Promise<CartResponse> {
+    const response = await apiClient.post<CartResponse>('/cart/revalidate');
+    return response.data;
+  }
+
   async mergeCarts(sessionId: string): Promise<CartMergeResult> {
     const idempotencyKey = this.generateUUID();
     
@@ -166,11 +147,6 @@ async getAnonymousCart(sessionId?: string): Promise<CartResponse> {
         },
       }
     );
-    return response.data;
-  }
-
-  async revalidateCart(): Promise<CartResponse> {
-    const response = await apiClient.post<CartResponse>('/cart/revalidate');
     return response.data;
   }
 }

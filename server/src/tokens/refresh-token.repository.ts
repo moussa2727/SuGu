@@ -110,15 +110,17 @@ export class RefreshTokenRepository {
     return result.count;
   }
 
+
   /**
    * Rotation sécurisée dans une transaction atomique.
-   * rememberMe est hérité de l'ancien token — jamais réécrit depuis le client.
-   *
+   * 
+   *  CRITIQUE : Les garde-fous sont vérifiés AVANT toute modification
+   * pour éviter de perdre l'ancien token si la rotation est refusée.
+   * 
    * Deux garde-fous avant toute rotation :
-   *   1. MAX_REFRESH_TOKEN_ROTATION : nombre de rotations atteint → SESSION_MAX_AGE
-   *   2. SESSION_MAX_DURATION_MS    : durée de vie absolue depuis createdAt du token
-   *      original dépassée → SESSION_MAX_AGE
-   *      (une session remember_me de 14j renouvelée ne peut jamais dépasser 30j au total)
+   *   1. MAX_REFRESH_TOKEN_ROTATION : nombre de rotations atteint → SESSION_EXPIRED
+   *   2. SESSION_MAX_DURATION_MS    : durée de vie absolue depuis createdAt
+   *      dépassée → SESSION_EXPIRED
    */
   async rotateToken(
     oldTokenId: string,
@@ -126,6 +128,7 @@ export class RefreshTokenRepository {
     newExpiresAt: Date,
   ): Promise<RefreshToken> {
     return this.prisma.$transaction(async (tx) => {
+      // 1. Récupérer l'ancien token
       const oldToken = await tx.refreshToken.findUnique({
         where: { id: oldTokenId },
       });
@@ -134,7 +137,7 @@ export class RefreshTokenRepository {
         throw new UnauthorizedException('Token introuvable');
       }
 
-      // Garde 1 : limite du nombre de rotations
+      // 2.  GARDE-FOU 1 : Vérifier la limite de rotation AVANT toute modification
       if (oldToken.rotationCount >= AuthConstants.MAX_REFRESH_TOKEN_ROTATION) {
         await tx.refreshToken.update({
           where: { id: oldTokenId },
@@ -144,10 +147,12 @@ export class RefreshTokenRepository {
             revocationReason: RevocationReason.SESSION_EXPIRED,
           },
         });
-        throw new UnauthorizedException('Nombre maximum de rotations atteint');
+        throw new UnauthorizedException(
+          'Nombre maximum de rotations atteint, veuillez vous reconnecter'
+        );
       }
 
-      // Garde 2 : durée de vie absolue de la session depuis sa création
+      // 3.  GARDE-FOU 2 : Vérifier la durée de vie absolue AVANT toute modification
       const sessionAgeMs = Date.now() - oldToken.createdAt.getTime();
       if (sessionAgeMs >= AuthConstants.SESSION_MAX_DURATION_MS) {
         await tx.refreshToken.update({
@@ -159,18 +164,20 @@ export class RefreshTokenRepository {
           },
         });
         throw new UnauthorizedException(
-          'Durée maximale de session atteinte, veuillez vous reconnecter',
+          'Durée maximale de session atteinte, veuillez vous reconnecter'
         );
       }
 
-      // Rotation normale : pas de revocationReason sur l'ancien token
+      // 4.  Toutes les vérifications sont passées, on peut maintenant invalider l'ancien
       await tx.refreshToken.update({
         where: { id: oldTokenId },
         data: {
           isActive: false,
+          // Pas de revocationReason pour une rotation normale
         },
       });
 
+      // 5. Créer le nouveau token
       return tx.refreshToken.create({
         data: {
           userId: oldToken.userId,

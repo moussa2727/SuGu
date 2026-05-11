@@ -1,5 +1,5 @@
 // ============================================================================
-// PRODUCTS SERVICE
+// PRODUCTS SERVICE - Version corrigée
 // ============================================================================
 
 import {
@@ -33,7 +33,6 @@ import {
   ManagerProfile,
   PriceHistory,
   OrderStatus,
-  Product,
 } from '@prisma/client';
 import { RedisService } from '@/cache/redis.service';
 import { PrismaService } from '@/database/prisma.service';
@@ -99,15 +98,26 @@ export class ProductsService {
       where: {
         name: createProductDto.name,
         managerProfileId: managerProfile.id,
-        createdAt: { gte: new Date(Date.now() - 30 * 1000) }, // 30 secondes
+        createdAt: { gte: new Date(Date.now() - 30 * 1000) },
         isDeleted: false,
       },
       orderBy: { createdAt: 'desc' },
     });
 
+    // CORRECTION: NE PAS retourner recentProduct directement
+    // Utiliser mapToProductResponse avec cast
     if (recentProduct && recentProduct.price === createProductDto.price) {
-      this.logger.debug(`Returning existing recent product ${recentProduct.id}`);
-      return this.mapToProductResponse(recentProduct);
+      this.logger.debug(
+        `Returning existing recent product ${recentProduct.id}`,
+      );
+      // Convertir le produit Prisma en ProductWithRelations via le repository
+      const fullProduct = await this.productsRepository.findById(
+        recentProduct.id,
+        false,
+      );
+      if (fullProduct) {
+        return this.mapToProductResponse(fullProduct);
+      }
     }
 
     if (createProductDto.categoryId) {
@@ -119,7 +129,6 @@ export class ProductsService {
       }
     }
 
-    // [P11] Use shared slug utility — counter-based, no timestamp suffix
     const slug = createProductDto.slug
       ? createProductDto.slug
       : await generateUniqueSlug(createProductDto.name, (candidate) =>
@@ -174,7 +183,6 @@ export class ProductsService {
         : undefined,
     });
 
-    // [P7] Create initial IMPORT movement if caller specified initial stock > 0
     const requestedInitialStock = createProductDto.stockQuantity ?? 0;
     if (requestedInitialStock > 0) {
       await this.productsRepository.update(product.id, {
@@ -202,19 +210,27 @@ export class ProductsService {
 
     await this.updateManagerProductCounts(managerProfile.id);
     await this.redisService.del(`products:manager:${managerProfile.id}`);
-    await this.invalidateProductListCaches(); // [P8]
+    await this.invalidateProductListCaches();
+
+    // Récupérer le produit complet avec ses relations
+    const fullProduct = await this.productsRepository.findById(
+      product.id,
+      false,
+    );
+    const productResponse = this.mapToProductResponse(
+      fullProduct as unknown as ProductWithRelations,
+    );
 
     this.appEvents.emitProducts({
       type: 'product:created',
-      product: this.mapToProductResponse(product),
-      managerUserId: userId,
+      product: productResponse,
+      triggeredBy: userId,
     });
 
-    return this.mapToProductResponse(product);
+    return productResponse;
   }
 
   // ==================== MODIFICATION ====================
-
   async update(
     id: string,
     updateProductDto: UpdateProductDto,
@@ -273,6 +289,7 @@ export class ProductsService {
         productId: id,
         oldPrice: product.price,
         newPrice: updateProductDto.price,
+        triggeredBy: userId,
       });
 
       await this.cartService.propagatePriceChange(id);
@@ -317,8 +334,6 @@ export class ProductsService {
       }
     }
 
-    // [P6] Fix: discount=0 was treated as falsy, leaving stale discountPrice.
-    // Use explicit !== undefined && !== null check.
     let discountPrice = updateProductDto.discountPrice;
     if (updateProductDto.discount !== undefined) {
       const discountValue = updateProductDto.discount as unknown as
@@ -328,12 +343,11 @@ export class ProductsService {
         const newPrice = updateProductDto.price ?? product.price;
         discountPrice = newPrice * (1 - discountValue / 100);
       } else {
-        // discount explicitly set to null/0 — clear the promotional price
         discountPrice = null as unknown as undefined;
       }
     }
 
-    const updatedProduct = await this.productsRepository.update(id, {
+    await this.productsRepository.update(id, {
       name: updateProductDto.name,
       slug: updateProductDto.slug,
       reference: updateProductDto.reference,
@@ -360,19 +374,28 @@ export class ProductsService {
     });
 
     await this.redisService.del(`product:${id}`);
-    await this.redisService.del(`product:detail:${id}`); // [P4]
+    await this.redisService.del(`product:detail:${id}`);
     await this.redisService.delPattern(
       `products:manager:${managerProfile.id}*`,
     );
-    await this.invalidateProductListCaches(); // [P8]
+    await this.invalidateProductListCaches();
+
+    // Récupérer le produit mis à jour avec ses relations
+    const updatedFullProduct = await this.productsRepository.findById(
+      id,
+      false,
+    );
+    const updatedResponse = this.mapToProductResponse(
+      updatedFullProduct as unknown as ProductWithRelations,
+    );
 
     this.appEvents.emitProducts({
       type: 'product:updated',
-      product: this.mapToProductResponse(updatedProduct),
-      managerUserId: userId,
+      product: updatedResponse,
+      triggeredBy: userId,
     });
 
-    return this.mapToProductResponse(updatedProduct);
+    return updatedResponse;
   }
 
   // ==================== SOFT DELETE ====================
@@ -410,21 +433,21 @@ export class ProductsService {
     });
 
     await this.redisService.del(`product:${id}`);
-    await this.redisService.del(`product:detail:${id}`); // [P4]
+    await this.redisService.del(`product:detail:${id}`);
     await this.redisService.delPattern(
       `products:manager:${managerProfile.id}*`,
     );
-    await this.invalidateProductListCaches(); // [P8]
+    await this.invalidateProductListCaches();
 
+    // CORRECTION: utiliser triggeredBy au lieu de managerUserId
     this.appEvents.emitProducts({
       type: 'product:deleted',
       productId: id,
-      managerUserId: userId,
+      triggeredBy: userId,
     });
   }
 
   // ==================== DÉSACTIVATION ====================
-
   async toggleStatus(
     id: string,
     isActive: boolean,
@@ -444,6 +467,7 @@ export class ProductsService {
     }
 
     if (product.isActive === isActive) {
+      // CORRECTION: caster explicitement le retour
       return this.mapToProductResponse(product);
     }
 
@@ -472,20 +496,22 @@ export class ProductsService {
 
     await this.updateManagerProductCounts(product.managerProfileId);
     await this.redisService.del(`product:${id}`);
-    await this.redisService.del(`product:detail:${id}`); // [P4]
+    await this.redisService.del(`product:detail:${id}`);
     await this.redisService.delPattern(
       `products:manager:${product.managerProfileId}*`,
     );
-    await this.invalidateProductListCaches(); // [P8]
+    await this.invalidateProductListCaches();
+
+    const updatedResponse = this.mapToProductResponse(updatedProduct);
 
     this.appEvents.emitProducts({
       type: 'product:status_changed',
-      product: this.mapToProductResponse(updatedProduct),
-      managerUserId: product.managerProfileId,
+      product: updatedResponse,
+      triggeredBy: userId,
       newStatus: isActive,
     });
 
-    return this.mapToProductResponse(updatedProduct);
+    return updatedResponse;
   }
 
   // ==================== SUPPRESSION DÉFINITIVE ====================
@@ -499,8 +525,8 @@ export class ProductsService {
     await this.prisma.cartItem.deleteMany({ where: { productId: id } });
     await this.productsRepository.hardDelete(id);
     await this.redisService.del(`product:${id}`);
-    await this.redisService.del(`product:detail:${id}`); // [P4]
-    await this.invalidateProductListCaches(); // [P8]
+    await this.redisService.del(`product:detail:${id}`);
+    await this.invalidateProductListCaches();
 
     if (userId) {
       this.logger.log(
@@ -512,8 +538,6 @@ export class ProductsService {
   // ==================== VISIBILITÉ PUBLIQUE ====================
 
   async findAll(params: ProductFilterParams): Promise<ProductListResponseDto> {
-    // [P8] Paginated list cache key includes all params for correctness.
-    // Invalidated on any mutation via invalidateProductListCaches().
     const cacheKey = `products:list:${JSON.stringify(params)}`;
     const cached =
       await this.redisService.get<ProductListResponseDto>(cacheKey);
@@ -544,10 +568,6 @@ export class ProductsService {
     return response;
   }
 
-  /**
-   * [P4] FIX: findDetailById now checks Redis before hitting the DB,
-   * using a dedicated 'product:detail:{id}' cache key (TTL 1800s).
-   */
   async findDetailById(id: string): Promise<ProductDetailResponseDto> {
     const cacheKey = `product:detail:${id}`;
     const cached =
@@ -597,10 +617,10 @@ export class ProductsService {
     return {
       summary,
       lowStock: lowStockProducts.map((p) =>
-        this.mapToProductResponse(p as unknown as Product),
+        this.mapToProductResponse(p as unknown as ProductWithRelations),
       ),
       topSelling: topSelling.map((p) =>
-        this.mapToProductResponse(p as unknown as Product),
+        this.mapToProductResponse(p as unknown as ProductWithRelations),
       ),
       recentAlerts,
     };
@@ -635,8 +655,6 @@ export class ProductsService {
       }
     }
 
-    // [P2] FIX: manual REMOVE maps to ADJUSTMENT, not ORDER.
-    // ORDER is reserved for automated order processing.
     const movementType = type === 'ADD' ? 'IMPORT' : 'ADJUSTMENT';
 
     const updatedProduct = await this.productsRepository.update(productId, {
@@ -657,17 +675,18 @@ export class ProductsService {
     });
 
     await this.redisService.del(`product:${productId}`);
-    await this.redisService.del(`product:detail:${productId}`); // [P4]
+    await this.redisService.del(`product:detail:${productId}`);
 
     await this.cartService.propagateStockChange(productId, newStock);
 
     if (newStock <= (product.lowStockThreshold ?? 5)) {
+      // CORRECTION: ajouter triggeredBy au lieu de managerUserId
       this.appEvents.emitProducts({
         type: 'product:stock_alert',
         productId,
         currentStock: newStock,
         threshold: product.lowStockThreshold ?? 5,
-        managerUserId: product.managerProfileId,
+        triggeredBy: userId,
       });
     }
 
@@ -761,13 +780,15 @@ export class ProductsService {
     });
 
     await this.redisService.del(`product:${productId}`);
-    await this.redisService.del(`product:detail:${productId}`); // [P4]
+    await this.redisService.del(`product:detail:${productId}`);
 
+    // CORRECTION: ajouter triggeredBy
     this.appEvents.emitProducts({
       type: 'product:price_changed',
       productId,
       oldPrice: product.price,
       newPrice,
+      triggeredBy: userId,
     });
 
     await this.cartService.propagatePriceChange(productId);
@@ -802,29 +823,19 @@ export class ProductsService {
 
   // ==================== DÉSACTIVATION CASCADE MANAGER ====================
 
-  /**
-   * [P1] FIX: Route was named :managerId but the value was treated as a userId.
-   * This method now accepts a managerProfileId directly (consistent with the
-   * route name). The controller route is also renamed accordingly.
-   *
-   * [P5] FIX: Read the active product list BEFORE the bulk updateMany so that
-   * product.isActive is true for the products that need cart propagation.
-   */
   async deactivateManagerProducts(
     managerProfileId: string,
     adminId: string,
   ): Promise<ManagerDeactivationResultDto> {
-    // [P1] Lookup by profile ID directly — callers must pass managerProfileId
     const managerProfile =
       await this.productsRepository.getManagerProfileById(managerProfileId);
     if (!managerProfile) {
       throw new NotFoundException('Profil manager non trouvé');
     }
 
-    // [P5] Read active products BEFORE the bulk deactivation
     const activeProducts = await this.productsRepository.findByManagerId(
       managerProfile.id,
-      false, // includeInactive=false → only active products
+      false,
     );
 
     const deactivatedCount =
@@ -833,16 +844,16 @@ export class ProductsService {
         adminId,
       );
 
-    // [P5] Propagate deactivation using the pre-deactivation list
     for (const product of activeProducts) {
       await this.cartService.propagateProductDeactivation(product.id);
     }
 
-    await this.invalidateProductListCaches(); // [P8]
+    await this.invalidateProductListCaches();
 
+    // CORRECTION: utiliser triggeredBy au lieu de managerUserId
     this.appEvents.emitProducts({
       type: 'products:bulk_deactivated',
-      managerUserId: managerProfile.userId,
+      triggeredBy: adminId,
       productCount: deactivatedCount,
     });
 
@@ -856,11 +867,6 @@ export class ProductsService {
 
   // ==================== VUES PRODUIT ====================
 
-  /**
-   * [P3] FIX: Removed the spurious redisService.del() call.
-   * Recording a view does not change any product field; invalidating the cache
-   * on every view would defeat the 1800s TTL entirely under any load.
-   */
   async recordProductView(
     productId: string,
     sessionId: string,
@@ -873,7 +879,6 @@ export class ProductsService {
       sessionId,
       referrer,
     });
-    // Do NOT invalidate product cache here — viewing doesn't change product data.
   }
 
   async getProductViewCount(productId: string): Promise<number> {
@@ -882,14 +887,9 @@ export class ProductsService {
 
   // ==================== PROMOTION EXPIRY (CRON) ====================
 
-  /**
-   * [P10] FIX: Replaced N individual product.update() calls with a single
-   * updateMany. Cache invalidation is done per product ID for precision.
-   */
   async expireExpiredPromotions(): Promise<void> {
     const now = new Date();
 
-    // Collect IDs to invalidate cache before the bulk update
     const expiredProducts = await this.prisma.product.findMany({
       where: {
         discountEnd: { lt: now },
@@ -904,7 +904,6 @@ export class ProductsService {
       return;
     }
 
-    // [P10] Single updateMany instead of N individual updates
     await this.prisma.product.updateMany({
       where: {
         discountEnd: { lt: now },
@@ -918,19 +917,20 @@ export class ProductsService {
       },
     });
 
-    // Invalidate cache per product and notify clients
     for (const product of expiredProducts) {
       await this.redisService.del(`product:${product.id}`);
       await this.redisService.del(`product:detail:${product.id}`);
+      // CORRECTION: ajouter triggeredBy
       this.appEvents.emitProducts({
         type: 'product:price_changed',
         productId: product.id,
         oldPrice: product.discountPrice ?? product.price,
         newPrice: product.price,
+        triggeredBy: 'system',
       });
     }
 
-    await this.invalidateProductListCaches(); // [P8]
+    await this.invalidateProductListCaches();
     this.logger.log(`${expiredProducts.length} promotions expirées traitées`);
   }
 
@@ -980,10 +980,6 @@ export class ProductsService {
     });
   }
 
-  /**
-   * [P8] Invalidate all paginated list caches.
-   * Called after any mutation (create, update, remove, toggleStatus, bulk ops).
-   */
   private async invalidateProductListCaches(): Promise<void> {
     await this.redisService.delPattern('products:list:*');
   }

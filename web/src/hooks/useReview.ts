@@ -1,7 +1,5 @@
+// hooks/useReview.ts (Corrigé)
 // ============================================================================
-// HOOK - REVIEWS
-// ============================================================================
-// hooks/useReview.ts
 
 import { useReviewStore } from '@/stores/review.store';
 import { useCallback } from 'react';

@@ -85,7 +85,7 @@ export class CompanyController {
   @UseGuards(RolesGuard)
   @ApiHeader({
     name: 'idempotency-key',
-    description: 'Clé d\'idempotence (UUID) pour éviter les doublons',
+    description: "Clé d'idempotence (UUID) pour éviter les doublons",
     required: true,
   })
   @ApiOperation({ summary: 'Créer sa société — MANAGER uniquement' })
@@ -149,7 +149,7 @@ export class CompanyController {
   @UseGuards(RolesGuard)
   @ApiHeader({
     name: 'idempotency-key',
-    description: 'Clé d\'idempotence (UUID) pour éviter les doublons',
+    description: "Clé d'idempotence (UUID) pour éviter les doublons",
     required: true,
   })
   // No SelfDeactivationGuard — manager deactivates their COMPANY, not their user account
@@ -164,7 +164,8 @@ export class CompanyController {
     const result = await this.idempotencyService.execute(
       `deactivate-my-company:${user.id}`,
       idempotencyKey,
-      () => this.companyService.deactivateCompanyByManager(user.id, body.reason),
+      () =>
+        this.companyService.deactivateCompanyByManager(user.id, body.reason),
     );
     return {
       message: 'Société désactivée avec succès',
@@ -234,7 +235,7 @@ export class CompanyController {
   @UseGuards(RolesGuard)
   @ApiHeader({
     name: 'idempotency-key',
-    description: 'Clé d\'idempotence (UUID) pour éviter les doublons',
+    description: "Clé d'idempotence (UUID) pour éviter les doublons",
     required: true,
   })
   @ApiOperation({ summary: 'Mettre à jour isVerified — ADMIN uniquement' })
@@ -256,7 +257,7 @@ export class CompanyController {
   @UseGuards(RolesGuard)
   @ApiHeader({
     name: 'idempotency-key',
-    description: 'Clé d\'idempotence (UUID) pour éviter les doublons',
+    description: "Clé d'idempotence (UUID) pour éviter les doublons",
     required: true,
   })
   @ApiOperation({
@@ -283,7 +284,7 @@ export class CompanyController {
   @UseGuards(RolesGuard)
   @ApiHeader({
     name: 'idempotency-key',
-    description: 'Clé d\'idempotence (UUID) pour éviter les doublons',
+    description: "Clé d'idempotence (UUID) pour éviter les doublons",
     required: true,
   })
   @ApiOperation({
@@ -298,7 +299,8 @@ export class CompanyController {
     const result = await this.idempotencyService.execute(
       `deactivate-company:${id}`,
       idempotencyKey,
-      () => this.companyService.deactivateCompanyByAdmin(id, user.id, body.reason),
+      () =>
+        this.companyService.deactivateCompanyByAdmin(id, user.id, body.reason),
     );
     return {
       message: 'Société désactivée avec succès',
@@ -310,8 +312,11 @@ export class CompanyController {
   @Roles(UserRole.ADMIN)
   @UseGuards(RolesGuard)
   @ApiOperation({ summary: 'Supprimer une société définitivement — ADMIN' })
-  async remove(@Param('id') id: string): Promise<{ message: string }> {
-    await this.companyService.remove(id);
+  async remove(
+    @Param('id') id: string,
+    @CurrentUser() user: CurrentUserType,
+  ): Promise<{ message: string }> {
+    await this.companyService.remove(id, user.id);
     return { message: 'Société supprimée avec succès' };
   }
 

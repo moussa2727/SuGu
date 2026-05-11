@@ -1,8 +1,5 @@
-  
+// validators/category.validator.ts (Corrigé)
 // ============================================================================
-// ZOD VALIDATORS - CATEGORIES
-// ============================================================================
-// validators/category.validator.ts
 
 import { z } from 'zod';
 
@@ -15,7 +12,7 @@ export const createCategorySchema = z.object({
   slug: z.string()
     .regex(slugRegex, 'Le slug doit être en kebab-case (ex: ma-categorie)')
     .optional(),
-  parentId: z.string().uuid('ID de catégorie parente invalide').nullable().optional(),
+  parentId: z.string().uuid('ID de catégorie parente invalide').optional(),
   isActive: z.boolean().optional().default(true),
   sortOrder: z.number().int().min(0).optional().default(0),
 });

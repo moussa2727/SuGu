@@ -1,7 +1,5 @@
+// hooks/useOrder.ts (Corrigé - inchangé, déjà correct)
 // ============================================================================
-// HOOK - ORDER
-// ============================================================================
-// hooks/useOrder.ts
 
 import { useOrderStore } from '@/stores/order.store';
 import { useCallback } from 'react';

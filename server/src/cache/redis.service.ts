@@ -20,13 +20,13 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
 
   async onModuleInit() {
     const redisUrl = process.env.REDIS_URL;
-    
+
     // Si Redis est désactivé, ne pas initialiser
     if (process.env.REDIS_ENABLED === 'false') {
       this.logger.log('Redis est désactivé par configuration');
       return;
     }
-    
+
     if (!redisUrl) {
       this.logger.warn('REDIS_URL non définie, Redis désactivé');
       return;
@@ -36,7 +36,9 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
       maxRetriesPerRequest: 3,
       retryStrategy: (times) => {
         if (times > 5) {
-          this.logger.error(`Redis inaccessible après ${times} tentatives, arrêt des retries`);
+          this.logger.error(
+            `Redis inaccessible après ${times} tentatives, arrêt des retries`,
+          );
           return null; // Arrêter les retries
         }
         return Math.min(times * 100, 3000);
@@ -57,13 +59,16 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     this.client.on('close', () => {
       this.logger.warn('Redis connexion fermée');
     });
-    
+
     try {
       await this.client.connect();
       await this.client.ping();
       this.logger.log('Redis connecté avec succès');
     } catch (error) {
-      this.logger.error('Connexion Redis échouée, le cache sera indisponible', error);
+      this.logger.error(
+        'Connexion Redis échouée, le cache sera indisponible',
+        error,
+      );
     }
   }
   async onModuleDestroy() {

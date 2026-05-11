@@ -1,11 +1,7 @@
-// ============================================================================
-// TYPES
-// ============================================================================
 // types/auth.ts
 
 export type UserRole = 'ADMIN' | 'MANAGER' | 'CLIENT';
 
-// types/auth.ts
 export interface User {
   id: string;
   email: string;
@@ -24,19 +20,19 @@ export interface User {
   logoutCount: number;
   createdAt: string;
   updatedAt: string;
-  avatarUrl: string | null;
-  managerProfileId?: string;
+  avatarUrl: string;
 }
+
+// types/auth.ts
 
 export interface LoginResponse {
   access_token: string;
   token_type: string;
   expires_in: number;
-  refresh_token?: string;
+  refresh_token: string;
   remember_me: boolean;
   user: User;
 }
-
 export interface LoginCredentials {
   email: string;
   password: string;
@@ -65,24 +61,13 @@ export interface ResetPasswordData {
   new_password: string;
 }
 
-export interface RefreshTokenResponse {
-  access_token: string;
-  refresh_token: string;
-}
-
-export interface ApiResponse<T = unknown> {
-  message?: string;
-  data?: T;
-}
-
-// Types pour la gestion des utilisateurs (admin)
 export interface UserQueryParams {
   page?: number;
   limit?: number;
   role?: UserRole;
   isActive?: boolean;
   search?: string;
-  sortBy?: string;
+  sortBy?: 'createdAt' | 'email' | 'firstName' | 'lastName' | 'loginCount' | 'updatedAt';
   sortOrder?: 'asc' | 'desc';
 }
 
@@ -102,6 +87,15 @@ export interface UserStats {
   manager: number;
   createdLast30Days: number;
   activeLast30Days: number;
+}
+
+export interface CreateUserData {
+  firstName: string;
+  lastName: string;
+  email: string;
+  phone: string;
+  password: string;
+  role?: UserRole;
 }
 
 export interface AdminUpdateUserData {
@@ -135,16 +129,18 @@ export interface Session {
   deviceInfo: Record<string, unknown> | null;
 }
 
+export interface LoginHistoryEntry {
+  id: string;
+  loginAt: string;
+  logoutAt: string | null;
+  ipAddress: string | null;
+  userAgent: string | null;
+  successful: boolean;
+  failureReason: string | null;
+}
+
 export interface UserActivity {
-  data: Array<{
-    id: string;
-    loginAt: string;
-    logoutAt: string | null;
-    ipAddress: string | null;
-    userAgent: string | null;
-    successful: boolean;
-    failureReason: string | null;
-  }>;
+  data: LoginHistoryEntry[];
   meta: {
     total: number;
     page: number;
@@ -195,7 +191,12 @@ export interface UserExportData {
   exportDate: string;
 }
 
-export interface BulkUserOperationData {
-  userIds: string[];
-  reason?: string;
+export interface BulkOperationResponse {
+  count: number;
+  message: string;
+}
+
+export interface LogoutAllResponse {
+  message: string;
+  sessionsTerminated: number;
 }

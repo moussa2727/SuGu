@@ -1,8 +1,6 @@
-  
 // ============================================================================
-// TYPES - COMPANY
+// TYPES - COMPANY (Corrigé)
 // ============================================================================
-// types/company.ts
 
 export interface Company {
   id: string;
@@ -60,7 +58,7 @@ export interface CreateCompanyData {
   country?: string;
   website?: string;
   siret?: string;
-  commissionRate: number;
+  commissionRate: number; // ✅ obligatoire, pas optionnel
 }
 
 export interface UpdateCompanyData {
@@ -73,7 +71,7 @@ export interface UpdateCompanyData {
   country?: string;
   website?: string;
   siret?: string;
-  commissionRate?: number;
+  commissionRate?: number; // ✅ optionnel, ADMIN uniquement
 }
 
 export interface UpdateCompanyStatusData {
@@ -87,5 +85,5 @@ export interface CompanyQueryParams {
   search?: string;
   city?: string;
   isVerified?: boolean;
-  includeInactive?: boolean;
+  includeInactive?: boolean; // ✅ correspond au DTO backend
 }

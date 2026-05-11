@@ -1,42 +1,38 @@
 // ============================================================================
-// PRODUCTS GATEWAY
+// PRODUCTS GATEWAY — étend BaseGateway
 // ============================================================================
 
 import {
   WebSocketGateway,
   SubscribeMessage,
   MessageBody,
-  OnGatewayInit,
   ConnectedSocket,
-  OnGatewayConnection,
-  OnGatewayDisconnect,
-  WebSocketServer,
 } from '@nestjs/websockets';
-import { UseGuards, Logger, UnauthorizedException } from '@nestjs/common';
-import { Server, Socket } from 'socket.io';
+import { UseGuards } from '@nestjs/common';
 import { ProductsService } from './products.service';
 import { CreateProductDto } from './dto/create-product.dto';
 import { UpdateProductDto } from './dto/update-product.dto';
 import { ProductQueryDto } from './dto/product-query.dto';
 import { ProductResponseDto } from './dto/product-response.dto';
 import { ProductFilterParams } from './repositories/products.repository';
-import { RealTimeSalesService } from '@/common/events/real-time-sales.service';
 import { WsJwtGuard } from '@/common/guards/ws-jwt.guard';
 import { RolesGuard } from '@/common/guards/roles.guard';
 import { Roles } from '@/common/decorators/roles.decorator';
 import { UserRole } from '@prisma/client';
-import { Subscription } from 'rxjs';
-import { AppEventsService } from '@/common/events/app-events.service';
+import {
+  AppEventsService,
+  ProductsRealtimeEvent,
+} from '@/common/events/app-events.service';
+import { BaseGateway } from '@/common/events/base.gateway';
+import type { AuthenticatedSocket } from '@/common/events/base.gateway';
 
 interface CreateProductPayload {
   dto: CreateProductDto;
 }
-
 interface UpdateProductPayload {
   id: string;
   dto: UpdateProductDto;
 }
-
 interface FindByIdPayload {
   id: string;
 }
@@ -46,104 +42,66 @@ interface FindByIdPayload {
   cors: { origin: process.env['FRONTEND_URL'] },
 })
 @UseGuards(WsJwtGuard, RolesGuard)
-export class ProductsGateway
-  implements OnGatewayInit, OnGatewayConnection, OnGatewayDisconnect
-{
-  private readonly logger = new Logger(ProductsGateway.name);
-  private realtimeSub?: Subscription;
-
-  @WebSocketServer() server!: Server;
-
+export class ProductsGateway extends BaseGateway {
   constructor(
     private readonly productsService: ProductsService,
-    private readonly realTimeSalesService: RealTimeSalesService,
-    private readonly appEvents: AppEventsService,
-  ) {}
-
-  afterInit(server: Server) {
-    this.realTimeSalesService.setServer(server);
-    this.logger.log('WebSocket Gateway initialisé');
-
-    this.realtimeSub?.unsubscribe();
-    this.realtimeSub = this.appEvents.products$.subscribe((evt) => {
-      switch (evt.type) {
-        case 'product:created':
-          this.emitProductCreated(
-            evt.product as ProductResponseDto,
-            evt.managerUserId,
-          );
-          break;
-        case 'product:updated':
-          this.emitProductUpdated(
-            evt.product as ProductResponseDto,
-            evt.managerUserId,
-          );
-          break;
-        case 'product:deleted':
-          this.emitProductDeleted(evt.productId, evt.managerUserId);
-          break;
-        case 'product:status_changed':
-          this.emitProductStatusChanged(
-            evt.product as ProductResponseDto,
-            evt.managerUserId,
-            evt.newStatus,
-          );
-          break;
-        case 'product:price_changed':
-          this.emitProductPriceChanged(
-            evt.productId,
-            evt.oldPrice,
-            evt.newPrice,
-          );
-          break;
-        case 'product:stock_alert':
-          this.emitProductStockAlert(
-            evt.productId,
-            evt.currentStock,
-            evt.threshold,
-            evt.managerUserId,
-          );
-          break;
-        case 'products:bulk_deactivated':
-          this.emitBulkDeactivated(evt.managerUserId, evt.productCount);
-          break;
-      }
-    });
+    appEvents: AppEventsService,
+  ) {
+    super({ namespace: '/products', verboseLogging: false }, appEvents);
   }
 
-  handleConnection(client: Socket) {
-    this.logger.log(`Client connecté: ${client.id}`);
-  }
+  // ── AppEvents handler ──────────────────────────────────────────────────────
 
-  handleDisconnect(client: Socket) {
-    this.logger.log(`Client déconnecté: ${client.id}`);
-  }
-
-  private getUserFromSocket(client: Socket): {
-    id: string;
-    email: string;
-    role: UserRole;
-  } {
-    const user = (
-      client as unknown as {
-        user: { id: string; email: string; role: UserRole };
-      }
-    ).user;
-    if (!user) {
-      throw new UnauthorizedException('Utilisateur non authentifié');
+  protected override onProductEvent(evt: ProductsRealtimeEvent): void {
+    switch (evt.type) {
+      case 'product:created':
+        this.emitProductCreated(
+          evt.product as unknown as ProductResponseDto,
+          evt.triggeredBy,
+        );
+        break;
+      case 'product:updated':
+        this.emitProductUpdated(
+          evt.product as unknown as ProductResponseDto,
+          evt.triggeredBy,
+        );
+        break;
+      case 'product:deleted':
+        this.emitProductDeleted(evt.productId, evt.triggeredBy);
+        break;
+      case 'product:status_changed':
+        this.emitProductStatusChanged(
+          evt.product as unknown as ProductResponseDto,
+          evt.triggeredBy,
+          evt.newStatus,
+        );
+        break;
+      case 'product:price_changed':
+        this.emitProductPriceChanged(evt.productId, evt.oldPrice, evt.newPrice);
+        break;
+      case 'product:stock_alert':
+        this.emitProductStockAlert(
+          evt.productId,
+          evt.currentStock,
+          evt.threshold,
+          evt.triggeredBy,
+        );
+        break;
+      case 'products:bulk_deactivated':
+        this.emitBulkDeactivated(evt.triggeredBy, evt.productCount);
+        break;
     }
-    return user;
   }
 
-  // ==================== MESSAGE HANDLERS ====================
+  // ── Message handlers ───────────────────────────────────────────────────────
 
   @SubscribeMessage('createProduct')
   @Roles(UserRole.MANAGER)
   async create(
     @MessageBody() payload: CreateProductPayload,
-    @ConnectedSocket() client: Socket,
+    @ConnectedSocket() client: AuthenticatedSocket,
   ) {
-    const user = this.getUserFromSocket(client);
+    const user = this.getRequiredUser(client);
     return this.productsService.create(payload.dto, user.id, user.role);
   }
 
@@ -151,9 +109,9 @@ export class ProductsGateway
   @Roles(UserRole.MANAGER)
   async update(
     @MessageBody() payload: UpdateProductPayload,
-    @ConnectedSocket() client: Socket,
+    @ConnectedSocket() client: AuthenticatedSocket,
   ) {
-    const user = this.getUserFromSocket(client);
+    const user = this.getRequiredUser(client);
     return this.productsService.update(
       payload.id,
       payload.dto,
@@ -166,18 +124,13 @@ export class ProductsGateway
   @Roles(UserRole.MANAGER)
   async remove(
     @MessageBody() payload: { id: string },
-    @ConnectedSocket() client: Socket,
+    @ConnectedSocket() client: AuthenticatedSocket,
   ) {
-    const user = this.getUserFromSocket(client);
+    const user = this.getRequiredUser(client);
     await this.productsService.remove(payload.id, user.id, user.role);
     return { success: true, message: 'Produit supprimé' };
   }
 
-  /**
-   * [G1] FIX: Map ProductQueryDto to ProductFilterParams explicitly.
-   * Previously, extra DTO fields (managerId, isActive, lowStock) would be
-   * silently ignored because the types didn't align.
-   */
   @SubscribeMessage('findAllProducts')
   async findAll(@MessageBody() query: ProductQueryDto) {
     const params: ProductFilterParams = {
@@ -200,145 +153,104 @@ export class ProductsGateway
   }
 
   @SubscribeMessage('ping')
-  handlePing(@ConnectedSocket() client: Socket): void {
+  handlePing(@ConnectedSocket() client: AuthenticatedSocket): void {
     client.emit('pong');
   }
 
-  // ==================== EMIT HELPERS ====================
+  // ── Emit helpers ───────────────────────────────────────────────────────────
 
-  emitProductCreated(product: ProductResponseDto, managerUserId: string): void {
-    if (!this.server) return;
-    this.server.to(`manager:${managerUserId}`).emit('product:created', {
-      product,
-      managerUserId,
-      timestamp: new Date(),
-    });
-    this.server.to('role:CLIENT').emit('product:created', {
-      product,
-      timestamp: new Date(),
-    });
-    this.logger.log(
-      `WebSocket émis: product:created pour manager ${managerUserId}`,
-    );
-  }
-
-  emitProductUpdated(product: ProductResponseDto, managerUserId: string): void {
-    if (!this.server) return;
-    this.server.to(`manager:${managerUserId}`).emit('product:updated', {
-      product,
-      managerUserId,
-      timestamp: new Date(),
-    });
-    this.server.to('admins').emit('product:updated', {
-      product,
-      managerUserId,
-      timestamp: new Date(),
-    });
-    this.logger.log(
-      `WebSocket émis: product:updated pour manager ${managerUserId}`,
-    );
-  }
-
-  emitProductDeleted(productId: string, managerUserId: string): void {
-    if (!this.server) return;
-    this.server.to(`manager:${managerUserId}`).emit('product:deleted', {
-      productId,
-      managerUserId,
-      timestamp: new Date(),
-    });
-    this.logger.log(
-      `WebSocket émis: product:deleted pour manager ${managerUserId}`,
-    );
-  }
-
-  emitProductStatusChanged(
+  protected emitProductCreated(
     product: ProductResponseDto,
-    managerUserId: string,
+    managerProfileId: string,
+  ): void {
+    this.emitToManager(managerProfileId, 'product:created', {
+      product,
+      managerProfileId,
+    });
+    this.emitToRole(UserRole.CLIENT, 'product:created', { product });
+  }
+
+  protected emitProductUpdated(
+    product: ProductResponseDto,
+    managerProfileId: string,
+  ): void {
+    this.emitToManager(managerProfileId, 'product:updated', {
+      product,
+      managerProfileId,
+    });
+    this.emitToAdmins('product:updated', { product, managerProfileId });
+  }
+
+  private emitProductDeleted(
+    productId: string,
+    managerProfileId: string,
+  ): void {
+    this.emitToManager(managerProfileId, 'product:deleted', {
+      productId,
+      managerProfileId,
+    });
+  }
+
+  private emitProductStatusChanged(
+    product: ProductResponseDto,
+    managerProfileId: string,
     newStatus: boolean,
   ): void {
-    if (!this.server) return;
     const eventName = newStatus ? 'product:activated' : 'product:deactivated';
-
-    this.server.to(`manager:${managerUserId}`).emit(eventName, {
+    this.emitToManager(managerProfileId, eventName, {
       product,
-      managerUserId,
+      managerProfileId,
       newStatus,
-      timestamp: new Date(),
     });
-    this.server.to('role:CLIENT').emit(eventName, {
+    this.emitToRole(UserRole.CLIENT, eventName, {
       productId: product.id,
       newStatus,
-      timestamp: new Date(),
     });
-    this.server.to('admins').emit(eventName, {
-      product,
-      managerUserId,
-      newStatus,
-      timestamp: new Date(),
-    });
-    this.logger.log(
-      `WebSocket émis: ${eventName} pour manager ${managerUserId}`,
-    );
+    this.emitToAdmins(eventName, { product, managerProfileId, newStatus });
   }
 
-  emitProductPriceChanged(
+  private emitProductPriceChanged(
     productId: string,
     oldPrice: number,
     newPrice: number,
   ): void {
-    if (!this.server) return;
-    this.server.to('role:CLIENT').emit('product:price_changed', {
+    this.emitToRole(UserRole.CLIENT, 'product:price_changed', {
       productId,
       oldPrice,
       newPrice,
-      timestamp: new Date(),
     });
-    this.logger.log(
-      `WebSocket émis: product:price_changed pour produit ${productId}`,
-    );
   }
 
-  emitProductStockAlert(
+  private emitProductStockAlert(
     productId: string,
     currentStock: number,
     threshold: number,
-    managerUserId: string,
+    managerProfileId: string,
   ): void {
-    if (!this.server) return;
-    this.server.to(`manager:${managerUserId}`).emit('product:stock_alert', {
+    this.emitToManager(managerProfileId, 'product:stock_alert', {
       productId,
       currentStock,
       threshold,
-      timestamp: new Date(),
     });
-    this.server.to('admins').emit('product:stock_alert', {
+    this.emitToAdmins('product:stock_alert', {
       productId,
       currentStock,
       threshold,
-      managerUserId,
-      timestamp: new Date(),
+      managerProfileId,
     });
-    this.logger.log(
-      `WebSocket émis: product:stock_alert pour produit ${productId}`,
-    );
   }
 
-  emitBulkDeactivated(managerUserId: string, productCount: number): void {
-    if (!this.server) return;
-    this.server
-      .to(`manager:${managerUserId}`)
-      .emit('products:bulk_deactivated', {
-        managerUserId,
-        productCount,
-        timestamp: new Date(),
-      });
-    this.server.to('role:CLIENT').emit('products:bulk_deactivated', {
-      managerUserId,
+  private emitBulkDeactivated(
+    managerProfileId: string,
+    productCount: number,
+  ): void {
+    this.emitToManager(managerProfileId, 'products:bulk_deactivated', {
+      managerProfileId,
       productCount,
-      timestamp: new Date(),
     });
-    this.logger.log(
-      `WebSocket émis: products:bulk_deactivated pour manager ${managerUserId}`,
-    );
+    this.emitToRole(UserRole.CLIENT, 'products:bulk_deactivated', {
+      managerProfileId,
+      productCount,
+    });
   }
 }

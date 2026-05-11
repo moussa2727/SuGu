@@ -28,7 +28,11 @@ import { IdempotencyService } from '@/common/services/idempotency.service';
     }),
   ],
   controllers: [CompanyController],
-  providers: [CompanyRepository, CompanyService, CompanyGateway,    IdempotencyService,
+  providers: [
+    CompanyRepository,
+    CompanyService,
+    CompanyGateway,
+    IdempotencyService,
   ],
   exports: [CompanyService, CompanyRepository],
 })

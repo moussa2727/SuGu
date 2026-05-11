@@ -1,143 +1,316 @@
+// stores/ws.store.ts
 // ============================================================================
-// WS STORE — Zustand store bridging wsManager events into reactive state
+// Store Zustand pour toutes les connexions WebSocket.
+// Gère : cycle de vie des namespaces, état de connexion, tokens, logs.
 // ============================================================================
 
 import { create } from 'zustand';
-import { wsManager } from '@/websocket/core/ws-manager';
-import {
+import { subscribeWithSelector } from 'zustand/middleware';
+import { WsNamespaceClient } from '@/websocket/core/ws-namespace-client';
+import { subscribeToTokenRefresh, subscribeToLogout } from '@/websocket/core/ws-auth-bridge';
+import type {
   WsNamespace,
-  WsNamespaceState,
+  WsConnectionState,
   WsConnectionStatus,
-  WS_NAMESPACE_CONFIGS,
+  WsEventMap,
 } from '@/types/ws.types';
 
-// ─── Store shape ──────────────────────────────────────────────────────────────
+// ── Namespaces par rôle ───────────────────────────────────────────────────────
 
-interface WsStoreState {
-  namespaces: Record<WsNamespace, WsNamespaceState>;
-  initialized: boolean;
-
-  initialize: (userRole: 'CLIENT' | 'MANAGER' | 'ADMIN', accessToken?: string) => void;
-  connectNamespace: (namespace: WsNamespace, accessToken?: string) => void;
-  disconnectNamespace: (namespace: WsNamespace) => void;
-  teardown: () => void;
-  _syncState: (namespace: WsNamespace, state: WsNamespaceState) => void;
-  isConnected: (namespace: WsNamespace) => boolean;
-  getStatus: (namespace: WsNamespace) => WsConnectionStatus;
-  getError: (namespace: WsNamespace) => string | null;
-}
-
-// ─── Default namespace state ─────────────────────────────────────────────────
-
-const defaultNsState: WsNamespaceState = {
-  status: 'disconnected',
-  error: null,
-  lastConnectedAt: null,
-  reconnectAttempts: 0,
-};
-
-const allNamespaces = Object.keys(WS_NAMESPACE_CONFIGS) as WsNamespace[];
-
-const initialNamespaces = allNamespaces.reduce(
-  (acc, ns) => ({ ...acc, [ns]: defaultNsState }),
-  {} as Record<WsNamespace, WsNamespaceState>,
-);
-
-// ─── Namespaces each role needs ───────────────────────────────────────────────
-
-const ROLE_NAMESPACES: Record<string, WsNamespace[]> = {
-  CLIENT: ['auth', 'cart', 'orders', 'products', 'users', 'categories'],
+const NAMESPACES_BY_ROLE: Record<string, WsNamespace[]> = {
+  CLIENT: ['/cart', '/orders', '/products', '/categories', '/reviews'],
   MANAGER: [
-    'auth',
-    'cart',
-    'companies',
-    'orders',
-    'products',
-    'stock',
-    'reviews',
-    'users',
-    'analytics',
-    'categories',
+    '/analytics',
+    '/cart',
+    '/orders',
+    '/products',
+    '/categories',
+    '/companies',
+    '/reviews',
+    '/stock',
+    '/users',
   ],
   ADMIN: [
-    'auth',
-    'cart',
-    'companies',
-    'orders',
-    'products',
-    'stock',
-    'reviews',
-    'users',
-    'analytics',
-    'categories',
-    'contacts',
+    '/analytics',
+    '/auth',
+    '/cart',
+    '/categories',
+    '/companies',
+    '/contacts',
+    '/orders',
+    '/products',
+    '/reviews',
+    '/stock',
+    '/users',
   ],
 };
 
-// ─── Store ────────────────────────────────────────────────────────────────────
+// ── Types du store ────────────────────────────────────────────────────────────
 
-export const useWsStore = create<WsStoreState>((set, get) => {
-  wsManager.subscribe((namespace, state) => {
-    get()._syncState(namespace, state);
-  });
+export interface WsLogEntry {
+  id: string;
+  timestamp: Date;
+  namespace: WsNamespace;
+  event: string;
+  payload?: unknown;
+}
 
+interface WsStoreState {
+  // Connexions actives
+  connections: Map<WsNamespace, WsConnectionState>;
+  // Clients (privé, non exposé directement)
+  _clients: Map<WsNamespace, WsNamespaceClient>;
+  // Historique des événements reçus (debug)
+  eventLog: WsLogEntry[];
+  maxLogSize: number;
+
+  // Initialisation globale
+  initialized: boolean;
+  role: string | null;
+
+  // Actions
+  initialize: (role: 'CLIENT' | 'MANAGER' | 'ADMIN', token: string) => void;
+  teardown: () => void;
+  updateToken: (token: string) => void;
+  reconnectNamespace: (ns: WsNamespace) => void;
+
+  // Accès interne au client d'un namespace
+  getClient: (ns: WsNamespace) => WsNamespaceClient | null;
+
+  // Listeners typés (retournent un cleanup)
+  on: <E extends keyof WsEventMap>(
+    ns: WsNamespace,
+    event: E,
+    handler: (payload: WsEventMap[E]) => void,
+  ) => () => void;
+
+  emit: (ns: WsNamespace, event: string, payload?: unknown) => void;
+
+  emitWithAck: <T = unknown>(
+    ns: WsNamespace,
+    event: string,
+    payload?: unknown,
+  ) => Promise<T>;
+
+  // État de connexion
+  getConnectionState: (ns: WsNamespace) => WsConnectionState | null;
+  isConnected: (ns: WsNamespace) => boolean;
+  isAnyConnected: () => boolean;
+  getOverallStatus: () => WsConnectionStatus;
+
+  // Interne
+  _setConnectionState: (ns: WsNamespace, state: Partial<WsConnectionState>) => void;
+  _logEvent: (ns: WsNamespace, event: string, payload?: unknown) => void;
+}
+
+// ── Helpers ───────────────────────────────────────────────────────────────────
+
+const SERVER_URL =
+  typeof process !== 'undefined'
+    ? (process.env.NEXT_PUBLIC_WS_URL ?? process.env.NEXT_PUBLIC_API_URL ?? '')
+    : '';
+
+function makeInitialConnectionState(ns: WsNamespace): WsConnectionState {
   return {
-    namespaces: initialNamespaces,
+    namespace: ns,
+    status: 'disconnected',
+    socketId: null,
+    connectedAt: null,
+    lastError: null,
+    reconnectAttempts: 0,
+  };
+}
+
+// ── Store ─────────────────────────────────────────────────────────────────────
+
+export const useWsStore = create<WsStoreState>()(
+  subscribeWithSelector((set, get) => ({
+    connections: new Map(),
+    _clients: new Map(),
+    eventLog: [],
+    maxLogSize: 200,
     initialized: false,
+    role: null,
 
-    initialize: (userRole, accessToken) => {
-      if (get().initialized) return;
+    // ── initialize ──────────────────────────────────────────────────────────
 
-      const namespacesToConnect = ROLE_NAMESPACES[userRole] ?? ROLE_NAMESPACES.CLIENT;
+    initialize: (role, token) => {
+      const { initialized, teardown } = get();
 
-      for (const namespace of namespacesToConnect) {
-        const config = WS_NAMESPACE_CONFIGS[namespace];
-        if (!config.lazyConnect) {
-          // FIX: forward accessToken to every connect() call so ws-manager
-          // injects it into handshake.auth.token. Without this, sockets on
-          // websocket-only transports have no token and WsJwtGuard rejects them.
-          wsManager.connect(namespace, accessToken);
-        }
-      }
+      // Re-initialisation si déjà initialisé (ex: changement de rôle)
+      if (initialized) teardown();
 
-      set({ initialized: true });
+      const namespaces = NAMESPACES_BY_ROLE[role] ?? [];
+      const clients = new Map<WsNamespace, WsNamespaceClient>();
+      const connections = new Map<WsNamespace, WsConnectionState>();
+
+      // Snapshot du token pour la closure
+      let currentToken = token;
+
+      namespaces.forEach((ns) => {
+        connections.set(ns, makeInitialConnectionState(ns));
+
+        const client = new WsNamespaceClient({
+          serverUrl: SERVER_URL,
+          namespace: ns,
+          getToken: () => currentToken,
+          onStatusChange: (status, socketId, error) => {
+            get()._setConnectionState(ns, {
+              status,
+              socketId,
+              lastError: error ?? null,
+              connectedAt: status === 'connected' ? new Date() : get().connections.get(ns)?.connectedAt ?? null,
+              reconnectAttempts: client.attempts,
+            });
+          },
+        });
+
+        clients.set(ns, client);
+        client.connect();
+      });
+
+      // S'abonner aux events bridge (token refresh, logout)
+      const unsubToken = subscribeToTokenRefresh((newToken) => {
+        currentToken = newToken;
+        get().updateToken(newToken);
+      });
+
+      const unsubLogout = subscribeToLogout(() => {
+        get().teardown();
+      });
+
+      // Stocker les unsubscribers dans le store pour nettoyage
+      (get() as any)._unsubToken = unsubToken;
+      (get() as any)._unsubLogout = unsubLogout;
+
+      set({ connections, _clients: clients, initialized: true, role });
     },
 
-    connectNamespace: (namespace, accessToken) => {
-      wsManager.connect(namespace, accessToken);
-    },
-
-    disconnectNamespace: (namespace) => {
-      wsManager.disconnect(namespace);
-    },
+    // ── teardown ────────────────────────────────────────────────────────────
 
     teardown: () => {
-      wsManager.disconnectAll();
+      const { _clients } = get();
+      _clients.forEach((client) => client.destroy());
+
+      // Nettoyer les subscriptions bridge
+      (get() as any)._unsubToken?.();
+      (get() as any)._unsubLogout?.();
+
       set({
+        _clients: new Map(),
+        connections: new Map(),
         initialized: false,
-        namespaces: initialNamespaces,
+        role: null,
+        eventLog: [],
       });
     },
 
-    _syncState: (namespace, state) => {
-      set((prev) => ({
-        namespaces: {
-          ...prev.namespaces,
-          [namespace]: state,
-        },
-      }));
+    // ── updateToken ─────────────────────────────────────────────────────────
+
+    updateToken: (token) => {
+      const { _clients } = get();
+      _clients.forEach((client) => client.updateToken(token));
     },
 
-    isConnected: (namespace) => {
-      return get().namespaces[namespace]?.status === 'connected';
+    // ── reconnectNamespace ──────────────────────────────────────────────────
+
+    reconnectNamespace: (ns) => {
+      const client = get()._clients.get(ns);
+      if (!client) return;
+      client.disconnect();
+      setTimeout(() => client.connect(), 500);
     },
 
-    getStatus: (namespace) => {
-      return get().namespaces[namespace]?.status ?? 'disconnected';
+    // ── getClient ───────────────────────────────────────────────────────────
+
+    getClient: (ns) => get()._clients.get(ns) ?? null,
+
+    // ── on ──────────────────────────────────────────────────────────────────
+
+    on: (ns, event, handler) => {
+      const client = get()._clients.get(ns);
+      if (!client) {
+        console.warn(`[WsStore] Namespace ${ns} non initialisé.`);
+        return () => {};
+      }
+
+      // Wrapper pour logger l'event
+      const wrappedHandler = (payload: WsEventMap[typeof event]) => {
+        get()._logEvent(ns, event as string, payload);
+        handler(payload);
+      };
+
+      return client.on(event, wrappedHandler as (payload: WsEventMap[typeof event]) => void);
     },
 
-    getError: (namespace) => {
-      return get().namespaces[namespace]?.error ?? null;
+    // ── emit ────────────────────────────────────────────────────────────────
+
+    emit: (ns, event, payload) => {
+      const client = get()._clients.get(ns);
+      if (!client?.isConnected) {
+        console.warn(`[WsStore] Impossible d'émettre sur ${ns} — socket non connecté`);
+        return;
+      }
+      client.emit(event, payload);
     },
-  };
-});
+
+    // ── emitWithAck ─────────────────────────────────────────────────────────
+
+    emitWithAck: (ns, event, payload) => {
+      const client = get()._clients.get(ns);
+      if (!client) return Promise.reject(new Error(`Namespace ${ns} non trouvé`));
+      return client.emitWithAck(event, payload);
+    },
+
+    // ── getConnectionState ──────────────────────────────────────────────────
+
+    getConnectionState: (ns) => get().connections.get(ns) ?? null,
+
+    isConnected: (ns) => get().connections.get(ns)?.status === 'connected',
+
+    isAnyConnected: () => {
+      for (const state of get().connections.values()) {
+        if (state.status === 'connected') return true;
+      }
+      return false;
+    },
+
+    getOverallStatus: (): WsConnectionStatus => {
+      const states = Array.from(get().connections.values());
+      if (states.length === 0) return 'disconnected';
+      if (states.every((s) => s.status === 'connected')) return 'connected';
+      if (states.some((s) => s.status === 'connected')) return 'connected';
+      if (states.some((s) => s.status === 'connecting' || s.status === 'reconnecting'))
+        return 'reconnecting';
+      if (states.some((s) => s.status === 'error')) return 'error';
+      return 'disconnected';
+    },
+
+    // ── _setConnectionState ─────────────────────────────────────────────────
+
+    _setConnectionState: (ns, partial) => {
+      set((state) => {
+        const next = new Map(state.connections);
+        const current = next.get(ns) ?? makeInitialConnectionState(ns);
+        next.set(ns, { ...current, ...partial });
+        return { connections: next };
+      });
+    },
+
+    // ── _logEvent ───────────────────────────────────────────────────────────
+
+    _logEvent: (ns, event, payload) => {
+      set((state) => {
+        const entry: WsLogEntry = {
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          timestamp: new Date(),
+          namespace: ns,
+          event,
+          payload,
+        };
+        const log = [entry, ...state.eventLog].slice(0, state.maxLogSize);
+        return { eventLog: log };
+      });
+    },
+  })),
+);

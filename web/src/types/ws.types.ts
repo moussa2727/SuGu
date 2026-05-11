@@ -1,27 +1,27 @@
+// websocket/ws.types.ts
 // ============================================================================
-// WEBSOCKET TYPES — Central type definitions for all WS namespaces
+// TYPES WEBSOCKET FRONTEND — Mirror exact des namespaces / events backend
+// Basé sur BaseGateway + tous les gateways métier NestJS
 // ============================================================================
 
-import type { Socket } from 'socket.io-client';
+// ── Rôles (mirror Prisma UserRole) ───────────────────────────────────────────
+export type UserRole = 'ADMIN' | 'MANAGER' | 'CLIENT';
 
-// ─── Namespace identifiers ───────────────────────────────────────────────────
-
+// ── Namespaces disponibles ────────────────────────────────────────────────────
 export type WsNamespace =
-  | 'auth'
-  | 'cart'
-  | 'companies'
-  | 'orders'
-  | 'products'
-  | 'stock'
-  | 'reviews'
-  | 'users'
-  | 'analytics'
-  | 'categories'
-  | 'contacts'
+  | '/auth'
+  | '/analytics'
+  | '/cart'
+  | '/categories'
+  | '/companies'
+  | '/contacts'
+  | '/orders'
+  | '/products'
+  | '/reviews'
+  | '/stock'
+  | '/users';
 
-
-// ─── Connection status ────────────────────────────────────────────────────────
-
+// ── Statut d'une connexion ────────────────────────────────────────────────────
 export type WsConnectionStatus =
   | 'disconnected'
   | 'connecting'
@@ -29,314 +29,244 @@ export type WsConnectionStatus =
   | 'reconnecting'
   | 'error';
 
-export interface WsNamespaceState {
+export interface WsConnectionState {
+  namespace: WsNamespace;
   status: WsConnectionStatus;
-  error: string | null;
-  lastConnectedAt: Date | null;
+  socketId: string | null;
+  connectedAt: Date | null;
+  lastError: string | null;
   reconnectAttempts: number;
 }
 
-// ─── Socket.IO transport options ──────────────────────────────────────────────
-
-export type WsTransport = 'websocket' | 'polling';
-
-export interface WsConnectionOptions {
-  transports: WsTransport[];
-  auth?: Record<string, string>;
-  withCredentials: boolean;
-  autoConnect: boolean;
-  reconnection: boolean;
-  reconnectionAttempts: number;
-  reconnectionDelay: number;
-  reconnectionDelayMax: number;
-  timeout: number;
+// ── Payload standard envoyé par BaseGateway à la connexion ───────────────────
+export interface WsConnectedPayload {
+  namespace: string;
+  userId: string | undefined;
+  role: UserRole | undefined;
+  timestamp: string;
 }
 
-// ─── Namespace configuration ──────────────────────────────────────────────────
-
-export interface WsNamespaceConfig {
-  namespace: WsNamespace;
-  path: string;
-  transports: WsTransport[];
-  usePolling: boolean;
-  lazyConnect: boolean;
+// ── Heartbeat ─────────────────────────────────────────────────────────────────
+export interface WsPingPayload {
+  timestamp: string;
+  namespace: string;
 }
 
-export const WS_NAMESPACE_CONFIGS: Record<WsNamespace, WsNamespaceConfig> = {
-  auth: {
-    namespace: 'auth',
-    path: '/auth',
-    transports: ['websocket'],
-    usePolling: false,
-    lazyConnect: false,
-  },
-  cart: {
-    namespace: 'cart',
-    path: '/cart',
-    transports: ['websocket', 'polling'],
-    usePolling: true,
-    lazyConnect: false,
-  },
-  companies: {
-    namespace: 'companies',
-    path: '/companies',
-    transports: ['websocket'],
-    usePolling: false,
-    lazyConnect: true,
-  },
-  orders: {
-    namespace: 'orders',
-    path: '/orders',
-    transports: ['websocket'],
-    usePolling: false,
-    lazyConnect: false,
-  },
-  products: {
-    namespace: 'products',
-    path: '/products',
-    transports: ['websocket'],
-    usePolling: false,
-    lazyConnect: false,
-  },
-  stock: {
-    namespace: 'stock',
-    path: '/stock',
-    transports: ['websocket', 'polling'],
-    usePolling: true,
-    lazyConnect: true,
-  },
-  reviews: {
-    namespace: 'reviews',
-    path: '/reviews',
-    transports: ['websocket'],
-    usePolling: false,
-    lazyConnect: true,
-  },
-  users: {
-    namespace: 'users',
-    path: '/users',
-    transports: ['websocket'],
-    usePolling: false,
-    lazyConnect: false,
-  },
-  analytics: {
-    namespace: 'analytics',
-    path: '/analytics',
-    transports: ['websocket'],
-    usePolling: false,
-    lazyConnect: true,
-  },
-  categories: {
-    namespace: 'categories',
-    path: '/categories',
-    transports: ['websocket', 'polling'],
-    usePolling: true,
-    lazyConnect: false,
-  },
-  contacts: {
-    namespace: 'contacts',
-    path: '/contacts',
-    transports: ['websocket'],
-    usePolling: false,
-    lazyConnect: true,
-  },
-} as const;
-
-// ─── Auth Events ──────────────────────────────────────────────────────────────
-
-export interface AuthWsEvents {
-  'auth:ping': () => void;
-  'auth:check-token': () => void;
-  'auth:logout': () => void;
-  'auth:pong': () => void;
+// ── Déconnexion forcée (BaseGateway.disconnectUserSockets) ───────────────────
+export interface WsForcedDisconnectPayload {
+  reason: string;
 }
 
-// ─── Cart Events ──────────────────────────────────────────────────────────────
+// ============================================================================
+// ANALYTICS namespace (/analytics)
+// ============================================================================
 
-export interface CartWsEvents {
-  ping: () => void;
-  pong: () => void;
-  'cart:updated': (data: { cart: unknown; userId: string; timestamp: Date }) => void;
-  'cart:cleared': (data: { userId: string; itemCount: number; timestamp: Date }) => void;
-  'cart:converted': (data: { cart: unknown; order: unknown; userId: string; timestamp: Date }) => void;
-  'cart:item_unavailable': (data: { productId: string; userId: string; timestamp: Date }) => void;
-  'cart:price_changed': (data: { productId: string; userId: string; timestamp: Date }) => void;
-  'cart:stock_changed': (data: { productId: string; userId: string; timestamp: Date }) => void;
-  'cart:expired': (data: { userId: string; timestamp: Date }) => void;
-  'order:created': (data: { orderId: string; orderNumber: string; managerProfileId: string; timestamp: Date }) => void;
+export interface WsDashboardStats {
+  [key: string]: unknown;
 }
 
-// ─── Company Events ───────────────────────────────────────────────────────────
-
-export interface CompanyWsEvents {
-  'companies:find_all': (query: unknown) => void;
-  'companies:find_one': (id: string) => void;
-  'companies:update': (payload: { id: string; dto: unknown }) => void;
-  'companies:deactivate': (payload: { id: string; reason?: string }) => void;
-  'companies:activate': (id: string) => void;
-  'companies:find_my_company': () => void;
-  ping: () => void;
-  pong: () => void;
-  'company:created': (data: { companyId: string; managerUserId: string; timestamp: Date }) => void;
-  'company:updated': (data: { companyId: string; managerUserId: string; timestamp: Date }) => void;
-  'company:deactivated': (data: { companyId: string; managerUserId: string; deactivatedBy: string; reason?: string; timestamp: Date }) => void;
-  'company:reactivated': (data: { companyId: string; managerUserId: string; adminId: string; timestamp: Date }) => void;
-  'company:deleted': (data: { companyId: string; timestamp: Date }) => void;
+export interface WsCommissionData {
+  [key: string]: unknown;
 }
 
-// ─── Orders Events ────────────────────────────────────────────────────────────
-
-export interface OrdersWsEvents {
-  'subscribe:order': (orderId: string) => void;
-  'order:created': (order: unknown) => void;
-  'order:status_changed': (data: { orderId: string; oldStatus: string; newStatus: string }) => void;
-  'order:payment_updated': (data: { orderId: string; paymentStatus: string }) => void;
-  'order:cancelled': (data: { orderId: string; reason?: string }) => void;
+export interface WsDashboardUpdatedPayload {
+  data: Partial<WsDashboardStats>;
+  managerId?: string;
 }
 
-// ─── Products Events ──────────────────────────────────────────────────────────
-
-export interface ProductsWsEvents {
-  createProduct: (payload: { dto: unknown }) => void;
-  updateProduct: (payload: { id: string; dto: unknown }) => void;
-  removeProduct: (payload: { id: string }) => void;
-  findAllProducts: (query: unknown) => void;
-  findOneProduct: (payload: { id: string }) => void;
-  ping: () => void;
-  pong: () => void;
-  'product:created': (data: unknown) => void;
-  'product:updated': (data: unknown) => void;
-  'product:deleted': (data: { productId: string; managerUserId: string; timestamp: Date }) => void;
-  'product:activated': (data: unknown) => void;
-  'product:deactivated': (data: unknown) => void;
-  'product:price_changed': (data: { productId: string; oldPrice: number; newPrice: number; timestamp: Date }) => void;
-  'product:stock_alert': (data: { productId: string; currentStock: number; threshold: number; timestamp: Date }) => void;
-  'products:bulk_deactivated': (data: { managerUserId: string; productCount: number; timestamp: Date }) => void;
+export interface WsCommissionUpdatedPayload {
+  data: WsCommissionData;
+  managerId: string;
 }
 
-// ─── Stock Events ─────────────────────────────────────────────────────────────
-
-export interface StockWsEvents {
-  'stock:alert': (data: { alert: unknown; managerId: string; timestamp: Date }) => void;
-  'stock:movement': (data: { movement: unknown; productId: string; managerId: string; timestamp: Date }) => void;
-  'stock:update': (data: { productId: string; newStock: number; managerId: string; timestamp: Date }) => void;
-  'stock:outage': (data: { productId: string; managerId: string; timestamp: Date }) => void;
+export interface WsStockAlertPayload {
+  data: {
+    productId: string;
+    currentStock: number;
+    threshold: number;
+    productName: string;
+  };
+  managerId: string;
 }
 
-// ─── Reviews Events ───────────────────────────────────────────────────────────
+// ============================================================================
+// AUTH namespace (/auth)
+// ============================================================================
 
-export interface ReviewsWsEvents {
-  'review:created': (review: unknown) => void;
-  'review:updated': (review: unknown) => void;
-  'review:deleted': (data: { reviewId: string; productId: string }) => void;
-  'rating:updated': (data: { productId: string; averageRating: number; reviewCount: number }) => void;
-  'company:rating_updated': (data: { managerProfileId: string; averageRating: number; ratedProductCount: number }) => void;
+export interface WsCheckTokenResponse {
+  valid: boolean;
+  userId?: string;
 }
 
-// ─── Users Events ─────────────────────────────────────────────────────────────
+// ============================================================================
+// CART namespace (/cart)
+// ============================================================================
 
-export interface UsersWsEvents {
-  ping: () => void;
-  getProfile: () => void;
-  updateProfile: (payload: { firstName?: string; lastName?: string; phone?: string }) => void;
-  changePassword: (payload: { oldPassword: string; newPassword: string }) => void;
-  getMySessions: () => void;
-  revokeSession: (payload: { sessionId: string }) => void;
-  getOnlineStatus: (payload: { userId: string }) => void;
-  getAllUsers: (payload: { page: number; limit: number }) => void;
-  getUserById: (payload: { id: string }) => void;
-  updateUserStatus: (payload: { id: string; isActive: boolean; reason?: string }) => void;
-  updateUserRole: (payload: { id: string; role: string; reason?: string }) => void;
-  deleteUser: (payload: { id: string }) => void;
-  getOnlineUsers: () => void;
-  getUserStatistics: () => void;
-  suspendUser: (payload: { id: string; until: string; reason: string }) => void;
-  pong: () => void;
-  userStatusChanged: (data: { userId: string; status: 'online' | 'offline'; timestamp: Date }) => void;
-  userStatusChangedByAdmin: (data: { userId: string; isActive: boolean; reason?: string; changedBy: string }) => void;
-  userRoleChanged: (data: { userId: string; newRole: string; changedBy: string }) => void;
-  userDeleted: (data: { userId: string; deletedBy: string }) => void;
-  profileUpdated: (data: { userId: string; updatedAt: Date }) => void;
-  passwordChanged: (data: { userId: string }) => void;
-  sessionRevoked: (data: { message: string }) => void;
-  accountDeleted: (data: { message: string }) => void;
-  userSuspended: (data: { userId: string; until: string; reason: string }) => void;
-  realTimeSale: (data: unknown) => void;
-  
+export interface WsCartUpdatedPayload {
+  cart: unknown;
+  userId: string;
+  timestamp: string;
 }
 
-// ─── Analytics Events ─────────────────────────────────────────────────────────
-
-export interface AnalyticsWsEvents {
-  // Outgoing (client → server)
-  getDashboardStats: () => void;
-  getSalesReport: (payload: { days?: number }) => void;
-  getTopProducts: (payload: { limit?: number }) => void;
-  getManagerStats: () => void;
-  getManagerDashboard: (payload: { managerId: string; from?: string; to?: string }) => void;
-  getManagerCommissions: (payload: { managerId?: string; period?: string }) => void;
-  getCommissions: (payload: { managerId?: string; status?: string }) => void;
-  getManagerDashboardComparison: (payload: { managerId: string; interval?: string; from?: string; to?: string }) => void;
-  ping: () => void;
-  
-  // Incoming (server → client)
-  pong: () => void;
-  'dashboard:updated': (data: { data: unknown; managerId?: string; timestamp: Date }) => void;
-  'commission:updated': (data: { data: unknown; managerId: string; timestamp: Date }) => void;
+export interface WsCartClearedPayload {
+  userId: string;
+  itemCount: number;
+  timestamp: string;
 }
 
-// ─── Categories Events ────────────────────────────────────────────────────────
-
-export interface CategoriesWsEvents {
-  // Outgoing (client → server)
-  getCategories: () => void;
-  getTree: () => void;
-  createCategory: (payload: { dto: unknown }) => void;
-  updateCategory: (payload: { id: string; updateDto: unknown }) => void;
-  deleteCategory: (payload: { id: string }) => void;
-  reorderCategories: (payload: { orders: { id: string; sortOrder: number }[] }) => void;
-  subscribeToCategory: (payload: { categoryId: string }) => void;
-  unsubscribeFromCategory: (payload: { categoryId: string }) => void;
-  ping: () => void;
-  
-  // Incoming (server → client)
-  pong: () => void;
-  'categories:loaded': (data: { categories: unknown[]; timestamp: Date }) => void;
-  'tree:loaded': (data: { tree: unknown[]; timestamp: Date }) => void;
-  'category:created': (data: { category: unknown; timestamp: Date }) => void;
-  'category:updated': (data: { category: unknown; timestamp: Date }) => void;
-  'category:deleted': (data: { id: string; timestamp: Date }) => void;
-  'tree:updated': (data: { tree: unknown[]; timestamp: Date }) => void;
-  'tree:mutated': (data: { tree: unknown[]; mutation: string; timestamp: Date }) => void;
-  'admin:category:created': (data: { category: unknown; createdBy?: string; timestamp: Date }) => void;
-  'admin:category:updated': (data: { category: unknown; updatedBy?: string; timestamp: Date }) => void;
-  'admin:category:deleted': (data: { id: string; deletedBy?: string; timestamp: Date }) => void;
-  'admin:tree:updated': (data: { tree: unknown[]; timestamp: Date }) => void;
-  'admin:tree:reordered': (data: { tree: unknown[]; userId?: string; timestamp: Date }) => void;
-  'admin:tree:mutated': (data: { tree: unknown[]; mutation: string; userId?: string; timestamp: Date }) => void;
-  'users:connected': (data: { publicCount: number; adminCount: number; timestamp: Date }) => void;
-  'subscribed:category': (data: { categoryId: string }) => void;
-  'unsubscribed:category': (data: { categoryId: string }) => void;
-  error: (data: { message: string }) => void;
+export interface WsCartConvertedPayload {
+  cart: unknown;
+  order: unknown;
+  userId: string;
+  timestamp: string;
 }
 
-export interface ContactsWsEvents {
-  // Outgoing (client → server)
-  ping: () => void;
-  'get-unread-count': () => void;
-  'get-statistics': () => void;
-  'subscribe-contacts': () => void;
-  'unsubscribe-contacts': () => void;
-  
-  // Incoming (server → client)
-  pong: () => void;
-  connected: (data: { message: string; timestamp: Date; adminCount: number; user: { email: string; role: string } }) => void;
-  'contact:created': (data: { contact: unknown; unreadCount: number; timestamp: Date }) => void;
-  'contact:responded': (data: { contactId: string; contact: unknown; repliedToEmail: string; timestamp: Date }) => void;
-  'contact:read': (data: { contactId: string; unreadCount: number; timestamp: Date }) => void;
-  'contacts:all_read': (data: { count: number; timestamp: Date }) => void;
-  'contact:deleted': (data: { contactId: string; permanent: boolean; unreadCount: number; timestamp: Date }) => void;
-  'statistics:updated': (data: { statistics: {
+export interface WsCartItemUnavailablePayload {
+  productId: string;
+  userId: string;
+  timestamp: string;
+}
+
+export interface WsCartPriceChangedPayload {
+  productId: string;
+  userId: string;
+  timestamp: string;
+}
+
+export interface WsOrderCreatedPayload {
+  orderId: string;
+  orderNumber: string;
+  totalAmount: number;
+  managerProfileId?: string;
+  status?: string;
+  timestamp: string;
+}
+
+export interface WsOrderStatusChangedPayload {
+  orderId: string;
+  orderNumber: string;
+  oldStatus: string;
+  newStatus: string;
+  timestamp: string;
+}
+
+export interface WsOrderPaymentUpdatedPayload {
+  orderId: string;
+  orderNumber: string;
+  paymentStatus: string;
+  timestamp: string;
+}
+
+export interface WsOrderCancelledPayload {
+  orderId: string;
+  orderNumber: string;
+  reason: string;
+  timestamp: string;
+}
+
+// ============================================================================
+// CATEGORIES namespace (/categories)
+// ============================================================================
+
+export interface WsCategory {
+  id: string;
+  name: string;
+  slug: string;
+  description: string | null;
+  photoUrl: string | null;
+  parentId: string | null;
+  sortOrder: number;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+  parent?: WsCategory | null;
+  children?: WsCategory[];
+  managerCount?: number;
+  productCount?: number;
+}
+
+export interface WsCategoriesLoadedPayload {
+  categories: WsCategory[];
+  timestamp: string;
+}
+
+export interface WsTreeLoadedPayload {
+  tree: WsCategory[];
+  timestamp: string;
+}
+
+export interface WsCategoryEventPayload {
+  category: WsCategory;
+  triggeredBy?: string;
+  timestamp?: string;
+}
+
+export interface WsCategoryDeletedPayload {
+  categoryId: string;
+  triggeredBy?: string;
+  timestamp?: string;
+}
+
+// ============================================================================
+// COMPANIES namespace (/companies)
+// ============================================================================
+
+export interface WsCompanyUpdatedPayload {
+  companyId: string;
+  triggeredBy: string;
+  timestamp: string;
+}
+
+export interface WsCompanyDeactivatedPayload {
+  companyId: string;
+  deactivatedBy: string;
+  reason?: string;
+  triggeredBy: string;
+  timestamp: string;
+}
+
+export interface WsCompanyReactivatedPayload {
+  companyId: string;
+  adminId: string;
+  triggeredBy: string;
+  timestamp: string;
+}
+
+export interface WsInitialCompanyPayload {
+  company: unknown;
+}
+
+// ============================================================================
+// CONTACTS namespace (/contacts)
+// ============================================================================
+
+export interface WsContact {
+  id: string;
+  email: string;
+  message: string;
+  isRead: boolean;
+  isResponded: boolean;
+  createdAt: string;
+}
+
+export interface WsContactCreatedPayload {
+  contact: WsContact;
+  unreadCount: number;
+}
+
+export interface WsContactRespondedPayload {
+  contactId: string;
+  contact: WsContact;
+  repliedToEmail: string;
+}
+
+export interface WsContactReadPayload {
+  contactId: string;
+  unreadCount: number;
+}
+
+export interface WsContactsStatisticsPayload {
+  statistics: {
     total: number;
     unread: number;
     responded: number;
@@ -345,28 +275,317 @@ export interface ContactsWsEvents {
     today: number;
     thisWeek: number;
     thisMonth: number;
-  }; timestamp: Date }) => void;
-  'statistics:refresh-requested': (data: { timestamp: Date }) => void;
-  'unread-count-update': (data: { count: number; timestamp: Date }) => void;
-  subscribed: (data: { channel: string; timestamp: Date }) => void;
-  unsubscribed: (data: { channel: string; timestamp: Date }) => void;
-  error: (data: { message: string }) => void;
+  };
 }
 
-// ─── Manager map (namespace → typed socket) ───────────────────────────────────
+// ============================================================================
+// ORDERS namespace (/orders)
+// ============================================================================
 
-export type WsEventMap = {
-  auth: AuthWsEvents;
-  cart: CartWsEvents;
-  companies: CompanyWsEvents;
-  orders: OrdersWsEvents;
-  products: ProductsWsEvents;
-  stock: StockWsEvents;
-  reviews: ReviewsWsEvents;
-  users: UsersWsEvents;
-  analytics: AnalyticsWsEvents;
-  categories: CategoriesWsEvents;
-  contacts: ContactsWsEvents;
-};
+export interface WsOrderDetail {
+  id: string;
+  orderNumber: string;
+  totalAmount: number;
+  orderStatus: string;
+  paymentStatus: string;
+  createdAt: string;
+  itemsCount?: number;
+}
 
-export type TypedSocket<N extends WsNamespace> = Socket<WsEventMap[N], WsEventMap[N]>;
+export interface WsOrdersEventPayload {
+  order: WsOrderDetail;
+  triggeredBy: string;
+  timestamp: string;
+}
+
+export interface WsMyOrdersPayload {
+  orders: WsOrderDetail[];
+  timestamp: string;
+}
+
+export interface WsOrdersSubscribedPayload {
+  orderId?: string;
+  type?: string;
+  timestamp: string;
+}
+
+// ============================================================================
+// PRODUCTS namespace (/products)
+// ============================================================================
+
+export interface WsProduct {
+  id: string;
+  name: string;
+  slug?: string;
+  reference?: string | null;
+  price: number;
+  discount?: number | null;
+  discountPrice?: number | null;
+  photoUrl: string;
+  stockQuantity: number;
+  lowStockThreshold: number;
+  isOutOfStock: boolean;
+  totalSold?: number;
+  averageRating?: number;
+  reviewCount?: number;
+  isActive: boolean;
+  managerProfileId: string;
+  categoryId?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface WsProductEventPayload {
+  product: WsProduct;
+  managerProfileId: string;
+}
+
+export interface WsProductStockAlertPayload {
+  productId: string;
+  currentStock: number;
+  threshold: number;
+}
+
+export interface WsProductPriceChangedPayload {
+  productId: string;
+  oldPrice: number;
+  newPrice: number;
+}
+
+// ============================================================================
+// REVIEWS namespace (/reviews)
+// ============================================================================
+
+export interface WsReview {
+  id: string;
+  userId: string;
+  productId: string;
+  rating: number;
+  title: string | null;
+  comment: string | null;
+  isVerified: boolean;
+  isVisible: boolean;
+  likeCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface WsReviewCreatedPayload {
+  review: WsReview;
+  productId: string;
+  managerProfileId?: string;
+  triggeredBy?: string;
+  timestamp: string;
+}
+
+export interface WsRatingUpdatedPayload {
+  productId: string;
+  averageRating: number;
+  reviewCount: number;
+  timestamp: string;
+}
+
+export interface WsCompanyRatingUpdatedPayload {
+  managerProfileId: string;
+  averageRating: number;
+  ratedProductCount: number;
+  timestamp: string;
+}
+
+export interface WsMyReviewsPayload {
+  reviews: unknown;
+  timestamp: string;
+}
+
+// ============================================================================
+// STOCK namespace (/stock)
+// ============================================================================
+
+export interface WsStockAlertDetail {
+  productId: string;
+  currentStock: number;
+  threshold: number;
+  productName: string;
+}
+
+export interface WsStockAlertEventPayload {
+  alert: WsStockAlertDetail;
+  triggeredBy: string;
+}
+
+export interface WsStockMovementPayload {
+  movement: { productId: string; quantity: number; type: 'in' | 'out' };
+  productId: string;
+  triggeredBy: string;
+}
+
+export interface WsStockUpdatePayload {
+  productId: string;
+  newStock: number;
+  oldStock: number;
+  triggeredBy: string;
+}
+
+export interface WsStockOutagePayload {
+  productId: string;
+  triggeredBy: string;
+}
+
+// ============================================================================
+// USERS namespace (/users)
+// ============================================================================
+
+export interface WsUserProfile {
+  id: string;
+  email: string;
+  firstName: string;
+  lastName: string;
+  fullName: string;
+  role: UserRole;
+  isActive: boolean;
+  createdAt: string;
+}
+
+export interface WsUserProfilePayload {
+  user: WsUserProfile;
+  timestamp: string;
+}
+
+export interface WsUserStatisticsPayload {
+  stats: {
+    total: number;
+    active: number;
+    inactive: number;
+    admin: number;
+    client: number;
+    manager: number;
+    createdLast30Days: number;
+    activeLast30Days: number;
+  };
+  timestamp: string;
+}
+
+export interface WsOnlineUsersPayload {
+  onlineUsers: string[];
+  count: number;
+}
+
+// ============================================================================
+// MAP événement → payload (pour typage du hook)
+// ============================================================================
+
+export interface WsEventMap {
+  // Commun à tous les namespaces
+  connected: WsConnectedPayload;
+  pong: WsPingPayload | void;
+  forced_disconnect: WsForcedDisconnectPayload;
+  error: { message: string; code?: string };
+
+  // Analytics
+  'dashboard:updated': WsDashboardUpdatedPayload;
+  'commission:updated': WsCommissionUpdatedPayload;
+
+  // Cart & Orders (cart namespace émet aussi des order events)
+  'cart:updated': WsCartUpdatedPayload;
+  'cart:cleared': WsCartClearedPayload;
+  'cart:converted': WsCartConvertedPayload;
+  'cart:item_unavailable': WsCartItemUnavailablePayload;
+  'cart:price_changed': WsCartPriceChangedPayload;
+  'cart:stock_changed': WsCartPriceChangedPayload;
+  'cart:expired': { userId: string; timestamp: string };
+  'cart:needs_refresh': { timestamp: string };
+  'order:created': WsOrderCreatedPayload;
+  'order:status_changed': WsOrderStatusChangedPayload;
+  'order:payment_updated': WsOrderPaymentUpdatedPayload;
+  'order:cancelled': WsOrderCancelledPayload;
+
+  // Categories
+  'categories:loaded': WsCategoriesLoadedPayload;
+  'tree:loaded': WsTreeLoadedPayload;
+  'tree:updated': WsTreeLoadedPayload;
+  'category:created': WsCategoryEventPayload;
+  'category:updated': WsCategoryEventPayload;
+  'category:deleted': WsCategoryDeletedPayload;
+  'subscribed:category': { categoryId: string; timestamp: string };
+
+  // Companies
+  'company:updated': WsCompanyUpdatedPayload;
+  'company:deactivated': WsCompanyDeactivatedPayload;
+  'company:reactivated': WsCompanyReactivatedPayload;
+  'company:deleted': { companyId: string; triggeredBy: string; timestamp: string };
+  'initial:company': WsInitialCompanyPayload;
+
+  // Contacts
+  'contact:created': WsContactCreatedPayload;
+  'contact:responded': WsContactRespondedPayload;
+  'contact:read': WsContactReadPayload;
+  'contacts:all_read': { count: number };
+  'contact:deleted': { contactId: string; permanent: boolean; unreadCount: number };
+  'statistics:updated': WsContactsStatisticsPayload;
+  'unread-count-update': number;
+  subscribed: { channel: string; timestamp: string };
+  unsubscribed: { channel: string; timestamp: string };
+
+  // Orders
+  'orders:subscribed': WsOrdersSubscribedPayload;
+  'orders:unsubscribed': { orderId?: string };
+  'orders:my_orders': WsMyOrdersPayload;
+  'orders:manager_orders': WsMyOrdersPayload;
+  'orders:recent': WsMyOrdersPayload;
+
+  // Products
+  'product:created': WsProductEventPayload;
+  'product:updated': WsProductEventPayload;
+  'product:deleted': { productId: string; managerProfileId: string };
+  'product:activated': WsProductEventPayload & { newStatus: boolean };
+  'product:deactivated': WsProductEventPayload & { newStatus: boolean };
+  'product:price_changed': WsProductPriceChangedPayload;
+  'product:stock_alert': WsProductStockAlertPayload;
+  'products:bulk_deactivated': { managerProfileId: string; productCount: number };
+
+  // Reviews
+  'review:created': WsReviewCreatedPayload;
+  'review:updated': WsReviewCreatedPayload;
+  'review:deleted': { reviewId: string; productId: string; timestamp: string };
+  'rating:updated': WsRatingUpdatedPayload;
+  'company:rating_updated': WsCompanyRatingUpdatedPayload;
+  'reviews:subscribed': { productId?: string; type?: string; timestamp: string };
+  'reviews:my_reviews': WsMyReviewsPayload;
+  'reviews:manager_stats': { stats: unknown; timestamp: string };
+  'reviews:admin_stats': { stats: unknown; timestamp: string };
+
+  // Stock
+  'stock:alert': WsStockAlertEventPayload;
+  'stock:movement': WsStockMovementPayload;
+  'stock:update': WsStockUpdatePayload;
+  'stock:outage': WsStockOutagePayload;
+  'stock:alerts': { alerts: unknown; timestamp: Date };
+  'stock:stats': { stats: unknown; timestamp: Date };
+  'stock:alert_resolved': { alert: unknown; timestamp: Date };
+
+  // Users
+  'users:profile': WsUserProfilePayload;
+  'users:statistics': WsUserStatisticsPayload;
+  'users:profileUpdated': { userId: string; updatedAt: Date };
+  'users:passwordChanged': { userId: string; timestamp: Date };
+  'users:statusChangedByAdmin': {
+    userId: string;
+    isActive: boolean;
+    reason?: string;
+    changedBy: string;
+  };
+  'users:roleChanged': { userId: string; newRole: UserRole; changedBy: string };
+  'users:deleted': { userId: string; deletedBy: string };
+  'users:suspended': { userId: string; until: string; reason: string };
+  'users:pong': { timestamp: Date };
+
+  // gateway:connection_status (émis aux admins par BaseGateway)
+  'gateway:connection_status': {
+    socketId: string;
+    userId: string | null;
+    userRole: UserRole | null;
+    isConnected: boolean;
+    timestamp: Date;
+    namespace: string;
+  };
+}

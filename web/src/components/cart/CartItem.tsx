@@ -1,36 +1,40 @@
 'use client';
 
-import { Minus, Plus, Trash2, AlertTriangle } from 'lucide-react';
+import { Minus, Plus, Trash2, AlertTriangle, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { CartItem as CartItemType } from '@/types/cart';
+import { cn } from '@/lib/utils';
+import { useCart } from '@/hooks/useCart';
+import type { CartItem as CartItemType } from '@/types/cart';
 
 interface CartItemProps {
   item: CartItemType;
-  onQuantityChange: (itemId: string, quantity: number) => void;
-  onRemove: (itemId: string) => void;
-  updating?: boolean;
+  className?: string;
 }
 
-export function CartItem({
-  item,
-  onQuantityChange,
-  onRemove,
-  updating,
-}: CartItemProps) {
-  const handleIncrement = () => {
+export function CartItem({ item, className }: CartItemProps) {
+  // ✅ Utilisation directe du hook useCart
+  const { updateCartItem, removeFromCart, isLoading } = useCart();
+  
+  const isUpdating = isLoading;
+
+  const handleIncrement = async () => {
     if (item.quantity < 100) {
-      onQuantityChange(item.id, item.quantity + 1);
+      await updateCartItem(item.id, { quantity: item.quantity + 1 });
     }
   };
 
-  const handleDecrement = () => {
+  const handleDecrement = async () => {
     if (item.quantity > 1) {
-      onQuantityChange(item.id, item.quantity - 1);
+      await updateCartItem(item.id, { quantity: item.quantity - 1 });
     }
+  };
+
+  const handleRemove = async () => {
+    await removeFromCart(item.id);
   };
 
   return (
-    <div className='bg-white rounded-xl border border-gray-100 p-4 space-y-4'>
+    <div className={cn('bg-white rounded-xl border border-gray-100 p-4 space-y-4', className)}>
       {/* Header with status */}
       <div className='flex items-start justify-between gap-4'>
         <div className='flex items-start gap-4 flex-1 min-w-0'>
@@ -75,11 +79,15 @@ export function CartItem({
         <Button
           variant='ghost'
           size='icon'
-          onClick={() => onRemove(item.id)}
-          disabled={updating}
+          onClick={handleRemove}
+          disabled={isUpdating}
           className='text-gray-400 hover:text-red-500 hover:bg-red-50'
         >
-          <Trash2 className='h-4 w-4' />
+          {isUpdating ? (
+            <Loader2 className='h-4 w-4 animate-spin' />
+          ) : (
+            <Trash2 className='h-4 w-4' />
+          )}
         </Button>
       </div>
 
@@ -88,7 +96,7 @@ export function CartItem({
         <div className='flex items-center gap-1 bg-gray-50 rounded-lg p-1'>
           <button
             onClick={handleDecrement}
-            disabled={item.quantity <= 1 || updating}
+            disabled={item.quantity <= 1 || isUpdating}
             className='w-8 h-8 rounded-md flex items-center justify-center hover:bg-white transition-colors disabled:opacity-50'
           >
             <Minus className='h-3.5 w-3.5' />
@@ -98,7 +106,7 @@ export function CartItem({
           </span>
           <button
             onClick={handleIncrement}
-            disabled={item.quantity >= 100 || updating}
+            disabled={item.quantity >= 100 || isUpdating}
             className='w-8 h-8 rounded-md flex items-center justify-center hover:bg-white transition-colors disabled:opacity-50'
           >
             <Plus className='h-3.5 w-3.5' />

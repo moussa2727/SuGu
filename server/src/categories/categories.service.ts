@@ -135,10 +135,11 @@ export class CategoriesService {
       await this.updateProductsCategoryPath(category.id);
     }
 
+    // Correction: utiliser triggeredBy au lieu de userId
     this.appEvents.emitCategories({
       type: 'category:created',
       category,
-      userId: 'ADMIN',
+      triggeredBy: 'ADMIN',
     });
 
     return this.categoriesRepository.findById(
@@ -227,10 +228,11 @@ export class CategoriesService {
 
     await this.invalidateTreeCache();
 
+    // Correction: utiliser triggeredBy au lieu de userId
     this.appEvents.emitCategories({
       type: 'category:updated',
       category: updated,
-      userId: 'ADMIN',
+      triggeredBy: 'ADMIN',
     });
 
     return this.categoriesRepository.findById(
@@ -280,10 +282,11 @@ export class CategoriesService {
     // Invalidation unique et complète — pas de doublon
     await this.invalidateTreeCache();
 
+    // Correction: utiliser triggeredBy au lieu de userId
     this.appEvents.emitCategories({
       type: 'category:deleted',
       categoryId: id,
-      userId: 'ADMIN',
+      triggeredBy: 'ADMIN',
     });
   }
 
@@ -366,10 +369,11 @@ export class CategoriesService {
     await this.categoriesRepository.reorderCategories(orders);
     await this.invalidateTreeCache();
 
+    // Correction: utiliser triggeredBy au lieu de userId
     this.appEvents.emitCategories({
       type: 'tree:reordered',
       tree: await this.getFullTree(),
-      userId: 'ADMIN',
+      triggeredBy: 'ADMIN',
     });
   }
 

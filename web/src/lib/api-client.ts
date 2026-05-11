@@ -3,12 +3,17 @@
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL;
 
 if (!API_BASE_URL) {
-  throw new Error('NEXT_PUBLIC_API_URL is not defined in environment variables');
+  throw new Error('NEXT_PUBLIC_API_URL is not defined');
 }
 
-interface ApiClientConfig {
-  baseURL: string;
-  timeout: number;
+interface QueuedRequest {
+  resolve: (value: unknown) => void;
+  reject: (reason?: unknown) => void;
+  config: {
+    method: string;
+    path: string;
+    options?: { params?: Record<string, unknown>; body?: unknown; headers?: HeadersInit };
+  };
 }
 
 class ApiClient {
@@ -17,9 +22,10 @@ class ApiClient {
   private isRefreshing = false;
   private refreshSubscribers: ((token: string) => void)[] = [];
   private refreshPromise: Promise<string> | null = null;
+  private requestQueue: QueuedRequest[] = [];
 
-  constructor(config: ApiClientConfig) {
-    this.baseURL = config.baseURL;
+  constructor(config: { baseURL: string; timeout: number }) {
+    this.baseURL = config.baseURL.replace(/\/$/, '');
     this.timeout = config.timeout;
   }
 
@@ -28,8 +34,46 @@ class ApiClient {
     this.refreshSubscribers = [];
   }
 
+  private addSubscriber(callback: (token: string) => void): void {
+    this.refreshSubscribers.push(callback);
+  }
+
+  private async processQueue(): Promise<void> {
+    if (this.requestQueue.length === 0) return;
+    
+    try {
+      const newToken = await this.refreshPromise;
+      
+      if (newToken) {
+        const queue = [...this.requestQueue];
+        this.requestQueue = [];
+        
+        for (const request of queue) {
+          try {
+            const result = await this.executeRequest(
+              request.config.method,
+              request.config.path,
+              request.config.options,
+              true
+            );
+            request.resolve(result);
+          } catch (error) {
+            request.reject(error);
+          }
+        }
+      } else {
+        const queue = [...this.requestQueue];
+        this.requestQueue = [];
+        queue.forEach(request => request.reject(new Error('Session expirée')));
+      }
+    } catch {
+      const queue = [...this.requestQueue];
+      this.requestQueue = [];
+      queue.forEach(request => request.reject(new Error('Session expirée')));
+    }
+  }
+
   private async refreshToken(): Promise<string> {
-    // If a refresh is already in progress, return its promise
     if (this.refreshPromise) {
       return this.refreshPromise;
     }
@@ -49,52 +93,49 @@ class ApiClient {
         const data = await response.json() as { access_token: string };
         const newToken = data.access_token;
 
-        try {
+        if (typeof window !== 'undefined') {
           const { useAuthStore } = await import('@/stores/auth.store');
           const { onTokenRefreshed } = await import('@/websocket/core/ws-auth-bridge');
+          
           useAuthStore.getState().setAccessToken(newToken);
           onTokenRefreshed(newToken);
-        } catch {
-          // Non-fatal
         }
 
+        this.onRefreshed(newToken);
         return newToken;
       } catch (error) {
         if (typeof window !== 'undefined') {
+          const { useAuthStore } = await import('@/stores/auth.store');
+          const { onLogout } = await import('@/websocket/core/ws-auth-bridge');
+          
+          useAuthStore.getState().reset();
+          onLogout();
           window.location.href = '/auth/connexion';
         }
-        throw new Error('Session expiree');
+        throw new Error('Session expirée');
       } finally {
         this.refreshPromise = null;
+        this.isRefreshing = false;
       }
     })();
 
     return this.refreshPromise;
   }
 
-  private buildUrl(url: string): string {
-    let base = this.baseURL;
-    if (base.endsWith('/')) base = base.slice(0, -1);
-
-    let path = url;
-    if (path.startsWith('/')) path = path.slice(1);
-
-    return `${base}/${path}`;
-  }
-
-  private async request<T>(
+  private async executeRequest<T>(
     method: string,
-    url: string,
-    options?: RequestInit & { params?: Record<string, unknown> },
-    retryCount = 0,
-  ): Promise<{ data: T; response: Response }> {
-    const fullUrlStr = this.buildUrl(url);
-    const fullUrl = new URL(fullUrlStr);
-
+    path: string,
+    options?: { params?: Record<string, unknown>; body?: unknown; headers?: HeadersInit },
+    skipRefresh = false,
+    retryCount = 0
+  ): Promise<T> {
+    const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+    const url = new URL(`${this.baseURL}${normalizedPath}`);
+    
     if (options?.params) {
       Object.entries(options.params).forEach(([key, value]) => {
         if (value !== undefined && value !== null) {
-          fullUrl.searchParams.append(key, String(value));
+          url.searchParams.append(key, String(value));
         }
       });
     }
@@ -102,8 +143,8 @@ class ApiClient {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), this.timeout);
 
-    const makeRequest = async (): Promise<Response> =>
-      fetch(fullUrl.toString(), {
+    try {
+      const response = await fetch(url.toString(), {
         method,
         headers: {
           'Content-Type': 'application/json',
@@ -111,167 +152,85 @@ class ApiClient {
         },
         credentials: 'include',
         signal: controller.signal,
-        body: options?.body,
+        body: options?.body ? JSON.stringify(options.body) : undefined,
       });
-
-    try {
-      let response = await makeRequest();
-
-      // Handle 401 and retry with refresh token (only once)
-      if (response.status === 401 && retryCount === 0 && !url.includes('/auth/refresh')) {
-        try {
-          // Wait for token refresh (this will queue multiple requests)
-          const newToken = await this.refreshToken();
-          
-          // Retry the original request with the new token
-          // The cookie will be sent automatically, but we also set the header
-          const retryResponse = await fetch(fullUrl.toString(), {
-            method,
-            headers: {
-              'Content-Type': 'application/json',
-              'Authorization': `Bearer ${newToken}`,
-              ...options?.headers,
-            },
-            credentials: 'include',
-            signal: controller.signal,
-            body: options?.body,
-          });
-
-          clearTimeout(timeoutId);
-
-          if (!retryResponse.ok) {
-            const errorData = await retryResponse.json().catch(() => ({})) as { message?: string };
-            throw new Error(errorData.message || `HTTP ${retryResponse.status}`);
-          }
-
-          if (retryResponse.status === 204) {
-            return { data: {} as T, response: retryResponse };
-          }
-
-          const data = await retryResponse.json() as T & { data?: T; statusCode?: number };
-
-          if (data && 'data' in data && 'statusCode' in data) {
-            return { data: data.data as T, response: retryResponse };
-          }
-
-          return { data, response: retryResponse };
-        } catch (refreshError) {
-          clearTimeout(timeoutId);
-          throw refreshError;
-        }
-      }
 
       clearTimeout(timeoutId);
 
+      if (response.status === 401 && !skipRefresh && !path.includes('/auth/refresh')) {
+        return new Promise((resolve, reject) => {
+          this.requestQueue.push({
+            resolve: resolve as (value: unknown) => void,
+            reject,
+            config: { method, path, options },
+          });
+          
+          if (!this.isRefreshing) {
+            this.isRefreshing = true;
+            this.refreshToken()
+              .finally(() => {
+                this.isRefreshing = false;
+                this.processQueue();
+              })
+              .catch(() => {
+                this.isRefreshing = false;
+              });
+          }
+        }) as Promise<T>;
+      }
+
+      const shouldRetry = retryCount < 3 && response.status >= 500 && ![501, 505].includes(response.status);
+      
+      if (shouldRetry) {
+        clearTimeout(timeoutId);
+        const delay = Math.pow(2, retryCount) * 1000;
+        await new Promise(resolve => setTimeout(resolve, delay));
+        return this.executeRequest(method, path, options, skipRefresh, retryCount + 1);
+      }
+
       if (!response.ok) {
-        const errorData = await response.json().catch(() => ({})) as { message?: string };
-        throw new Error(errorData.message || `HTTP ${response.status}`);
+        const error = await response.json().catch(() => ({ message: `HTTP ${response.status}` }));
+        throw new Error(error.message || `HTTP ${response.status}`);
       }
 
       if (response.status === 204) {
-        return { data: {} as T, response };
+        return {} as T;
       }
 
-      const data = await response.json() as T & { data?: T; statusCode?: number };
-
-      if (data && 'data' in data && 'statusCode' in data) {
-        return { data: data.data as T, response };
-      }
-
-      return { data, response };
+      return response.json();
     } catch (error) {
       clearTimeout(timeoutId);
       if (error instanceof Error && error.name === 'AbortError') {
-        throw new Error('La requete a expire');
+        throw new Error('La requête a expiré');
       }
       throw error;
     }
   }
 
-  async get<T>(
-    url: string,
-    options?: { params?: Record<string, unknown> },
-  ): Promise<{ data: T }> {
-    const result = await this.request<T>('GET', url, options);
-    return { data: result.data };
+  clearQueue(): void {
+    const queue = [...this.requestQueue];
+    this.requestQueue = [];
+    queue.forEach(request => request.reject(new Error('Requête annulée')));
   }
 
-  async post<T>(
-    url: string,
-    data?: unknown,
-    options?: {
-      params?: Record<string, unknown>;
-      headers?: Record<string, string>;
-    },
-  ): Promise<{ data: T }> {
-    const result = await this.request<T>('POST', url, {
-      ...options,
-      headers: {
-        'Content-Type': 'application/json',
-        ...options?.headers,
-      },
-      body: data ? JSON.stringify(data) : undefined,
-    });
-    return { data: result.data };
+  get<T>(path: string, params?: Record<string, unknown>): Promise<T> {
+    return this.executeRequest<T>('GET', path, { params });
   }
 
-  async patch<T>(
-    url: string,
-    data?: unknown,
-    options?: { params?: Record<string, unknown> },
-  ): Promise<{ data: T }> {
-    const result = await this.request<T>('PATCH', url, {
-      ...options,
-      body: data ? JSON.stringify(data) : undefined,
-    });
-    return { data: result.data };
+  post<T>(path: string, body?: unknown, params?: Record<string, unknown>): Promise<T> {
+    return this.executeRequest<T>('POST', path, { body, params });
   }
 
-  async delete<T>(
-    url: string,
-    options?: { params?: Record<string, unknown> },
-  ): Promise<{ data: T }> {
-    const result = await this.request<T>('DELETE', url, options);
-    return { data: result.data };
+  patch<T>(path: string, body?: unknown, params?: Record<string, unknown>): Promise<T> {
+    return this.executeRequest<T>('PATCH', path, { body, params });
   }
 
-  async put<T>(
-    url: string,
-    data?: unknown,
-    options?: { params?: Record<string, unknown> },
-  ): Promise<{ data: T }> {
-    const result = await this.request<T>('PUT', url, {
-      ...options,
-      body: data ? JSON.stringify(data) : undefined,
-    });
-    return { data: result.data };
+  delete<T>(path: string, params?: Record<string, unknown>): Promise<T> {
+    return this.executeRequest<T>('DELETE', path, { params });
   }
 
-  async getBlob(
-    url: string,
-    options?: { params?: Record<string, unknown> },
-  ): Promise<Blob> {
-    const fullUrlStr = this.buildUrl(url);
-    const fullUrl = new URL(fullUrlStr);
-
-    if (options?.params) {
-      Object.entries(options.params).forEach(([key, value]) => {
-        if (value !== undefined && value !== null) {
-          fullUrl.searchParams.append(key, String(value));
-        }
-      });
-    }
-
-    const response = await fetch(fullUrl.toString(), {
-      method: 'GET',
-      credentials: 'include',
-    });
-
-    if (!response.ok) {
-      throw new Error(`HTTP ${response.status}`);
-    }
-
-    return response.blob();
+  put<T>(path: string, body?: unknown, params?: Record<string, unknown>): Promise<T> {
+    return this.executeRequest<T>('PUT', path, { body, params });
   }
 }
 

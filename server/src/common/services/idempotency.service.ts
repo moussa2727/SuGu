@@ -31,20 +31,20 @@ export class IdempotencyService {
     operation: () => Promise<T>,
   ): Promise<T> {
     const cacheKey = this.key(prefix, idempotencyKey);
-    
+
     // 1. Vérifier si déjà complété
     const cached = await this.redis.get<IdempotencyRecord>(cacheKey);
-    
+
     if (cached) {
       if (cached.status === 'completed') {
         this.logger.debug(`Idempotency hit: ${cacheKey}`);
         return cached.response as T;
       }
-      
+
       if (cached.status === 'pending') {
         // Attendre max 5 secondes pour le résultat en cours
         for (let i = 0; i < 10; i++) {
-          await new Promise(resolve => setTimeout(resolve, 500));
+          await new Promise((resolve) => setTimeout(resolve, 500));
           const retry = await this.redis.get<IdempotencyRecord>(cacheKey);
           if (retry?.status === 'completed') {
             return retry.response as T;
@@ -55,12 +55,12 @@ export class IdempotencyService {
         }
         throw new Error('Operation timeout - please retry');
       }
-      
+
       if (cached.status === 'failed') {
         throw new Error(cached.error);
       }
     }
-    
+
     // 2. Marquer comme pending
     const pendingRecord: IdempotencyRecord = {
       status: 'pending',
@@ -68,11 +68,11 @@ export class IdempotencyService {
       createdAt: new Date(),
     };
     await this.redis.set(cacheKey, pendingRecord, this.TTL_PENDING);
-    
+
     // 3. Exécuter l'opération
     try {
       const result = await operation();
-      
+
       // 4. Marquer comme complété
       const completedRecord: IdempotencyRecord = {
         status: 'completed',
@@ -80,7 +80,7 @@ export class IdempotencyService {
         createdAt: new Date(),
       };
       await this.redis.set(cacheKey, completedRecord, this.TTL_SUCCESS);
-      
+
       return result;
     } catch (error) {
       // 5. Marquer comme échoué
@@ -91,7 +91,7 @@ export class IdempotencyService {
         createdAt: new Date(),
       };
       await this.redis.set(cacheKey, failedRecord, this.TTL_PENDING); // TTL court pour retry
-      
+
       throw error;
     }
   }

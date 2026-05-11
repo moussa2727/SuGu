@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   User,
   Mail,
@@ -9,6 +9,7 @@ import {
   Save,
   Shield,
   AlertCircle,
+  X,
 } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
@@ -26,89 +27,142 @@ import { useAuth } from '@/hooks/useAuth';
 import { useUsers } from '@/hooks/useUsers';
 import { updateProfileSchema } from '@/validators/user.validator';
 import { toast } from 'sonner';
-import { z } from 'zod';
+import { z } from 'zod'; // Ajout de l'import manquant
+import type { UpdateProfileFormData } from '@/validators/user.validator';
+import type { User as UserType } from '@/types/auth'; // Renommage pour éviter le conflit
 
-type UpdateProfileFormData = z.infer<typeof updateProfileSchema>;
-
+// Types pour le formulaire
 interface ProfileFormData extends UpdateProfileFormData {
   email?: string;
-  confirmPassword?: string;
 }
 
+// Constantes
+const MAX_AVATAR_SIZE = 5 * 1024 * 1024; // 5MB
+const ALLOWED_IMAGE_TYPES = ['image/jpeg', 'image/jpg', 'image/png', 'image/gif', 'image/webp'];
+const ALLOWED_IMAGE_EXTENSIONS = 'image/jpeg,image/jpg,image/png,image/gif,image/webp';
+
 export default function ProfilePage() {
-  const { user, updateUser } = useAuth();
-  const { 
-    updateAdminProfile, 
-    isLoading: usersLoading, 
+  // ==========================================================================
+  // HOOKS
+  // ==========================================================================
+  const { user, updateUser, isLoading: authLoading } = useAuth();
+  const {
+    updateAdminProfile,
+    isLoading: usersLoading,
     error: usersError,
-    clearError 
+    clearError,
   } = useUsers();
 
-  const [isLoading, setIsLoading] = useState(false);
-  const [showPassword, setShowPassword] = useState(false);
-  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
-  const [profileImage, setProfileImage] = useState<string | null>(null);
-  const [imageFile, setImageFile] = useState<File | null>(null);
+  // ==========================================================================
+  // ÉTATS LOCAUX UNIQUEMENT POUR L'UI (pas de logique métier redondante)
+  // ==========================================================================
+  const [formData, setFormData] = useState<ProfileFormData>({});
+  const [previewAvatar, setPreviewAvatar] = useState<string | null>(null);
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [isDirty, setIsDirty] = useState(false);
 
-  const [profileData, setProfileData] = useState<ProfileFormData>({
-    firstName: '',
-    lastName: '',
-    phone: '',
-    email: '',
-    confirmPassword: '',
-  });
+  // ==========================================================================
+  // MÉTHODES UTILITAIRES (sans redondance avec les stores)
+  // ==========================================================================
 
-  useEffect(() => {
-    if (user) {
-      setProfileData({
-        firstName: user.firstName || '',
-        lastName: user.lastName || '',
-        phone: user.phone || '',
-        email: user.email || '',
-        confirmPassword: '',
+  /**
+   * Synchronise le formulaire avec les données utilisateur
+   */
+  const syncFormWithUser = useCallback((userData: UserType | null) => {
+    if (userData) {
+      setFormData({
+        firstName: userData.firstName || '',
+        lastName: userData.lastName || '',
+        phone: userData.phone || '',
+        email: userData.email || '',
       });
-      setProfileImage(user.avatarUrl || null);
+      setPreviewAvatar(userData.avatarUrl || null);
     }
-  }, [user]);
+  }, []);
 
-  const validateForm = (): boolean => {
+  /**
+   * Détecte les champs modifiés par rapport à l'utilisateur original
+   */
+  const getChangedFields = useCallback((): {
+    firstName?: string;
+    lastName?: string;
+    phone?: string;
+    avatar?: File;
+  } => {
+    if (!user) return {};
+
+    const changed: {
+      firstName?: string;
+      lastName?: string;
+      phone?: string;
+      avatar?: File;
+    } = {};
+
+    if (formData.firstName && formData.firstName !== user.firstName) {
+      changed.firstName = formData.firstName;
+    }
+    if (formData.lastName && formData.lastName !== user.lastName) {
+      changed.lastName = formData.lastName;
+    }
+    if (formData.phone && formData.phone !== user.phone) {
+      changed.phone = formData.phone;
+    }
+    if (selectedFile) {
+      changed.avatar = selectedFile;
+    }
+
+    return changed;
+  }, [user, formData, selectedFile]);
+
+  /**
+   * Valide le formulaire avec le schéma existant
+   */
+  const validateForm = useCallback((): boolean => {
     try {
-      // Construire l'objet à valider avec seulement les champs du schéma
       const dataToValidate: UpdateProfileFormData = {};
-      
-      if (profileData.firstName) dataToValidate.firstName = profileData.firstName;
-      if (profileData.lastName) dataToValidate.lastName = profileData.lastName;
-      if (profileData.phone) dataToValidate.phone = profileData.phone;
-      
+
+      if (formData.firstName) dataToValidate.firstName = formData.firstName;
+      if (formData.lastName) dataToValidate.lastName = formData.lastName;
+      if (formData.phone) dataToValidate.phone = formData.phone;
+
       updateProfileSchema.parse(dataToValidate);
-      
-      // Vérification manuelle de la confirmation du mot de passe
-      if (profileData.confirmPassword && profileData.confirmPassword !== profileData.confirmPassword) {
-        setFieldErrors(prev => ({
-          ...prev,
-          confirmPassword: 'Les mots de passe ne correspondent pas'
-        }));
-        return false;
-      }
-      
       setFieldErrors({});
       return true;
     } catch (error) {
       if (error instanceof z.ZodError) {
         const errors: Record<string, string> = {};
-          error.issues.forEach((issue) => {
-            const path = issue.path[0] as string;
-            if (path) {
-              errors[path] = issue.message;
-            }
-          });
+        error.issues.forEach((issue: z.ZodIssue) => {
+          const path = issue.path[0] as string;
+          if (path) {
+            errors[path] = issue.message;
+          }
+        });
         setFieldErrors(errors);
       }
       return false;
     }
-  };
+  }, [formData]);
 
+  /**
+   * Réinitialise le formulaire
+   */
+  const resetForm = useCallback(() => {
+    syncFormWithUser(user);
+    setSelectedFile(null);
+    setFieldErrors({});
+    setIsDirty(false);
+    clearError();
+  }, [user, syncFormWithUser, clearError]);
+
+  // ==========================================================================
+  // GESTIONNAIRES D'ÉVÉNEMENTS
+  // ==========================================================================
+
+  /**
+   * Sauvegarde du profil
+   * Délègue la logique métier au hook useUsers
+   */
   const handleSaveProfile = async () => {
     if (!user) {
       toast.error('Utilisateur non authentifié');
@@ -120,105 +174,124 @@ export default function ProfilePage() {
       return;
     }
 
-    setIsLoading(true);
-    clearError();
+    const changedFields = getChangedFields();
+    if (Object.keys(changedFields).length === 0) {
+      toast.info('Aucune modification à enregistrer');
+      return;
+    }
 
     try {
-      // Préparer les données pour la mise à jour
-      const updateData: {
-        firstName?: string;
-        lastName?: string;
-        phone?: string;
-      } = {};
+      const result = await updateAdminProfile(changedFields);
 
-      if (profileData.firstName && profileData.firstName !== user.firstName) {
-        updateData.firstName = profileData.firstName;
+      if (result) {
+        // Mise à jour du store auth avec les nouvelles données
+        updateUser({
+          ...user,
+          firstName: result.firstName,
+          lastName: result.lastName,
+          phone: result.phone,
+          avatarUrl: result.avatarUrl,
+        });
+
+        // Mise à jour du preview local avec l'URL retournée
+        if (result.avatarUrl) {
+          setPreviewAvatar(result.avatarUrl);
+        }
+
+        toast.success('Profil mis à jour avec succès');
+        resetForm();
+      } else {
+        toast.error(usersError || 'Erreur lors de la mise à jour du profil');
       }
-      if (profileData.lastName && profileData.lastName !== user.lastName) {
-        updateData.lastName = profileData.lastName;
-      }
-      if (profileData.phone && profileData.phone !== user.phone) {
-        updateData.phone = profileData.phone;
-      }
-
-      // Si rien n'a changé
-      if (Object.keys(updateData).length === 0 && !imageFile) {
-        toast.info('Aucune modification à enregistrer');
-        setIsLoading(false);
-        return;
-      }
-
-      // Mise à jour du profil via le store
-      const result = await updateAdminProfile(updateData);
-
-      if (!result) {
-        toast.error(usersError || 'Erreur lors de la mise à jour');
-        setIsLoading(false);
-        return;
-      }
-
-      // Mettre à jour l'utilisateur localement
-      updateUser({
-        ...user,
-        firstName: updateData.firstName || user.firstName,
-        lastName: updateData.lastName || user.lastName,
-        phone: updateData.phone || user.phone,
-      });
-
-      toast.success('Profil mis à jour avec succès');
-
-      // Réinitialiser le champ de confirmation
-      setProfileData(prev => ({
-        ...prev,
-        confirmPassword: '',
-      }));
-      setFieldErrors({});
-      
-      if (imageFile) {
-        toast.info('La photo de profil sera mise à jour dans une version ultérieure');
-        setImageFile(null);
-      }
-      
     } catch (error) {
       console.error('Erreur lors de la mise à jour du profil:', error);
-      toast.error(usersError || 'Erreur lors de la mise à jour du profil');
-    } finally {
-      setIsLoading(false);
+      toast.error(
+        error instanceof Error ? error.message : 'Erreur lors de la mise à jour du profil',
+      );
     }
   };
 
-  const handleImageChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
+  /**
+   * Gestion du changement d'avatar
+   */
+  const handleImageChange = (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
-    if (file) {
-      if (file.size > 5 * 1024 * 1024) {
-        toast.error("L'image ne doit pas dépasser 5MB");
-        return;
-      }
+    if (!file) return;
 
-      if (!file.type.match(/image\/(jpeg|jpg|png|gif|webp)/)) {
-        toast.error("Format d'image non supporté. Utilisez JPG, PNG, GIF ou WEBP");
-        return;
-      }
+    // Validation taille
+    if (file.size > MAX_AVATAR_SIZE) {
+      toast.error("L'image ne doit pas dépasser 5MB");
+      return;
+    }
 
-      setImageFile(file);
-      const reader = new FileReader();
-      reader.onload = e => {
-        setProfileImage(e.target?.result as string);
-      };
-      reader.readAsDataURL(file);
+    // Validation type MIME
+    if (!ALLOWED_IMAGE_TYPES.includes(file.type)) {
+      toast.error("Format d'image non supporté. Utilisez JPG, PNG, GIF ou WEBP");
+      return;
+    }
+
+    setSelectedFile(file);
+    setIsDirty(true);
+
+    // Prévisualisation locale immédiate
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      setPreviewAvatar(e.target?.result as string);
+    };
+    reader.readAsDataURL(file);
+  };
+
+  /**
+   * Suppression de l'avatar sélectionné (annule le changement)
+   */
+  const handleClearSelectedAvatar = () => {
+    setSelectedFile(null);
+    setPreviewAvatar(user?.avatarUrl || null);
+    setIsDirty(true);
+  };
+
+  /**
+   * Gestion des changements de champs texte
+   */
+  const handleInputChange = (field: keyof ProfileFormData, value: string) => {
+    setFormData((prev) => ({ ...prev, [field]: value }));
+    setIsDirty(true);
+    // Efface l'erreur du champ si elle existe
+    if (fieldErrors[field]) {
+      setFieldErrors((prev) => {
+        const newErrors = { ...prev };
+        delete newErrors[field];
+        return newErrors;
+      });
     }
   };
 
-  const getInitials = () => {
-    return `${(profileData.firstName?.charAt(0) || 'U')}${(profileData.lastName?.charAt(0) || '')}`.toUpperCase();
-  };
+  // ==========================================================================
+  // EFFETS
+  // ==========================================================================
 
-  const isLoadingState = isLoading || usersLoading;
+  // Synchronisation initiale et réaction aux changements utilisateur
+  useEffect(() => {
+    syncFormWithUser(user);
+  }, [user, syncFormWithUser]);
+
+  // ==========================================================================
+  // RENDU
+  // ==========================================================================
+
+  const isLoading = authLoading || usersLoading;
+  const initials = useMemo(() => {
+    return `${formData.firstName?.charAt(0) || 'U'}${formData.lastName?.charAt(0) || ''}`.toUpperCase();
+  }, [formData.firstName, formData.lastName]);
+
+  const isAdmin = user?.role === 'ADMIN';
+  const hasAvatarPreview = previewAvatar !== null;
+  const hasSelectedFile = selectedFile !== null;
 
   return (
     <div className='min-h-screen p-4 md:p-6 lg:p-8'>
       <div className='max-w-5xl mx-auto space-y-4 md:space-y-6'>
-        {/* Header */}
+        {/* HEADER */}
         <div className='flex flex-col md:flex-row md:items-center md:justify-between gap-4'>
           <div>
             <h1 className='text-2xl md:text-3xl font-bold bg-linear-to-r from-gray-900 to-gray-600 bg-clip-text text-transparent'>
@@ -228,7 +301,7 @@ export default function ProfilePage() {
               Gérez vos informations personnelles
             </p>
           </div>
-          {user?.role === 'ADMIN' && (
+          {isAdmin && (
             <Badge variant='info' size='lg' className='w-fit'>
               <Shield className='h-3 w-3 md:h-4 md:w-4 mr-1' />
               Administrateur
@@ -236,7 +309,7 @@ export default function ProfilePage() {
           )}
         </div>
 
-        {/* Affichage des erreurs globales */}
+        {/* ERREURS GLOBALES (depuis le store) */}
         {usersError && (
           <Alert variant='destructive'>
             <AlertCircle className='h-4 w-4' />
@@ -245,27 +318,27 @@ export default function ProfilePage() {
         )}
 
         <div className='space-y-4 md:space-y-6'>
-          {/* Photo de profil */}
+          {/* PHOTO DE PROFIL */}
           <Card className='overflow-hidden'>
             <CardHeader className='text-center pb-4'>
               <CardTitle className='text-lg'>Photo de profil</CardTitle>
               <CardDescription>
-                Cliquez sur l'image pour la modifier
+                Cliquez sur l'icône appareil photo pour choisir une image
               </CardDescription>
             </CardHeader>
             <CardContent className='flex flex-col items-center space-y-4'>
               <div className='relative group'>
                 <div className='relative w-32 h-32 md:w-40 md:h-40 rounded-full overflow-hidden bg-linear-to-br from-blue-500 to-purple-600 shadow-lg transition-all duration-300 group-hover:scale-105'>
-                  {profileImage ? (
+                  {hasAvatarPreview ? (
                     // eslint-disable-next-line @next/next/no-img-element
                     <img
-                      src={profileImage}
+                      src={previewAvatar}
                       alt='Avatar'
                       className='w-full h-full object-cover'
                     />
                   ) : (
                     <div className='w-full h-full flex items-center justify-center text-white text-4xl md:text-5xl font-bold'>
-                      {getInitials()}
+                      {initials}
                     </div>
                   )}
                 </div>
@@ -278,10 +351,10 @@ export default function ProfilePage() {
                   <input
                     id='avatar-upload'
                     type='file'
-                    accept='image/*'
+                    accept={ALLOWED_IMAGE_EXTENSIONS}
                     className='hidden'
                     onChange={handleImageChange}
-                    disabled={isLoadingState}
+                    disabled={isLoading}
                   />
                 </label>
               </div>
@@ -292,145 +365,127 @@ export default function ProfilePage() {
                 Taille max: 5MB
               </p>
 
-              {imageFile && (
+              {hasSelectedFile && (
                 <Alert variant='info' className='text-xs'>
                   <AlertCircle className='h-3 w-3' />
-                  <AlertDescription>
-                    Nouvelle photo prête à être enregistrée
+                  <AlertDescription className='flex items-center justify-between'>
+                    <span>Nouvelle photo sélectionnée — cliquez sur "Enregistrer" pour l'appliquer</span>
+                    <Button
+                      variant='ghost'
+                      size='sm'
+                      className='h-6 w-6 p-0'
+                      onClick={handleClearSelectedAvatar}
+                    >
+                      <X className='h-3 w-3' />
+                    </Button>
                   </AlertDescription>
                 </Alert>
               )}
             </CardContent>
           </Card>
 
-          {/* Formulaire */}
-          <div className='space-y-4 md:space-y-6'>
-            {/* Informations personnelles */}
-            <Card>
-              <CardHeader>
-                <CardTitle className='flex items-center gap-2 text-lg md:text-xl'>
-                  <User className='h-5 w-5 text-blue-600' />
-                  Informations personnelles
-                </CardTitle>
-                <CardDescription>
-                  Mettez à jour vos informations de base
-                </CardDescription>
-              </CardHeader>
-              <CardContent className='space-y-4'>
-                <div className='grid grid-cols-1 sm:grid-cols-2 gap-4'>
-                  <div>
-                    <Label htmlFor='firstName'>Prénom</Label>
-                    <Input
-                      id='firstName'
-                      value={profileData.firstName || ''}
-                      onChange={e =>
-                        setProfileData({
-                          ...profileData,
-                          firstName: e.target.value,
-                        })
-                      }
-                      placeholder='Votre prénom'
-                      startIcon={<User className='h-4 w-4' />}
-                      error={!!fieldErrors.firstName}
-                      helperText={fieldErrors.firstName}
-                      required
-                    />
-                  </div>
-
-                  <div>
-                    <Label htmlFor='lastName'>Nom</Label>
-                    <Input
-                      id='lastName'
-                      value={profileData.lastName || ''}
-                      onChange={e =>
-                        setProfileData({
-                          ...profileData,
-                          lastName: e.target.value,
-                        })
-                      }
-                      placeholder='Votre nom'
-                      startIcon={<User className='h-4 w-4' />}
-                      error={!!fieldErrors.lastName}
-                      helperText={fieldErrors.lastName}
-                      required
-                    />
-                  </div>
-                </div>
-
+          {/* INFORMATIONS PERSONNELLES */}
+          <Card>
+            <CardHeader>
+              <CardTitle className='flex items-center gap-2 text-lg md:text-xl'>
+                <User className='h-5 w-5 text-blue-600' />
+                Informations personnelles
+              </CardTitle>
+              <CardDescription>
+                Mettez à jour vos informations de base
+              </CardDescription>
+            </CardHeader>
+            <CardContent className='space-y-4'>
+              <div className='grid grid-cols-1 sm:grid-cols-2 gap-4'>
                 <div>
-                  <Label htmlFor='email'>Email</Label>
+                  <Label htmlFor='firstName'>Prénom</Label>
                   <Input
-                    id='email'
-                    type='email'
-                    value={profileData.email || ''}
-                    disabled
-                    startIcon={<Mail className='h-4 w-4' />}
-                    className='bg-gray-50 cursor-not-allowed'
-                    helperText="L'email ne peut pas être modifié"
+                    id='firstName'
+                    value={formData.firstName || ''}
+                    onChange={(e) => handleInputChange('firstName', e.target.value)}
+                    placeholder='Votre prénom'
+                    startIcon={<User className='h-4 w-4' />}
+                    error={!!fieldErrors.firstName}
+                    helperText={fieldErrors.firstName}
+                    required
+                    disabled={isLoading}
                   />
                 </div>
 
                 <div>
-                  <Label htmlFor='phone'>Téléphone</Label>
+                  <Label htmlFor='lastName'>Nom</Label>
                   <Input
-                    id='phone'
-                    type='tel'
-                    value={profileData.phone || ''}
-                    onChange={e =>
-                      setProfileData({ ...profileData, phone: e.target.value })
-                    }
-                    placeholder='+33 6 12 34 56 78'
-                    startIcon={<Phone className='h-4 w-4' />}
-                    error={!!fieldErrors.phone}
-                    helperText={fieldErrors.phone || 'Format: +33 ou 06 ou 07'}
+                    id='lastName'
+                    value={formData.lastName || ''}
+                    onChange={(e) => handleInputChange('lastName', e.target.value)}
+                    placeholder='Votre nom'
+                    startIcon={<User className='h-4 w-4' />}
+                    error={!!fieldErrors.lastName}
+                    helperText={fieldErrors.lastName}
+                    required
+                    disabled={isLoading}
                   />
                 </div>
-              </CardContent>
-            </Card>
+              </div>
 
-            {/* Actions */}
-            <div className='flex flex-col sm:flex-row gap-3 justify-end'>
-              <Button
-                variant='outline'
-                onClick={() => {
-                  if (user) {
-                    setProfileData({
-                      firstName: user.firstName || '',
-                      lastName: user.lastName || '',
-                      phone: user.phone || '',
-                      email: user.email || '',
-                      confirmPassword: '',
-                    });
-                    setProfileImage(user.avatarUrl || null);
-                    setImageFile(null);
-                    setFieldErrors({});
-                    clearError();
-                  }
-                }}
-                disabled={isLoadingState}
-                className='w-full sm:w-auto'
-              >
-                Annuler
-              </Button>
+              <div>
+                <Label htmlFor='email'>Email</Label>
+                <Input
+                  id='email'
+                  type='email'
+                  value={formData.email || ''}
+                  disabled
+                  startIcon={<Mail className='h-4 w-4' />}
+                  className='bg-gray-50 cursor-not-allowed'
+                  helperText="L'email ne peut pas être modifié"
+                />
+              </div>
 
-              <Button
-                onClick={handleSaveProfile}
-                disabled={isLoadingState}
-                className='w-full sm:w-auto'
-              >
-                {isLoadingState ? (
-                  <>
-                    <div className='h-4 w-4 mr-2 animate-spin rounded-full border-2 border-white border-t-transparent' />
-                    Enregistrement...
-                  </>
-                ) : (
-                  <>
-                    <Save className='h-4 w-4 mr-2' />
-                    Enregistrer les modifications
-                  </>
-                )}
-              </Button>
-            </div>
+              <div>
+                <Label htmlFor='phone'>Téléphone</Label>
+                <Input
+                  id='phone'
+                  type='tel'
+                  value={formData.phone || ''}
+                  onChange={(e) => handleInputChange('phone', e.target.value)}
+                  placeholder='+33 6 12 34 56 78'
+                  startIcon={<Phone className='h-4 w-4' />}
+                  error={!!fieldErrors.phone}
+                  helperText={fieldErrors.phone || 'Format: +33 ou 06 ou 07'}
+                  disabled={isLoading}
+                />
+              </div>
+            </CardContent>
+          </Card>
+
+          {/* ACTIONS */}
+          <div className='flex flex-col sm:flex-row gap-3 justify-end'>
+            <Button
+              variant='outline'
+              onClick={resetForm}
+              disabled={isLoading || !isDirty}
+              className='w-full sm:w-auto'
+            >
+              Annuler
+            </Button>
+
+            <Button
+              onClick={handleSaveProfile}
+              disabled={isLoading || !isDirty}
+              className='w-full sm:w-auto'
+            >
+              {isLoading ? (
+                <>
+                  <div className='h-4 w-4 mr-2 animate-spin rounded-full border-2 border-white border-t-transparent' />
+                  Enregistrement...
+                </>
+              ) : (
+                <>
+                  <Save className='h-4 w-4 mr-2' />
+                  Enregistrer les modifications
+                </>
+              )}
+            </Button>
           </div>
         </div>
       </div>

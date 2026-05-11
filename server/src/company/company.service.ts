@@ -1,5 +1,5 @@
 // ============================================================================
-// COMPANY SERVICE
+// COMPANY SERVICE - Version corrigée avec AppEventsService
 // ============================================================================
 
 import {
@@ -60,7 +60,9 @@ export class CompanyService {
     });
 
     if (recentCompany) {
-      this.logger.debug(`Returning existing recent company ${recentCompany.id}`);
+      this.logger.debug(
+        `Returning existing recent company ${recentCompany.id}`,
+      );
       return this.mapToResponse(recentCompany);
     }
 
@@ -120,6 +122,7 @@ export class CompanyService {
     );
     return this.mapToResponse(profile);
   }
+
   // ==========================================================================
   // LECTURE
   // ==========================================================================
@@ -153,8 +156,6 @@ export class CompanyService {
       where.isVerified = isVerified;
     }
 
-    // [B3] Cache key includes search; cache is intentionally skipped for
-    //      search queries (results are highly varied and short-lived).
     const cacheKey = `companies:list:${JSON.stringify({ page, limit, search: search ?? null, city: city ?? null, isVerified: isVerified ?? null, includeInactive })}`;
     const shouldCache = page === 1 && limit <= 20 && !search;
     if (shouldCache) {
@@ -358,10 +359,11 @@ export class CompanyService {
 
     await this.invalidateCompanyCaches(profile.userId);
 
+    // CORRECTION: utiliser triggeredBy au lieu de managerUserId
     this.appEvents.emitCompany({
       type: 'company:updated',
       companyId: updated.id,
-      managerUserId: updated.userId,
+      triggeredBy: userId,
     });
 
     this.logger.log(`Company mise à jour: ${updated.companyName}`);
@@ -451,7 +453,6 @@ export class CompanyService {
         },
       });
 
-      // Count returned directly from updateMany — atomic and authoritative
       const { count } = await tx.product.updateMany({
         where: {
           managerProfileId: profile.id,
@@ -489,10 +490,11 @@ export class CompanyService {
 
     await this.invalidateCompanyCaches(managerUserId);
 
+    // CORRECTION: utiliser triggeredBy au lieu de managerUserId
     this.appEvents.emitCompany({
       type: 'company:deactivated',
       companyId: profile.id,
-      managerUserId,
+      triggeredBy: adminId,
       deactivatedBy: adminId,
       reason,
     });
@@ -570,10 +572,11 @@ export class CompanyService {
 
     await this.invalidateCompanyCaches(managerUserId);
 
+    // CORRECTION: utiliser triggeredBy au lieu de managerUserId
     this.appEvents.emitCompany({
       type: 'company:deactivated',
       companyId: profile.id,
-      managerUserId,
+      triggeredBy: managerUserId,
       deactivatedBy: managerUserId,
       reason,
     });
@@ -588,19 +591,6 @@ export class CompanyService {
   // RÉACTIVATION — ADMIN uniquement
   // ==========================================================================
 
-  /**
-   * [B1] FIX: reactivateCompany previously filtered by deactivatedBy: adminId,
-   * which would fail if a different admin reactivates the company.
-   *
-   * Corrected strategy:
-   *   - Reactivate ALL non-deleted inactive products for the manager.
-   *   - This is safe because deactivation is an atomic cascade: when a company
-   *     is deactivated, ALL its products are deactivated together. Reactivating
-   *     the company should restore exactly that set.
-   *   - Products the manager had manually deactivated BEFORE the admin cascade
-   *     will also be restored. If this is undesired, the UI should warn the admin
-   *     to review product status after reactivation.
-   */
   async reactivateCompany(
     companyId: string,
     adminId: string,
@@ -633,8 +623,6 @@ export class CompanyService {
         },
       });
 
-      // [B1] Reactivate ALL non-deleted inactive products, regardless of who
-      // deactivated them. This is consistent with the cascade model.
       const { count } = await tx.product.updateMany({
         where: {
           managerProfileId: profile.id,
@@ -654,10 +642,12 @@ export class CompanyService {
     });
 
     await this.invalidateCompanyCaches(profile.userId);
+
+    // CORRECTION: utiliser triggeredBy au lieu de managerUserId
     this.appEvents.emitCompany({
       type: 'company:reactivated',
       companyId: profile.id,
-      managerUserId: profile.userId,
+      triggeredBy: adminId,
       adminId,
     });
 
@@ -671,7 +661,7 @@ export class CompanyService {
   // SUPPRESSION — ADMIN uniquement
   // ==========================================================================
 
-  async remove(id: string): Promise<void> {
+  async remove(id: string, adminId: string): Promise<void> {
     const profile = await this.prisma.managerProfile.findUnique({
       where: { id },
     });
@@ -697,9 +687,12 @@ export class CompanyService {
 
     await this.invalidateCompanyCaches(profile.userId);
 
-    // Emit deleted event — CompanyGateway subscribes and can force-disconnect
-    // the manager's WebSocket connections in its event handler.
-    this.appEvents.emitCompany({ type: 'company:deleted', companyId: id });
+    // CORRECTION: type 'company:deleted' nécessite triggeredBy
+    this.appEvents.emitCompany({
+      type: 'company:deleted',
+      companyId: id,
+      triggeredBy: adminId,
+    });
 
     this.logger.log(`Company supprimée définitivement: ${id}`);
   }

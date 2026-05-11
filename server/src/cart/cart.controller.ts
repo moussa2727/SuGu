@@ -84,7 +84,7 @@ export class CartController {
   })
   @ApiHeader({
     name: 'idempotency-key',
-    description: 'Clé d\'idempotence (UUID) pour éviter les doublons',
+    description: "Clé d'idempotence (UUID) pour éviter les doublons",
     required: true,
   })
   @ApiResponse({
@@ -216,7 +216,7 @@ export class CartController {
   @ApiBearerAuth()
   @ApiHeader({
     name: 'idempotency-key',
-    description: 'Clé d\'idempotence (UUID) pour éviter les doublons',
+    description: "Clé d'idempotence (UUID) pour éviter les doublons",
     required: true,
   })
   @ApiOperation({ summary: 'Ajouter un produit au panier authentifié' })
@@ -235,10 +235,8 @@ export class CartController {
     @CurrentUser() user: { id: string },
     @IdempotencyKey() idempotencyKey: string,
   ): Promise<CartResponseDto> {
-    return this.idempotencyService.execute(
-      'add-to-cart',
-      idempotencyKey,
-      () => this.cartService.addToCart(user.id, dto),
+    return this.idempotencyService.execute('add-to-cart', idempotencyKey, () =>
+      this.cartService.addToCart(user.id, dto),
     );
   }
 
@@ -298,7 +296,8 @@ export class CartController {
   @ApiBearerAuth()
   @ApiHeader({
     name: 'idempotency-key',
-    description: 'Clé d\'idempotence (UUID) pour éviter les doublons de commande',
+    description:
+      "Clé d'idempotence (UUID) pour éviter les doublons de commande",
     required: true,
   })
   @ApiOperation({ summary: 'Convertir le panier en commande' })
@@ -308,10 +307,8 @@ export class CartController {
     @CurrentUser() user: { id: string },
     @IdempotencyKey() idempotencyKey: string,
   ): Promise<{ orderId: string; orderNumber: string }> {
-    return this.idempotencyService.execute(
-      'checkout',
-      idempotencyKey,
-      () => this.cartService.convertToOrder(user.id),
+    return this.idempotencyService.execute('checkout', idempotencyKey, () =>
+      this.cartService.convertToOrder(user.id),
     );
   }
 
@@ -332,7 +329,7 @@ export class CartController {
   })
   @ApiHeader({
     name: 'idempotency-key',
-    description: 'Clé d\'idempotence (UUID) pour éviter les doubles fusions',
+    description: "Clé d'idempotence (UUID) pour éviter les doubles fusions",
     required: true,
   })
   @ApiOperation({
@@ -355,10 +352,8 @@ export class CartController {
         'x-session-id header requis pour la fusion',
       );
     }
-    return this.idempotencyService.execute(
-      'merge-carts',
-      idempotencyKey,
-      () => this.cartService.mergeCarts(sessionId, user.id),
+    return this.idempotencyService.execute('merge-carts', idempotencyKey, () =>
+      this.cartService.mergeCarts(sessionId, user.id),
     );
   }
 

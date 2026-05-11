@@ -5,8 +5,7 @@ import { ChevronLeft, ChevronRight, TrendingUp } from 'lucide-react';
 import { ProductGrid } from '@/components/products/ProductGrid';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
-import { Product } from '@/types/product';
-import { useFavorites } from '@/hooks/useFavorites';
+import type { Product } from '@/types/product';
 
 interface TopProductsProps {
   title?: string;
@@ -27,7 +26,6 @@ export function TopProducts({
   className,
   onAddToCart,
 }: TopProductsProps) {
-  const { favorites, toggleFavorite, isFavorite } = useFavorites();
   const [currentPage, setCurrentPage] = useState(0);
   const itemsPerPage = 4;
 
@@ -40,10 +38,6 @@ export function TopProducts({
 
   const handlePrev = () => setCurrentPage(p => Math.max(0, p - 1));
   const handleNext = () => setCurrentPage(p => Math.min(totalPages - 1, p + 1));
-
-  const handleToggleFavorite = (product: Product) => {
-    toggleFavorite(product.id);
-  };
 
   if (loading) {
     return (
@@ -98,12 +92,11 @@ export function TopProducts({
         )}
       </div>
 
+      {/* ✅ ProductGrid utilise son propre hook useFavorites */}
       <ProductGrid
         products={currentProducts}
         columns={4}
-        favoriteIds={favorites}
         onAddToCart={onAddToCart}
-        onToggleFavorite={handleToggleFavorite}
       />
     </div>
   );

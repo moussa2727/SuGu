@@ -10,7 +10,7 @@ import { CloudinaryModule } from '@/common/cloudinary/cloudinary.module';
 import { RedisConfig } from '@/config/redis.config';
 import { NotificationProcessor } from './processors/notification.processor';
 import { InvoiceProcessor } from './processors/invoice.processor';
-import { InvoiceModule } from '@/common/invoice/invoice.module'; // ✅ AJOUTER
+import { InvoiceModule } from '@/common/invoice/invoice.module'; // AJOUTER
 
 // Configuration BullMQ
 const BULL_QUEUE_ATTEMPTS = 5;

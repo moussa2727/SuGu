@@ -12,7 +12,7 @@ import { MailModule } from '@/mail/mail.module';
 import { CronModule } from '@/crons/cron.module';
 import { TokensModule } from '@/tokens/tokens.module';
 import { QueueModule } from '@/queue/queue.module';
-
+import { FavoritesModule } from '@/products/favorites/favorites.module';
 // Common
 import { JwtAuthGuard } from '@/common/guards/jwt-auth.guard';
 import { RolesGuard } from '@/common/guards/roles.guard';
@@ -38,6 +38,7 @@ import { CartModule } from '@/cart/cart.module';
 import { CategoriesModule } from '@/categories/categories.module';
 import { StockModule } from '@/stock/stock.module';
 import { CommonModule } from '@/common/common.module';
+import { AppEventsModule } from './common/events/appevents.module';
 
 @Module({
   imports: [
@@ -75,14 +76,15 @@ import { CommonModule } from '@/common/common.module';
     MailModule,
     CronModule,
     CacheModule,
+    AppEventsModule,
 
-    // Modules fonctionnels - ordre métier issu de .windsurf/readme.md
     AuthModule,
     UsersModule,
     UploadModule,
     CompanyModule,
     CategoriesModule,
     ProductsModule,
+    FavoritesModule,
     StockModule,
     CartModule,
     OrdersModule,

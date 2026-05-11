@@ -19,8 +19,7 @@ import { IdempotencyService } from '@/common/services/idempotency.service';
     }),
   ],
   controllers: [ReviewsController],
-  providers: [ReviewsService, ReviewsGateway,    IdempotencyService,
-  ],
+  providers: [ReviewsService, ReviewsGateway, IdempotencyService],
   exports: [ReviewsService],
 })
 export class ReviewsModule {}

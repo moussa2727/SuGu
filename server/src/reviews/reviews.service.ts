@@ -1,5 +1,6 @@
 // ============================================================================
 // ReviewsService
+// ============================================================================
 
 import {
   BadRequestException,
@@ -39,13 +40,18 @@ export class ReviewsService {
   ) {}
 
   // ── Create ───────────────────────────────────────────────────────────────────
-  async create(dto: CreateReviewDto, user: CurrentUser): Promise<ReviewResponseDto> {
+  async create(
+    dto: CreateReviewDto,
+    user: CurrentUser,
+  ): Promise<ReviewResponseDto> {
     // 1. Vérifier que l'utilisateur est actif
     const activeUser = await this.prisma.user.findFirst({
       where: { id: user.id, isActive: true, isDeleted: false },
     });
     if (!activeUser) {
-      throw new ForbiddenException('Compte inactif, vous ne pouvez pas laisser d\'avis');
+      throw new ForbiddenException(
+        "Compte inactif, vous ne pouvez pas laisser d'avis",
+      );
     }
 
     // Vérification idempotente : avis récent identique
@@ -53,7 +59,7 @@ export class ReviewsService {
       where: {
         userId: user.id,
         productId: dto.productId,
-        createdAt: { gte: new Date(Date.now() - 10 * 1000) }, // 10 secondes
+        createdAt: { gte: new Date(Date.now() - 10 * 1000) },
       },
       orderBy: { createdAt: 'desc' },
     });
@@ -70,12 +76,12 @@ export class ReviewsService {
         id: true,
         name: true,
         managerProfileId: true,
-        managerProfile: { 
-          select: { id: true }
-        }
+        managerProfile: {
+          select: { id: true },
+        },
       },
     });
-    
+
     if (!product) throw new NotFoundException('Produit non trouvé');
 
     // 3. Vérifier que l'utilisateur a acheté et reçu le produit
@@ -93,7 +99,7 @@ export class ReviewsService {
 
     if (!hasPurchased) {
       throw new ForbiddenException(
-        'Vous ne pouvez laisser un avis que sur un produit que vous avez acheté et reçu.'
+        'Vous ne pouvez laisser un avis que sur un produit que vous avez acheté et reçu.',
       );
     }
 
@@ -104,7 +110,9 @@ export class ReviewsService {
       },
     });
     if (existing) {
-      throw new ConflictException('Vous avez déjà laissé un avis sur ce produit.');
+      throw new ConflictException(
+        'Vous avez déjà laissé un avis sur ce produit.',
+      );
     }
 
     // 5. Créer l'avis
@@ -117,30 +125,45 @@ export class ReviewsService {
           title: dto.title,
           comment: dto.comment,
           isVisible: true,
-          isVerified: true,  // Avis vérifié car achat confirmé
+          isVerified: true,
         },
         include: { user: { select: { firstName: true, lastName: true } } },
       });
 
-      await this.updateProductRatingTx(tx, dto.productId);
+      await this.updateProductRatingTx(tx, dto.productId, user.id);
       return created;
     });
 
     // 6. Invalider le cache
     await this.invalidateReviewsCache(dto.productId);
-    
+
     const managerProfileId = product.managerProfileId;
     if (managerProfileId) {
-      this.updateCompanyRatingAsync(managerProfileId);
+      this.updateCompanyRatingAsync(managerProfileId, user.id);
     }
 
-    // 8. Émettre l'événement WebSocket
+    // 8. Créer un objet review simplifié pour l'événement
     const response = this.mapToResponse(review);
+    const reviewForEvent = {
+      id: response.id,
+      userId: response.userId,
+      productId: response.productId,
+      rating: response.rating,
+      title: response.title ?? null,
+      comment: response.comment ?? null,
+      isVerified: response.isVerified,
+      isVisible: response.isVisible,
+      likeCount: response.likeCount,
+      createdAt: response.createdAt,
+      updatedAt: response.updatedAt,
+    };
+
     this.appEvents.emitReviews({
       type: 'review:created',
-      review: response,
+      review: reviewForEvent,
       productId: dto.productId,
       managerProfileId: managerProfileId || 'unknown',
+      triggeredBy: user.id,
     });
 
     return response;
@@ -266,7 +289,7 @@ export class ReviewsService {
     const product = await this.prisma.product.findFirst({
       where: {
         id: productId,
-        company: { managerProfileId: user.id },
+        managerProfileId: user.managerProfileId,
         deletedAt: null,
       },
     });
@@ -313,7 +336,7 @@ export class ReviewsService {
     if (user.role === 'CLIENT') where['isVisible'] = true;
     if (user.role === 'MANAGER') {
       where['product'] = {
-        company: { managerProfileId: user.id },
+        managerProfileId: user.managerProfileId,
         deletedAt: null,
       };
     }
@@ -385,7 +408,6 @@ export class ReviewsService {
   }
 
   // ── Update (CLIENT own) ───────────────────────────────────────────────────────
-
   async update(
     id: string,
     dto: UpdateReviewDto,
@@ -408,23 +430,42 @@ export class ReviewsService {
         include: { user: { select: { firstName: true, lastName: true } } },
       });
 
-      await this.updateProductRatingTx(tx, review.productId);
+      await this.updateProductRatingTx(tx, review.productId, user.id);
 
       return saved;
     });
 
     await this.invalidateReviewsCache(review.productId);
 
-    const managerProfileId = 'unknown';
-    this.updateCompanyRatingAsync(managerProfileId);
+    const product = await this.prisma.product.findUnique({
+      where: { id: review.productId },
+      select: { managerProfileId: true },
+    });
+    const managerProfileId = product?.managerProfileId || 'unknown';
+
+    this.updateCompanyRatingAsync(managerProfileId, user.id);
 
     const response = this.mapToResponse(updated);
+    const reviewForEvent = {
+      id: response.id,
+      userId: response.userId,
+      productId: response.productId,
+      rating: response.rating,
+      title: response.title ?? null,
+      comment: response.comment ?? null,
+      isVerified: response.isVerified,
+      isVisible: response.isVisible,
+      likeCount: response.likeCount,
+      createdAt: response.createdAt,
+      updatedAt: response.updatedAt,
+    };
 
     this.appEvents.emitReviews({
       type: 'review:updated',
-      review: response,
+      review: reviewForEvent,
       productId: review.productId,
       managerProfileId,
+      triggeredBy: user.id,
     });
 
     return response;
@@ -454,15 +495,20 @@ export class ReviewsService {
         include: { user: { select: { firstName: true, lastName: true } } },
       });
 
-      await this.updateProductRatingTx(tx, review.productId);
+      await this.updateProductRatingTx(tx, review.productId, user.id);
 
       return saved;
     });
 
     await this.invalidateReviewsCache(review.productId);
 
-    const managerProfileId = 'unknown';
-    this.updateCompanyRatingAsync(managerProfileId);
+    const product = await this.prisma.product.findUnique({
+      where: { id: review.productId },
+      select: { managerProfileId: true },
+    });
+    const managerProfileId = product?.managerProfileId || 'unknown';
+
+    this.updateCompanyRatingAsync(managerProfileId, user.id);
 
     return this.mapToResponse(updated);
   }
@@ -479,21 +525,27 @@ export class ReviewsService {
     });
     if (!review) throw new NotFoundException('Review not found.');
 
+    const product = await this.prisma.product.findUnique({
+      where: { id: review.productId },
+      select: { managerProfileId: true },
+    });
+    const managerProfileId = product?.managerProfileId || 'unknown';
+
     await this.prisma.$transaction(async (tx) => {
       await tx.review.delete({ where: { id } });
-      await this.updateProductRatingTx(tx, review.productId);
+      await this.updateProductRatingTx(tx, review.productId, user.id);
     });
 
     await this.invalidateReviewsCache(review.productId);
+    this.updateCompanyRatingAsync(managerProfileId, user.id);
 
-    const managerProfileId = 'unknown';
-    this.updateCompanyRatingAsync(managerProfileId);
-
+    // CORRECTION: ajouter triggeredBy
     this.appEvents.emitReviews({
       type: 'review:deleted',
       reviewId: id,
       productId: review.productId,
       managerProfileId,
+      triggeredBy: user.id,
     });
   }
 
@@ -520,7 +572,6 @@ export class ReviewsService {
     });
 
     if (existingLike) {
-      // Unlike
       await this.prisma.reviewLike.delete({
         where: { id: existingLike.id },
       });
@@ -531,7 +582,6 @@ export class ReviewsService {
       await this.invalidateReviewsCache(review.productId);
       return { liked: false, likeCount: review.likeCount - 1 };
     } else {
-      // Like
       await this.prisma.reviewLike.create({
         data: { reviewId: id, userId: user.id },
       });
@@ -553,6 +603,7 @@ export class ReviewsService {
   private async updateProductRatingTx(
     tx: Parameters<Parameters<PrismaService['$transaction']>[0]>[0],
     productId: string,
+    triggeredBy: string,
   ): Promise<void> {
     const agg = await tx.review.aggregate({
       where: { productId, isVisible: true },
@@ -571,6 +622,7 @@ export class ReviewsService {
       },
     });
 
+    // CORRECTION: ajouter triggeredBy
     this.appEvents.emitReviews({
       type: 'rating:updated',
       productId,
@@ -578,6 +630,7 @@ export class ReviewsService {
         averageRating: Math.round(averageRating * 10) / 10,
         reviewCount,
       },
+      triggeredBy,
     });
   }
 
@@ -585,11 +638,14 @@ export class ReviewsService {
    * Recompute company rating as unweighted average of its product averages.
    * Runs outside any transaction to avoid blocking the response.
    */
-  private updateCompanyRatingAsync(managerProfileId: string): void {
+  private updateCompanyRatingAsync(
+    managerProfileId: string,
+    triggeredBy: string,
+  ): void {
     this.prisma.product
       .aggregate({
         where: {
-          company: { managerProfileId },
+          managerProfileId,
           isActive: true,
           deletedAt: null,
           reviewCount: { gt: 0 },
@@ -601,6 +657,7 @@ export class ReviewsService {
         const avg = agg._avg.averageRating ?? 0;
         const count = agg._count.id;
 
+        // CORRECTION: ajouter triggeredBy
         this.appEvents.emitReviews({
           type: 'company:rating_updated',
           managerProfileId,
@@ -608,6 +665,7 @@ export class ReviewsService {
             averageRating: Math.round(avg * 10) / 10,
             ratedProductCount: count,
           },
+          triggeredBy,
         });
       })
       .catch((err) =>
@@ -616,12 +674,8 @@ export class ReviewsService {
   }
 
   private async invalidateReviewsCache(productId: string): Promise<void> {
-    // const keys = await this.redis.keys(`reviews:*:${productId}*`);
     const summaryKey = `reviews:summary:${productId}`;
-    const allKeys = [summaryKey]; // [...new Set([...keys, summaryKey])];
-    if (allKeys.length > 0) {
-      await Promise.all(allKeys.map((k) => this.redis.del(k)));
-    }
+    await this.redis.del(summaryKey);
   }
 
   private buildAdminManagerWhere(
@@ -632,7 +686,7 @@ export class ReviewsService {
 
     if (user.role === 'MANAGER') {
       where['product'] = {
-        company: { managerProfileId: user.id },
+        managerProfileId: user.managerProfileId,
         deletedAt: null,
       };
     }
@@ -653,7 +707,6 @@ export class ReviewsService {
   private buildOrderBy(query: ReviewQueryDto): Record<string, 'asc' | 'desc'> {
     const dir = query.sortOrder ?? 'desc';
     if (query.sortBy === 'likeCount') {
-      // likeCount is derived from likedBy array length; sort by createdAt fallback
       return { createdAt: dir };
     }
     return { [query.sortBy ?? 'createdAt']: dir };

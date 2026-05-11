@@ -15,7 +15,7 @@ import {
 } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { useAuth } from '@/hooks/useAuth';
-import { resetPasswordSchema, ResetPasswordFormData } from '@/validators/auth.validator';
+import { resetPasswordSchema, type ResetPasswordFormData } from '@/validators/auth.validator';
 import type { z } from 'zod';
 
 interface ResetPasswordFormProps {
@@ -69,7 +69,10 @@ export function ResetPasswordForm({
         return;
       }
 
-      const result = await resetPassword(validation.data);
+      const result = await resetPassword({
+        token: validation.data.token,
+        new_password: validation.data.new_password,
+      });
 
       if (result.error) {
         onError?.(result.error);

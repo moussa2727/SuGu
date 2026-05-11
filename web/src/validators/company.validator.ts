@@ -1,8 +1,5 @@
-  
+// validators/company.validator.ts (Corrigé)
 // ============================================================================
-// ZOD VALIDATORS - COMPANY
-// ============================================================================
-// validators/company.validator.ts
 
 import { z } from 'zod';
 

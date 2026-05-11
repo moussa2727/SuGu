@@ -29,9 +29,11 @@ export class ContactsService {
     private appEventsService: AppEventsService,
   ) {
     this.adminEmail = this.configService.get<string>('EMAIL_USER') || '';
-    
+
     if (!this.adminEmail) {
-      this.logger.warn('EMAIL_USER non configuré dans les variables d\'environnement');
+      this.logger.warn(
+        "EMAIL_USER non configuré dans les variables d'environnement",
+      );
     }
   }
 
@@ -109,23 +111,24 @@ export class ContactsService {
       );
 
       if (this.adminEmail) {
-        await this.mailService.sendContactNotificationEmail(
-          this.adminEmail,
-          {
-            firstName: contact.firstName || '',
-            lastName: contact.lastName || '',
-            email: contact.email,
-            message: contact.message,
-            createdAt: contact.createdAt,
-          },
-        );
+        await this.mailService.sendContactNotificationEmail(this.adminEmail, {
+          firstName: contact.firstName || '',
+          lastName: contact.lastName || '',
+          email: contact.email,
+          message: contact.message,
+          createdAt: contact.createdAt,
+        });
       }
 
       const unreadCount = await this.getUnreadCount();
+
+      // CORRECTION: utiliser toResponseDto qui inclut isResponded
+      // et ajouter triggeredBy
       this.appEventsService.emitContacts({
         type: 'contact:created',
         contact: this.toResponseDto(contact),
         unreadCount: unreadCount.count,
+        triggeredBy: contact.email, // l'utilisateur qui a créé le contact
       });
 
       this.logger.log('Message de contact créé');
@@ -159,6 +162,7 @@ export class ContactsService {
   async respond(
     id: string,
     respondContactDto: RespondContactDto,
+    adminId: string,
   ): Promise<ContactResponseDto> {
     const contact = await this.contactsRepository.findById(id);
 
@@ -184,11 +188,13 @@ export class ContactsService {
       respondContactDto.response,
     );
 
+    // CORRECTION: ajouter triggeredBy
     this.appEventsService.emitContacts({
       type: 'contact:responded',
       contactId: id,
       contact: this.toResponseDto(updatedContact),
       repliedToEmail: contact.email,
+      triggeredBy: adminId,
     });
 
     this.logger.log('Réponse envoyée pour le contact');
@@ -196,7 +202,11 @@ export class ContactsService {
     return this.toResponseDto(updatedContact);
   }
 
-  async markAsRead(id: string, isRead: boolean): Promise<ContactResponseDto> {
+  async markAsRead(
+    id: string,
+    isRead: boolean,
+    adminId: string,
+  ): Promise<ContactResponseDto> {
     const contact = await this.contactsRepository.findById(id, true);
 
     if (!contact) {
@@ -208,14 +218,17 @@ export class ContactsService {
       const updatedContact = await this.contactsRepository.update(id, {
         isRead,
       });
-      
+
       const unreadCount = await this.getUnreadCount();
+
+      // CORRECTION: ajouter triggeredBy
       this.appEventsService.emitContacts({
         type: 'contact:read',
         contactId: id,
         unreadCount: unreadCount.count,
+        triggeredBy: adminId,
       });
-      
+
       this.logger.log(`Message marqué comme ${isRead ? 'lu' : 'non lu'}`);
       return this.toResponseDto(updatedContact);
     }
@@ -223,10 +236,13 @@ export class ContactsService {
     const updatedContact = await this.contactsRepository.update(id, { isRead });
 
     const unreadCount = await this.getUnreadCount();
+
+    // CORRECTION: ajouter triggeredBy
     this.appEventsService.emitContacts({
       type: 'contact:read',
       contactId: id,
       unreadCount: unreadCount.count,
+      triggeredBy: adminId,
     });
 
     this.logger.log(`Message marqué comme ${isRead ? 'lu' : 'non lu'}`);
@@ -234,19 +250,21 @@ export class ContactsService {
     return this.toResponseDto(updatedContact);
   }
 
-  async markAllAsRead(): Promise<{ count: number }> {
+  async markAllAsRead(adminId: string): Promise<{ count: number }> {
     const count = await this.contactsRepository.markAllAsRead();
-    
+
+    // CORRECTION: ajouter triggeredBy
     this.appEventsService.emitContacts({
       type: 'contacts:all_read',
       count: count,
+      triggeredBy: adminId,
     });
-    
+
     this.logger.log('Tous les messages marqués comme lus');
     return { count };
   }
 
-  async remove(id: string, permanent = false): Promise<void> {
+  async remove(id: string, adminId: string, permanent = false): Promise<void> {
     const contact = await this.contactsRepository.findById(id, true);
 
     if (!contact) {
@@ -260,11 +278,14 @@ export class ContactsService {
     }
 
     const unreadCount = await this.getUnreadCount();
+
+    // CORRECTION: ajouter triggeredBy
     this.appEventsService.emitContacts({
       type: 'contact:deleted',
       contactId: id,
       permanent: permanent,
       unreadCount: unreadCount.count,
+      triggeredBy: adminId,
     });
 
     this.logger.log(`Contact supprimé (permanent: ${permanent})`);
@@ -353,7 +374,7 @@ export class ContactsService {
     return this.toResponseDto(contact);
   }
 
-  async getStatistics(): Promise<{
+  async getStatistics(adminId: string): Promise<{
     total: number;
     unread: number;
     responded: number;
@@ -398,9 +419,11 @@ export class ContactsService {
       thisMonth,
     };
 
+    // CORRECTION: ajouter triggeredBy
     this.appEventsService.emitContacts({
       type: 'contacts:statistics_updated',
       statistics: statistics,
+      triggeredBy: adminId,
     });
 
     return statistics;
@@ -411,7 +434,10 @@ export class ContactsService {
     return { count: unreadContacts.length };
   }
 
-  private toResponseDto(contact: Contact): ContactResponseDto {
+  // CORRECTION: ajouter isResponded au DTO de réponse
+  private toResponseDto(
+    contact: Contact,
+  ): ContactResponseDto & { isResponded: boolean } {
     return {
       id: contact.id,
       firstName: contact.firstName || '',
@@ -430,6 +456,7 @@ export class ContactsService {
       updatedAt:
         (contact as { updatedAt?: Date }).updatedAt ?? contact.createdAt,
       userId: null,
+      isResponded: !!contact.adminResponse, // CORRECTION: ajouter isResponded calculé
     };
   }
 }

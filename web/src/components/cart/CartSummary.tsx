@@ -1,34 +1,53 @@
 'use client';
 
-import { ShoppingCart, AlertTriangle } from 'lucide-react';
+import { ShoppingCart, AlertTriangle, Trash2, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
-import { CartItem, CartResponse } from '@/types/cart';
+import { useCart } from '@/hooks/useCart';
+import type { CartItem } from '@/types/cart';
 
 interface CartSummaryProps {
-  cart: CartResponse;
-  onCheckout: () => void;
-  onClear: () => void;
-  checkoutLoading?: boolean;
   className?: string;
 }
 
-export function CartSummary({
-  cart,
-  onCheckout,
-  onClear,
-  checkoutLoading,
-  className,
-}: CartSummaryProps) {
+export function CartSummary({ className }: CartSummaryProps) {
+  // ✅ Utilisation directe du hook useCart
+  const { 
+    cart, 
+    checkout, 
+    clearCart, 
+    isCheckingOut, 
+    isLoading 
+  } = useCart();
+
+  if (!cart) {
+    return null;
+  }
+
   const hasIssues = cart.items.some(
-    (    item:CartItem) => item.isUnavailable || item.stockChanged
+    (item: CartItem) => item.isUnavailable || item.stockChanged
   );
   const canCheckout = cart.items.length > 0 && !hasIssues;
+  const isProcessing = isCheckingOut || isLoading;
+
+  const handleCheckout = async () => {
+    const result = await checkout();
+    if (result) {
+      // Redirection vers la page de confirmation ou paiement
+      window.location.href = `/orders/${result.orderId}/confirmation`;
+    }
+  };
+
+  const handleClearCart = async () => {
+    if (confirm('Voulez-vous vraiment vider votre panier ?')) {
+      await clearCart();
+    }
+  };
 
   return (
     <div
       className={cn(
-        'bg-white rounded-xl border border-gray-100 p-6 space-y-6',
+        'bg-white rounded-xl border border-gray-100 p-6 space-y-6 sticky top-24',
         className
       )}
     >
@@ -83,11 +102,20 @@ export function CartSummary({
         <Button
           size='lg'
           className='w-full bg-gray-900 hover:bg-gray-800'
-          onClick={onCheckout}
-          disabled={!canCheckout || checkoutLoading}
+          onClick={handleCheckout}
+          disabled={!canCheckout || isProcessing}
         >
-          <ShoppingCart className='h-5 w-5 mr-2' />
-          {checkoutLoading ? 'Traitement...' : 'Commander'}
+          {isProcessing ? (
+            <>
+              <Loader2 className='h-5 w-5 mr-2 animate-spin' />
+              Traitement...
+            </>
+          ) : (
+            <>
+              <ShoppingCart className='h-5 w-5 mr-2' />
+              Commander
+            </>
+          )}
         </Button>
 
         {cart.items.length > 0 && (
@@ -95,8 +123,10 @@ export function CartSummary({
             variant='ghost'
             size='sm'
             className='w-full text-gray-500 hover:text-gray-700'
-            onClick={onClear}
+            onClick={handleClearCart}
+            disabled={isProcessing}
           >
+            <Trash2 className='h-4 w-4 mr-2' />
             Vider le panier
           </Button>
         )}

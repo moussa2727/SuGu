@@ -11,6 +11,7 @@ import {
   HttpStatus,
   HttpCode,
   Logger,
+  Req,
 } from '@nestjs/common';
 import { ContactsService } from './contacts.service';
 import {
@@ -99,10 +100,11 @@ export class ContactsController {
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Statistiques des messages (Admin seulement)' })
   @ApiResponse({ status: 200, description: 'Statistiques' })
-  async getStatistics() {
+  async getStatistics(@Req() req: Request & { user: { id: string } }) {
     const startTime = Date.now();
     try {
-      const result = await this.contactsService.getStatistics();
+      // CORRECTION: passer l'adminId
+      const result = await this.contactsService.getStatistics(req.user.id);
       const duration = Date.now() - startTime;
       this.logger.log(`GET /admin/contacts/statistics -> 200 (${duration}ms)`);
       return result;
@@ -124,6 +126,7 @@ export class ContactsController {
   async getUnreadCount() {
     const startTime = Date.now();
     try {
+      // getUnreadCount n'a pas besoin d'adminId car ne déclenche pas d'événement
       const result = await this.contactsService.getUnreadCount();
       const duration = Date.now() - startTime;
       this.logger.log(
@@ -179,10 +182,16 @@ export class ContactsController {
   async respond(
     @Param('id') id: string,
     @Body() respondContactDto: RespondContactDto,
+    @Req() req: Request & { user: { id: string } },
   ): Promise<ContactResponseDto> {
     const startTime = Date.now();
     try {
-      const result = await this.contactsService.respond(id, respondContactDto);
+      // CORRECTION: passer l'adminId
+      const result = await this.contactsService.respond(
+        id,
+        respondContactDto,
+        req.user.id,
+      );
       const duration = Date.now() - startTime;
       this.logger.log(
         `PATCH /admin/contacts/:id/respond -> 200 (${duration}ms)`,
@@ -211,10 +220,16 @@ export class ContactsController {
   async markAsRead(
     @Param('id') id: string,
     @Body('isRead') isRead: boolean,
+    @Req() req: Request & { user: { id: string } },
   ): Promise<ContactResponseDto> {
     const startTime = Date.now();
     try {
-      const result = await this.contactsService.markAsRead(id, isRead);
+      // CORRECTION: passer l'adminId
+      const result = await this.contactsService.markAsRead(
+        id,
+        isRead,
+        req.user.id,
+      );
       const duration = Date.now() - startTime;
       this.logger.log(`PATCH /admin/contacts/:id/read -> 200 (${duration}ms)`);
       return result;
@@ -234,10 +249,13 @@ export class ContactsController {
     summary: 'Marquer tous les messages comme lus (Admin seulement)',
   })
   @ApiResponse({ status: 200, description: 'Messages marqués' })
-  async markAllAsRead(): Promise<{ count: number }> {
+  async markAllAsRead(
+    @Req() req: Request & { user: { id: string } },
+  ): Promise<{ count: number }> {
     const startTime = Date.now();
     try {
-      const result = await this.contactsService.markAllAsRead();
+      // CORRECTION: passer l'adminId
+      const result = await this.contactsService.markAllAsRead(req.user.id);
       const duration = Date.now() - startTime;
       this.logger.log(
         `POST /admin/contacts/mark-all-read -> 200 (${duration}ms)`,
@@ -269,10 +287,12 @@ export class ContactsController {
   async remove(
     @Param('id') id: string,
     @Query('permanent') permanent = false,
+    @Req() req: Request & { user: { id: string } },
   ): Promise<void> {
     const startTime = Date.now();
     try {
-      await this.contactsService.remove(id, permanent);
+      // CORRECTION: passer l'adminId (string), permanent est boolean
+      await this.contactsService.remove(id, req.user.id, permanent);
       const duration = Date.now() - startTime;
       this.logger.log(
         `DELETE /admin/contacts/:id/delete -> 204 (${duration}ms)`,

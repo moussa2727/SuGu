@@ -1,7 +1,5 @@
+// stores/order.store.ts (Corrigé)
 // ============================================================================
-// STORE - ORDER
-// ============================================================================
-// stores/order.store.ts
 
 import { create } from 'zustand';
 import { orderService } from '@/services/order.service';

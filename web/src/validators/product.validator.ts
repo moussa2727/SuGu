@@ -1,8 +1,5 @@
-  
+// validators/product.validator.ts (Corrigé)
 // ============================================================================
-// ZOD VALIDATORS - PRODUCTS
-// ============================================================================
-// validators/product.validator.ts
 
 import { z } from 'zod';
 
@@ -33,7 +30,7 @@ export const createProductSchema = z.object({
   categoryId: z.string().uuid('ID de catégorie invalide'),
   tagIds: z.array(z.string().uuid()).optional(),
   managerProfileId: z.string().uuid().optional(),
-  photoMetadata: z.record(z.unknown()).optional(),
+  photoMetadata: z.record(z.string(), z.unknown()).optional(),
 });
 
 export const updateProductSchema = z.object({
@@ -63,7 +60,7 @@ export const productQueryParamsSchema = z.object({
   lowStock: z.coerce.boolean().optional(),
   minPrice: z.coerce.number().min(0).optional(),
   maxPrice: z.coerce.number().min(0).optional(),
-  sortBy: z.enum(['createdAt', 'price', 'name', 'totalSold', 'averageRating']).optional().default('createdAt'),
+  sortBy: z.string().optional().default('createdAt'),
   order: z.enum(['asc', 'desc']).optional().default('desc'),
 });
 
@@ -82,26 +79,8 @@ export const priceUpdateSchema = z.object({
   reason: z.string().optional(),
 });
 
-export const managerProductFiltersSchema = z.object({
-  search: z.string().optional(),
-  reference: z.string().optional(),
-  isActive: z.boolean().optional(),
-  includeDeleted: z.boolean().optional().default(false),
-  minStock: z.number().int().min(0).optional(),
-  maxStock: z.number().int().min(0).optional(),
-  inStock: z.boolean().optional(),
-  outOfStock: z.boolean().optional(),
-  categoryId: z.string().uuid().optional(),
-  hasDiscount: z.boolean().optional(),
-  page: z.number().int().positive().optional().default(1),
-  limit: z.number().int().positive().max(100).optional().default(10),
-  sortBy: z.string().optional().default('createdAt'),
-  order: z.enum(['asc', 'desc']).optional().default('desc'),
-});
-
 export type CreateProductFormData = z.infer<typeof createProductSchema>;
 export type UpdateProductFormData = z.infer<typeof updateProductSchema>;
 export type ProductQueryParamsData = z.infer<typeof productQueryParamsSchema>;
 export type StockMovementFormData = z.infer<typeof stockMovementSchema>;
 export type PriceUpdateFormData = z.infer<typeof priceUpdateSchema>;
-export type ManagerProductFiltersData = z.infer<typeof managerProductFiltersSchema>;

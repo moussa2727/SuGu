@@ -11,8 +11,6 @@ import {
 } from '@nestjs/common';
 import { PrismaService } from '@/database/prisma.service';
 import { RedisService } from '@/cache/redis.service';
-import { QueueService } from '@/queue/queue.service';
-import { MailService } from '@/mail/mail.service';
 import {
   AddToCartDto,
   UpdateCartItemDto,
@@ -20,6 +18,10 @@ import {
   CartItemResponseDto,
 } from './dto';
 import { CartGateway } from './cart.gateway';
+import {
+  AppEventsService,
+  OrdersRealtimeEvent,
+} from '@/common/events/app-events.service';
 import {
   OrderStatus,
   PaymentStatus,
@@ -64,9 +66,8 @@ export class CartService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly redisService: RedisService,
-    private readonly queueService: QueueService,
-    private readonly mail: MailService,
     private readonly cartGateway: CartGateway,
+    private readonly appEvents: AppEventsService,
   ) {}
 
   // ==========================================================================
@@ -139,13 +140,8 @@ export class CartService {
     );
   }
 
-  // ==========================================================================
-  // LECTURE - PANIER AUTHENTIFIÉ
-  // ==========================================================================
-
   /**
    * Récupère ou crée le panier d'un utilisateur authentifié
-   * Cache-Aside — NE PAS émettre WS sur simple lecture
    */
   async getOrCreateCart(userId: string): Promise<CartResponseDto> {
     const cached = await this.redisService.get<CartResponseDto>(
@@ -153,14 +149,32 @@ export class CartService {
     );
     if (cached) return cached;
 
+    // ✅ CORRECTION: Chercher le panier utilisateur sans restriction de status
     let cart = await this.prisma.cart.findFirst({
-      where: { userId, status: CartStatus.ACTIVE },
+      where: { userId },
       include: this.cartInclude,
     });
 
+    // Si un panier existe mais n'est pas ACTIVE, le réactiver
+    if (cart && cart.status !== CartStatus.ACTIVE) {
+      cart = await this.prisma.cart.update({
+        where: { id: cart.id },
+        data: {
+          status: CartStatus.ACTIVE,
+          lastActivity: new Date(),
+        },
+        include: this.cartInclude,
+      });
+    }
+
+    // Créer s'il n'existe pas du tout
     if (!cart) {
       cart = await this.prisma.cart.create({
-        data: { userId, status: CartStatus.ACTIVE, lastActivity: new Date() },
+        data: {
+          userId,
+          status: CartStatus.ACTIVE,
+          lastActivity: new Date(),
+        },
         include: this.cartInclude,
       });
     }
@@ -174,25 +188,33 @@ export class CartService {
     return dto;
   }
 
-  // ==========================================================================
-  // LECTURE - PANIER ANONYME
-  // ==========================================================================
-
-  /**
-   * Récupère un panier anonyme par sessionId
-   * Retourne un panier vide (nouveau) si aucun panier n'existe
-   */
   async getAnonymousCart(sessionId: string): Promise<CartResponseDto> {
     const cached = await this.redisService.get<CartResponseDto>(
       this.sessionCacheKey(sessionId),
     );
     if (cached) return cached;
 
+    // ✅ CORRECTION: Chercher le panier anonyme sans restriction de status
     let cart = await this.prisma.cart.findFirst({
-      where: { sessionId, status: CartStatus.ACTIVE },
+      where: { sessionId },
       include: this.cartInclude,
     });
 
+    // Réactiver si nécessaire
+    if (cart && cart.status !== CartStatus.ACTIVE) {
+      cart = await this.prisma.cart.update({
+        where: { id: cart.id },
+        data: {
+          status: CartStatus.ACTIVE,
+          lastActivity: new Date(),
+          totalAmount: 0,
+          itemCount: 0,
+        },
+        include: this.cartInclude,
+      });
+    }
+
+    // Créer s'il n'existe pas
     if (!cart) {
       cart = await this.prisma.cart.create({
         data: {
@@ -211,6 +233,169 @@ export class CartService {
       this.CART_CACHE_TTL,
     );
     return dto;
+  }
+
+  /**
+   * Fusionner le panier anonyme avec le panier CLIENT après login
+   */
+  async mergeCarts(
+    sessionId: string,
+    userId: string,
+  ): Promise<{ cart: CartResponseDto; mergedCount: number }> {
+    // Récupérer le panier anonyme ACTIF
+    const anonymousCart = await this.prisma.cart.findFirst({
+      where: { sessionId, status: CartStatus.ACTIVE },
+      include: {
+        items: {
+          include: {
+            product: {
+              select: {
+                id: true,
+                price: true,
+                discountPrice: true,
+                isActive: true,
+                isDeleted: true,
+                stockQuantity: true,
+                managerProfile: {
+                  select: { isActive: true, companyIsActive: true },
+                },
+              },
+            },
+          },
+        },
+      },
+    });
+
+    // ✅ CORRECTION: Chercher le panier utilisateur SANS restriction de status
+    // Un utilisateur ne peut avoir qu'un seul panier avec userId non-null
+    let userCart = await this.prisma.cart.findFirst({
+      where: {
+        userId: userId,
+        // Ne pas filtrer par status - on veut le panier utilisateur quel que soit son statut
+      },
+      include: { items: true },
+    });
+
+    // ✅ CORRECTION: Si un panier existe mais n'est pas ACTIVE, le réactiver
+    if (userCart && userCart.status !== CartStatus.ACTIVE) {
+      userCart = await this.prisma.cart.update({
+        where: { id: userCart.id },
+        data: {
+          status: CartStatus.ACTIVE,
+          lastActivity: new Date(),
+          totalAmount: 0,
+          itemCount: 0,
+        },
+        include: { items: true },
+      });
+    }
+
+    // Créer un nouveau panier uniquement si aucun n'existe du tout
+    if (!userCart) {
+      userCart = await this.prisma.cart.create({
+        data: {
+          userId,
+          status: CartStatus.ACTIVE,
+          lastActivity: new Date(),
+        },
+        include: { items: true },
+      });
+    }
+
+    let mergedCount = 0;
+
+    // Si un panier anonyme existe avec des articles, les fusionner
+    if (anonymousCart && anonymousCart.items.length > 0) {
+      for (const anonItem of anonymousCart.items) {
+        // Vérifier que le produit est toujours visible
+        if (!this.isProductVisible(anonItem.product)) {
+          continue;
+        }
+
+        const unitPrice =
+          anonItem.product.discountPrice ?? anonItem.product.price;
+        const existingItem = userCart.items.find(
+          (i) => i.productId === anonItem.productId,
+        );
+
+        if (existingItem) {
+          // Vérifier le stock avant fusion
+          const stockAvailable = anonItem.product.stockQuantity;
+          const newQuantity = Math.min(
+            existingItem.quantity + anonItem.quantity,
+            stockAvailable,
+            this.MAX_QUANTITY,
+          );
+
+          if (newQuantity > existingItem.quantity && newQuantity > 0) {
+            // Mettre à jour l'unité de prix si elle a changé
+            const updateData: any = {
+              quantity: newQuantity,
+              totalPrice: newQuantity * unitPrice,
+            };
+
+            // Mettre à jour le prix unitaire si différent
+            if (existingItem.unitPrice !== unitPrice) {
+              updateData.unitPrice = unitPrice;
+              updateData.priceChanged = true;
+            }
+
+            await this.prisma.cartItem.update({
+              where: { id: existingItem.id },
+              data: updateData,
+            });
+            mergedCount++;
+          }
+        } else {
+          const safeQuantity = Math.min(
+            anonItem.quantity,
+            anonItem.product.stockQuantity,
+            this.MAX_QUANTITY,
+          );
+
+          if (safeQuantity > 0) {
+            await this.prisma.cartItem.create({
+              data: {
+                cartId: userCart.id,
+                productId: anonItem.productId,
+                quantity: safeQuantity,
+                unitPrice,
+                totalPrice: safeQuantity * unitPrice,
+              },
+            });
+            mergedCount++;
+          }
+        }
+      }
+
+      // Supprimer l'ancien panier anonyme et ses items
+      await this.prisma.cartItem.deleteMany({
+        where: { cartId: anonymousCart.id },
+      });
+      await this.prisma.cart.delete({ where: { id: anonymousCart.id } });
+    }
+
+    // Recalculer le panier utilisateur
+    await this.recalculateCart(userCart.id);
+    await this.updateLastActivity(userCart.id);
+
+    // Invalider les caches
+    await this.invalidateCartCache(userId, sessionId);
+
+    // Revalider les flags
+    await this.revalidateCartItems(userId);
+
+    // Récupérer le panier final
+    const mergedCart = await this.getOrCreateCart(userId);
+
+    // Émettre l'événement WebSocket
+    this.cartGateway.emitCartUpdated(mergedCart, userId);
+
+    this.logger.log(
+      `Fusion panier: ${mergedCount} articles fusionnés pour ${userId}`,
+    );
+
+    return { cart: mergedCart, mergedCount };
   }
 
   // ==========================================================================
@@ -746,6 +931,7 @@ export class CartService {
    * - Cart passe en CONVERTED
    * - StockMovement ORDER créé pour chaque article
    * - isOutOfStock mis à jour si stock = 0
+   * - Émission événement order:created via AppEventsService
    */
   async convertToOrder(
     userId: string,
@@ -847,6 +1033,18 @@ export class CartService {
 
       const orderNumber = await this.generateOrderNumber(tx);
 
+      // Construire les items pour l'événement
+      const orderItems = freshCart.items.map((item) => ({
+        productId: item.productId,
+        productName: item.product.name,
+        quantity: item.quantity,
+        unitPrice: item.unitPrice,
+        subtotal: item.unitPrice * item.quantity,
+        managerProfileId: item.product.managerProfileId,
+        companyName: '',
+        companySlug: '',
+      }));
+
       const order = await tx.order.create({
         data: {
           orderNumber,
@@ -930,7 +1128,14 @@ export class CartService {
         ),
       ];
 
-      return { orderId: order.id, orderNumber, totalAmount, managerProfileIds };
+      return {
+        orderId: order.id,
+        orderNumber,
+        totalAmount,
+        managerProfileIds,
+        orderItems,
+        createdAt: order.createdAt,
+      };
     });
 
     // Post-transaction asynchrone
@@ -944,147 +1149,32 @@ export class CartService {
       totalAmount: result.totalAmount,
     });
 
-    // WS order:created sur les rooms company des managers concernés
+    // Émettre l'événement order:created via AppEventsService pour chaque manager
     for (const managerProfileId of result.managerProfileIds) {
-      this.cartGateway.emitOrderCreated(
-        result.orderId,
-        result.orderNumber,
-        managerProfileId,
-      );
+      const orderEvent: OrdersRealtimeEvent = {
+        type: 'order:created',
+        order: {
+          id: result.orderId,
+          orderNumber: result.orderNumber,
+          totalAmount: result.totalAmount,
+          orderStatus: OrderStatus.PENDING,
+          paymentStatus: PaymentStatus.PENDING,
+          clientId: userId,
+          managerProfileId: managerProfileId,
+          createdAt: result.createdAt,
+          items: result.orderItems,
+        },
+        clientId: userId,
+        triggeredBy: userId,
+        orderNumber: result.orderNumber,
+      };
+      this.appEvents.emitOrders(orderEvent);
     }
 
     this.logger.log(
       `Commande ${result.orderNumber} créée depuis le panier de ${userId}`,
     );
     return { orderId: result.orderId, orderNumber: result.orderNumber };
-  }
-
-  // ==========================================================================
-  // FUSION PANIER ANONYME POST-LOGIN
-  // ==========================================================================
-
-  /**
-   * Fusionner le panier anonyme avec le panier CLIENT après login
-   * Workflow :
-   * - Limiter à min(cumul, stockQuantity, 100)
-   * - Règle de visibilité complète sur chaque article
-   * - Ignorer les articles invisibles sans erreur
-   * - Supprimer le panier anonyme après fusion
-   * - Revalider les flags après fusion
-   */
-  async mergeCarts(
-    sessionId: string,
-    userId: string,
-  ): Promise<{ cart: CartResponseDto; mergedCount: number }> {
-    const anonymousCart = await this.prisma.cart.findFirst({
-      where: { sessionId, status: CartStatus.ACTIVE },
-      include: {
-        items: {
-          include: {
-            product: {
-              select: {
-                id: true,
-                price: true,
-                discountPrice: true,
-                isActive: true,
-                isDeleted: true,
-                stockQuantity: true,
-                managerProfile: {
-                  select: { isActive: true, companyIsActive: true },
-                },
-              },
-            },
-          },
-        },
-      },
-    });
-
-    if (!anonymousCart || anonymousCart.items.length === 0) {
-      return { cart: await this.getOrCreateCart(userId), mergedCount: 0 };
-    }
-
-    let userCart = await this.prisma.cart.findFirst({
-      where: { userId, status: CartStatus.ACTIVE },
-      include: { items: true },
-    });
-
-    if (!userCart) {
-      userCart = await this.prisma.cart.create({
-        data: { userId, status: CartStatus.ACTIVE, lastActivity: new Date() },
-        include: { items: true },
-      });
-    }
-
-    let mergedCount = 0;
-
-    for (const anonItem of anonymousCart.items) {
-      // Vérifier la règle de visibilité complète
-      if (!this.isProductVisible(anonItem.product)) {
-        continue;
-      }
-
-      const unitPrice =
-        anonItem.product.discountPrice ?? anonItem.product.price;
-      const existingItem = userCart.items.find(
-        (i) => i.productId === anonItem.productId,
-      );
-
-      if (existingItem) {
-        const newQuantity = Math.min(
-          existingItem.quantity + anonItem.quantity,
-          anonItem.product.stockQuantity,
-          this.MAX_QUANTITY,
-        );
-
-        if (newQuantity > existingItem.quantity) {
-          await this.prisma.cartItem.update({
-            where: { id: existingItem.id },
-            data: {
-              quantity: newQuantity,
-              totalPrice: newQuantity * existingItem.unitPrice,
-            },
-          });
-          mergedCount++;
-        }
-      } else {
-        const safeQuantity = Math.min(
-          anonItem.quantity,
-          anonItem.product.stockQuantity,
-          this.MAX_QUANTITY,
-        );
-
-        await this.prisma.cartItem.create({
-          data: {
-            cartId: userCart.id,
-            productId: anonItem.productId,
-            quantity: safeQuantity,
-            unitPrice,
-            totalPrice: safeQuantity * unitPrice,
-          },
-        });
-        mergedCount++;
-      }
-    }
-
-    // Supprimer le panier anonyme et ses items
-    await this.prisma.cartItem.deleteMany({
-      where: { cartId: anonymousCart.id },
-    });
-    await this.prisma.cart.delete({ where: { id: anonymousCart.id } });
-
-    await this.recalculateCart(userCart.id);
-    await this.invalidateCartCache(userId, sessionId);
-
-    // Revalider les flags après fusion
-    await this.revalidateCartItems(userId);
-
-    const mergedCart = await this.getOrCreateCart(userId);
-    this.cartGateway.emitCartUpdated(mergedCart, userId);
-
-    this.logger.log(
-      `Fusion panier: ${mergedCount} articles fusionnés pour ${userId}`,
-    );
-    return { cart: mergedCart, mergedCount };
   }
 
   // ==========================================================================

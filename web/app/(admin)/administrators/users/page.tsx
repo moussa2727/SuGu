@@ -32,11 +32,12 @@ import {
 import { useUsers } from '@/hooks/useUsers';
 import { useAuth } from '@/hooks/useAuth';
 import type { User, UserRole, UserQueryParams } from '@/types/auth';
+import { toast } from 'sonner';
 
 // Loader simple
 function UsersLoader() {
   return (
-    <div className="flex items-center justify-center min-h-[400px]">
+    <div className="flex items-center justify-center min-h-100">
       <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600" />
     </div>
   );
@@ -211,22 +212,26 @@ export default function AdminUsersPage() {
     }
   };
 
-  const handleCreateUser = async () => {
-    const result = await createUser(createFormData);
+ const handleCreateUser = async (formData: any) => {
+  setIsSubmitting(true);
+  
+  try {
+    const result = await createUser(formData);
+    
     if (result) {
-      setShowCreateModal(false);
-      setCreateFormData({
-        firstName: '',
-        lastName: '',
-        email: '',
-        phone: '',
-        password: '',
-        role: 'CLIENT',
-      });
-      loadUsers();
-      fetchStats();
+      toast.success('Utilisateur créé avec succès');
+      await fetchUsers();  // Rafraîchir la liste des utilisateurs
+      setIsModalOpen(false);  // Fermer le modal
+      // Réinitialiser le formulaire si nécessaire
+      resetForm();
     }
-  };
+  } catch (error: any) {
+    const errorMessage = error?.message || 'Erreur lors de la création';
+    toast.error(errorMessage);
+  } finally {
+    setIsSubmitting(false);
+  }
+};
 
   const handleDeleteUser = async () => {
     if (!selectedUser) return;
@@ -450,8 +455,7 @@ export default function AdminUsersPage() {
                             </span>
                           </div>
                           <span className="font-medium">{user.fullName}</span>
-                          {isCurrentUser && <span className="text-xs bg-blue-100 text-blue-700 px-1.5 py-0.5 rounded-full">Vous</span>}
-                        </div>
+                       </div>
                       </td>
                       <td className="px-4 py-3 text-gray-600">{user.email}</td>
                       <td className="px-4 py-3 text-gray-600">{user.phone || 'N/A'}</td>
@@ -639,4 +643,18 @@ function StatCard({ title, value, icon: Icon, color }: { title: string; value: n
       </CardContent>
     </Card>
   );
+}
+
+function setIsSubmitting(arg0: boolean) {
+  throw new Error('Function not implemented.');
+}
+
+
+function setIsModalOpen(arg0: boolean) {
+  throw new Error('Function not implemented.');
+}
+
+
+function resetForm() {
+  throw new Error('Function not implemented.');
 }

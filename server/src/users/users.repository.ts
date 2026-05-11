@@ -100,14 +100,15 @@ export class UsersRepository {
     });
   }
 
-  async findByEmail(email: string): Promise<User | null> {
-    return this.prisma.user.findFirst({
-      where: {
-        email,
-        isDeleted: false,
-      },
-    });
-  }
+ async findByEmail(email: string, includeDeleted: boolean = false): Promise<User | null> {
+  return this.prisma.user.findFirst({
+    where: {
+      email: email.toLowerCase(),
+      ...(includeDeleted ? {} : { isDeleted: false }),
+    },
+  });
+}
+
 
   async findByEmailWithPassword(email: string): Promise<User | null> {
     return this.prisma.user.findFirst({
@@ -118,14 +119,15 @@ export class UsersRepository {
     });
   }
 
-  async findByPhone(phone: string): Promise<User | null> {
-    return this.prisma.user.findFirst({
-      where: {
-        phone,
-        isDeleted: false,
-      },
-    });
-  }
+ 
+async findByPhone(phone: string, includeDeleted: boolean = false): Promise<User | null> {
+  return this.prisma.user.findFirst({
+    where: {
+      phone,
+      ...(includeDeleted ? {} : { isDeleted: false }),
+    },
+  });
+}
 
   async update(id: string, data: Prisma.UserUpdateInput): Promise<User> {
     return this.prisma.user.update({
@@ -242,7 +244,7 @@ export class UsersRepository {
   /**
    * Sauvegarde un hash bcrypt en base.
    *
-   * ⚠️  CONTRAT : ne reçoit QUE des hashs bcrypt (préfixe $2a$ ou $2b$).
+   *  CONTRAT : ne reçoit QUE des hashs bcrypt (préfixe $2a$ ou $2b$).
    * Le hashage doit être fait en amont dans UsersService.updatePassword()
    * ou AuthService.register(). Ne jamais appeler cette méthode avec un mot
    * de passe en clair — la garde ci-dessous lèvera une erreur explicite.

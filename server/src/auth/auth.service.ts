@@ -110,14 +110,15 @@ export class AuthService {
     managerProfileId?: string,
   ): Promise<TokenResult> {
     const payload: any = { sub: userId, email, role };
-    
-    // ✅ Ajouter managerProfileId au payload si c'est un manager
+
+    //  Ajouter managerProfileId au payload si c'est un manager
     if (managerProfileId) {
       payload.managerProfileId = managerProfileId;
     }
 
     const jwtSecret = this.configService.get<string>('JWT_SECRET');
-    const jwtRefreshSecret = this.configService.get<string>('JWT_REFRESH_SECRET');
+    const jwtRefreshSecret =
+      this.configService.get<string>('JWT_REFRESH_SECRET');
 
     if (!jwtSecret || !jwtRefreshSecret) {
       this.logger.error('JWT secrets non configurés');
@@ -198,101 +199,129 @@ export class AuthService {
     };
   }
 
+ 
   async login(
-    user: CurrentUser,
-    rememberMe: boolean = false,
-    request?: { ip?: string; userAgent?: string },
-  ): Promise<LoginResponse> {
-    // ✅ Récupérer le managerProfileId si l'utilisateur est MANAGER
-    let managerProfileId: string | undefined = undefined;
-    if (user.role === UserRole.MANAGER) {
-      const managerProfile = await this.prisma.managerProfile.findUnique({
-        where: { userId: user.id },
-        select: { id: true },
-      });
-      managerProfileId = managerProfile?.id;
-    }
-
-    const tokens = await this.generateTokens(user.id, user.email, user.role, managerProfileId);
-
-    const expiresAt = new Date(
-      Date.now() +
-        (rememberMe
-          ? AuthConstants.REMEMBER_ME_EXPIRATION_MS
-          : AuthConstants.REFRESH_TOKEN_EXPIRATION_MS),
-    );
-
-    await this.refreshTokenRepository.create({
-      userId: user.id,
-      token: tokens.refresh_token,
-      expiresAt,
-      sessionId: tokens.session_id,
-      rememberMe,
-      ipAddress: request?.ip,
-      userAgent: request?.userAgent,
+  user: CurrentUser,
+  rememberMe: boolean = false,
+  request?: { ip?: string; userAgent?: string },
+): Promise<LoginResponse> {
+  // Récupérer managerProfileId si nécessaire
+  let managerProfileId: string | undefined = undefined;
+  if (user.role === UserRole.MANAGER) {
+    const managerProfile = await this.prisma.managerProfile.findUnique({
+      where: { userId: user.id },
+      select: { id: true },
     });
+    managerProfileId = managerProfile?.id;
+  }
 
-    await this.redisSessionService.storeSession(tokens.session_id, {
-      userId: user.id,
-      email: user.email,
-      role: user.role,
-      isRememberMe: rememberMe,
-      ipAddress: request?.ip || '0.0.0.0',
-      userAgent: request?.userAgent || 'Unknown',
-      lastActivity: Date.now(),
-    });
+  const tokens = await this.generateTokens(
+    user.id,
+    user.email,
+    user.role,
+    managerProfileId,
+  );
 
-    await this.usersRepository.incrementLoginCount(user.id);
-    await this.usersRepository.updateLastLogin(user.id);
+  const expiresAt = new Date(
+    Date.now() +
+      (rememberMe
+        ? AuthConstants.REMEMBER_ME_EXPIRATION_MS
+        : AuthConstants.REFRESH_TOKEN_EXPIRATION_MS),
+  );
 
-    await this.prisma.loginHistory.create({
+  //  CRITIQUE : Créer refresh token ET session dans la même transaction
+  await this.prisma.$transaction(async (tx) => {
+    // 1. Créer le refresh token
+    await tx.refreshToken.create({
       data: {
         userId: user.id,
-        ipAddress: request?.ip || '0.0.0.0',
-        userAgent: request?.userAgent || 'Unknown',
-        successful: true,
+        token: tokens.refresh_token,
+        expiresAt,
+        sessionId: tokens.session_id,
+        isActive: true,
+        rememberMe: rememberMe,
+        ipAddress: request?.ip,
+        userAgent: request?.userAgent,
+        rotationCount: 0,
       },
     });
 
-    const updatedUser = await this.usersRepository.findById(user.id);
-    if (!updatedUser) throw new UnauthorizedException('Utilisateur non trouvé');
-
-    await this.redisSessionService.cacheUser(user.id, updatedUser);
-
-    await this.auditService.logUserAction(user.id, AuditAction.UPDATE, {
-      action: 'LOGIN_SUCCESS',
-    });
-
-    return {
-      access_token: tokens.access_token,
-      refresh_token: tokens.refresh_token,
-      token_type: 'Bearer',
-      expires_in: 900,
-      remember_me: rememberMe,
-      user: {
-        id: updatedUser.id,
-        email: updatedUser.email,
-        firstName: updatedUser.firstName,
-        lastName: updatedUser.lastName,
-        fullName: `${updatedUser.firstName} ${updatedUser.lastName}`,
-        phone: updatedUser.phone,
-        role: updatedUser.role,
-        isActive: updatedUser.isActive,
-        canLogin:
-          updatedUser.isActive &&
-          (!updatedUser.logoutUntil || new Date() >= updatedUser.logoutUntil),
-        isTemporarilyLoggedOut: updatedUser.logoutUntil
-          ? new Date() < updatedUser.logoutUntil
-          : false,
-        logoutUntil: updatedUser.logoutUntil,
-        lastLogin: updatedUser.lastLogin,
-        loginCount: updatedUser.loginCount,
-        createdAt: updatedUser.createdAt,
-        updatedAt: updatedUser.updatedAt,
-        managerProfileId: managerProfileId,
+    // 2. Créer la session correspondante
+    await tx.session.create({
+      data: {
+        userId: user.id,
+        sessionId: tokens.session_id,
+        expiresAt,
+        isActive: true,
+        ipAddress: request?.ip ?? null,
+        userAgent: request?.userAgent ?? null,
+        lastActivity: new Date(),
       },
-    };
-  }
+    });
+  });
+
+  // Redis (hors transaction - OK)
+  await this.redisSessionService.storeSession(tokens.session_id, {
+    userId: user.id,
+    email: user.email,
+    role: user.role,
+    isRememberMe: rememberMe,
+    ipAddress: request?.ip || '0.0.0.0',
+    userAgent: request?.userAgent || 'Unknown',
+    lastActivity: Date.now(),
+  });
+
+  await this.usersRepository.incrementLoginCount(user.id);
+  await this.usersRepository.updateLastLogin(user.id);
+
+  await this.prisma.loginHistory.create({
+    data: {
+      userId: user.id,
+      ipAddress: request?.ip || '0.0.0.0',
+      userAgent: request?.userAgent || 'Unknown',
+      successful: true,
+    },
+  });
+
+  const updatedUser = await this.usersRepository.findById(user.id);
+  if (!updatedUser) throw new UnauthorizedException('Utilisateur non trouvé');
+
+  await this.redisSessionService.cacheUser(user.id, updatedUser);
+  await this.auditService.logUserAction(user.id, AuditAction.UPDATE, {
+    action: 'LOGIN_SUCCESS',
+  });
+
+  return {
+    access_token: tokens.access_token,
+    refresh_token: tokens.refresh_token,
+    token_type: 'Bearer',
+    expires_in: 900,
+    remember_me: rememberMe,
+    user: {
+      id: updatedUser.id,
+      email: updatedUser.email,
+      firstName: updatedUser.firstName,
+      lastName: updatedUser.lastName,
+      fullName: `${updatedUser.firstName} ${updatedUser.lastName}`,
+      phone: updatedUser.phone,
+      role: updatedUser.role,
+      isActive: updatedUser.isActive,
+      canLogin:
+        updatedUser.isActive &&
+        (!updatedUser.logoutUntil || new Date() >= updatedUser.logoutUntil),
+      isTemporarilyLoggedOut: updatedUser.logoutUntil
+        ? new Date() < updatedUser.logoutUntil
+        : false,
+      logoutUntil: updatedUser.logoutUntil,
+      lastLogin: updatedUser.lastLogin,
+      loginCount: updatedUser.loginCount,
+      createdAt: updatedUser.createdAt,
+      updatedAt: updatedUser.updatedAt,
+      managerProfileId: managerProfileId,
+    },
+  };
+}
+
 
   // ==========================================================================
   // SECTION 3: INSCRIPTION
@@ -352,119 +381,172 @@ export class AuthService {
     };
   }
 
-  // ==========================================================================
-  // SECTION 4: REFRESH TOKEN
-  // ==========================================================================
 
-  async refreshToken(
-    userId: string,
-    refreshToken: string,
-  ): Promise<RefreshTokenResponse> {
-    const tokenDoc =
-      await this.refreshTokenRepository.findByToken(refreshToken);
+async refreshToken(
+  userId: string,
+  refreshToken: string,
+): Promise<RefreshTokenResponse> {
+  const tokenDoc = await this.refreshTokenRepository.findByToken(refreshToken);
 
-    if (
-      !tokenDoc ||
-      tokenDoc.userId !== userId ||
-      !tokenDoc.isActive ||
-      tokenDoc.expiresAt < new Date()
-    ) {
-      throw new UnauthorizedException('Refresh token invalide ou expiré');
-    }
-
-    const user = await this.usersRepository.findById(userId);
-    if (!user) throw new UnauthorizedException('Utilisateur non trouvé');
-
-    // ✅ Récupérer le managerProfileId si l'utilisateur est MANAGER
-    let managerProfileId: string | undefined = undefined;
-    if (user.role === UserRole.MANAGER) {
-      const managerProfile = await this.prisma.managerProfile.findUnique({
-        where: { userId: user.id },
-        select: { id: true },
-      });
-      managerProfileId = managerProfile?.id;
-    }
-
-    const tokens = await this.generateTokens(userId, user.email, user.role, managerProfileId);
-    const rememberMe = tokenDoc.rememberMe;
-
-    const expiresAt = new Date(
-      Date.now() +
-        (rememberMe
-          ? AuthConstants.REMEMBER_ME_EXPIRATION_MS
-          : AuthConstants.REFRESH_TOKEN_EXPIRATION_MS),
-    );
-
-    await this.refreshTokenRepository.deactivate(
-      tokenDoc.id,
-      RevocationReason.MANUAL_LOGOUT,
-    );
-    await this.refreshTokenRepository.create({
-      userId,
-      token: tokens.refresh_token,
-      expiresAt,
-      sessionId: tokenDoc.sessionId,
-      rememberMe,
-      ipAddress: tokenDoc.ipAddress ?? undefined,
-      userAgent: tokenDoc.userAgent ?? undefined,
-    });
-
-    await this.auditService.logUserAction(userId, AuditAction.UPDATE, {
-      action: 'TOKEN_REFRESHED',
-    });
-
-    return {
-      access_token: tokens.access_token,
-      refresh_token: tokens.refresh_token,
-      rememberMe,
-    };
+  if (
+    !tokenDoc ||
+    tokenDoc.userId !== userId ||
+    !tokenDoc.isActive ||
+    tokenDoc.expiresAt < new Date()
+  ) {
+    throw new UnauthorizedException('Refresh token invalide ou expiré');
   }
+
+  const user = await this.usersRepository.findById(userId);
+  if (!user) throw new UnauthorizedException('Utilisateur non trouvé');
+
+  let managerProfileId: string | undefined = undefined;
+  if (user.role === UserRole.MANAGER) {
+    const managerProfile = await this.prisma.managerProfile.findUnique({
+      where: { userId: user.id },
+      select: { id: true },
+    });
+    managerProfileId = managerProfile?.id;
+  }
+
+  const tokens = await this.generateTokens(
+    userId,
+    user.email,
+    user.role,
+    managerProfileId,
+  );
+  const rememberMe = tokenDoc.rememberMe;
+
+  const expiresAt = new Date(
+    Date.now() +
+      (rememberMe
+        ? AuthConstants.REMEMBER_ME_EXPIRATION_MS
+        : AuthConstants.REFRESH_TOKEN_EXPIRATION_MS),
+  );
+
+  //  CRITIQUE : Création nouveau + désactivation ancien + mise à jour session dans transaction
+  await this.prisma.$transaction(async (tx) => {
+    // 1. Désactiver l'ancien refresh token
+    await tx.refreshToken.update({
+      where: { id: tokenDoc.id },
+      data: {
+        isActive: false,
+        deactivatedAt: new Date(),
+        revocationReason: RevocationReason.MANUAL_LOGOUT,
+      },
+    });
+
+    // 2. Mettre à jour la session associée (prolonger expiration)
+    await tx.session.updateMany({
+      where: { sessionId: tokenDoc.sessionId, isActive: true },
+      data: {
+        expiresAt,
+        lastActivity: new Date(),
+      },
+    });
+
+    // 3. Créer le nouveau refresh token
+    await tx.refreshToken.create({
+      data: {
+        userId,
+        token: tokens.refresh_token,
+        expiresAt,
+        sessionId: tokenDoc.sessionId,
+        isActive: true,
+        rememberMe,
+        ipAddress: tokenDoc.ipAddress ?? undefined,
+        userAgent: tokenDoc.userAgent ?? undefined,
+        rotationCount: tokenDoc.rotationCount + 1,
+        previousTokenId: tokenDoc.id,
+      },
+    });
+  });
+
+  // Mettre à jour Redis
+  await this.redisSessionService.updateSessionActivity(tokenDoc.sessionId);
+
+  await this.auditService.logUserAction(userId, AuditAction.UPDATE, {
+    action: 'TOKEN_REFRESHED',
+  });
+
+  return {
+    access_token: tokens.access_token,
+    refresh_token: tokens.refresh_token,
+    rememberMe,
+  };
+}
 
   // ==========================================================================
   // SECTION 5: LOGOUT
   // ==========================================================================
+async logout(userId: string, refreshToken?: string) {
+  await this.usersRepository.update(userId, { lastLogout: new Date() });
+  await this.usersRepository.decrementLoginCount(userId);
+  await this.usersRepository.incrementLogoutCount(userId);
 
-  async logout(userId: string, refreshToken?: string) {
-    await this.usersRepository.update(userId, { lastLogout: new Date() });
-    await this.usersRepository.decrementLoginCount(userId);
-    await this.usersRepository.incrementLogoutCount(userId);
-
-    if (refreshToken) {
-      const tokenDoc =
-        await this.refreshTokenRepository.findByToken(refreshToken);
-      if (tokenDoc && tokenDoc.userId === userId) {
-        await this.refreshTokenRepository.deactivate(
-          tokenDoc.id,
-          RevocationReason.MANUAL_LOGOUT,
-        );
-        await this.redisSessionService.invalidateSession(
-          tokenDoc.sessionId,
-          'LOGOUT',
-        );
-      }
-    } else {
-      await this.refreshTokenRepository.deactivateAllForUser(
-        userId,
-        RevocationReason.MANUAL_LOGOUT,
-      );
-      await this.redisSessionService.invalidateAllUserSessions(
-        userId,
-        'LOGOUT_ALL',
-      );
+  if (refreshToken) {
+    const tokenDoc = await this.refreshTokenRepository.findByToken(refreshToken);
+    if (tokenDoc && tokenDoc.userId === userId) {
+      //  Désactiver refresh token ET session dans transaction
+      await this.prisma.$transaction(async (tx) => {
+        await tx.refreshToken.update({
+          where: { id: tokenDoc.id },
+          data: {
+            isActive: false,
+            deactivatedAt: new Date(),
+            revocationReason: RevocationReason.MANUAL_LOGOUT,
+          },
+        });
+        
+        await tx.session.updateMany({
+          where: { sessionId: tokenDoc.sessionId, isActive: true },
+          data: {
+            isActive: false,
+            deactivatedAt: new Date(),
+            revocationReason: RevocationReason.MANUAL_LOGOUT,
+          },
+        });
+      });
+      
+      await this.redisSessionService.invalidateSession(tokenDoc.sessionId, 'LOGOUT');
     }
-
-    const user = await this.usersRepository.findById(userId);
-    if (user) {
-      await this.redisSessionService.invalidateUser(userId);
-      await this.redisSessionService.invalidateUserByEmail(user.email);
-    }
-
-    await this.auditService.logUserAction(userId, AuditAction.UPDATE, {
-      action: 'LOGOUT_SUCCESS',
+  } else {
+    //  Désactiver TOUS les refresh tokens ET sessions
+    await this.prisma.$transaction(async (tx) => {
+      await tx.refreshToken.updateMany({
+        where: { userId, isActive: true },
+        data: {
+          isActive: false,
+          deactivatedAt: new Date(),
+          revocationReason: RevocationReason.MANUAL_LOGOUT,
+        },
+      });
+      
+      await tx.session.updateMany({
+        where: { userId, isActive: true },
+        data: {
+          isActive: false,
+          deactivatedAt: new Date(),
+          revocationReason: RevocationReason.MANUAL_LOGOUT,
+        },
+      });
     });
-
-    return { message: 'Déconnexion réussie' };
+    
+    await this.redisSessionService.invalidateAllUserSessions(userId, 'LOGOUT_ALL');
   }
+
+  const user = await this.usersRepository.findById(userId);
+  if (user) {
+    await this.redisSessionService.invalidateUser(userId);
+    await this.redisSessionService.invalidateUserByEmail(user.email);
+  }
+
+  await this.auditService.logUserAction(userId, AuditAction.UPDATE, {
+    action: 'LOGOUT_SUCCESS',
+  });
+
+  return { message: 'Déconnexion réussie' };
+}
 
   async logoutAll(
     adminUserId: string,
@@ -593,7 +675,10 @@ export class AuthService {
     }
 
     const hashedPassword = await bcrypt.hash(newPassword, 12);
-    await this.usersRepository.updatePassword(resetToken.userId, hashedPassword);
+    await this.usersRepository.updatePassword(
+      resetToken.userId,
+      hashedPassword,
+    );
     await this.resetTokenRepository.markAsUsed(resetToken.id);
 
     const user = await this.usersRepository.findById(resetToken.userId);

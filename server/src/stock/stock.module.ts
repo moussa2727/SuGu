@@ -12,12 +12,15 @@ import { ConfigService } from '@nestjs/config';
     JwtModule.registerAsync({
       inject: [ConfigService],
       useFactory: (configService: ConfigService) => ({
-        secret: configService.get<string>('JWT_SECRET') || process.env.JWT_SECRET,
+        secret:
+          configService.get<string>('JWT_SECRET') || process.env.JWT_SECRET,
         signOptions: { expiresIn: '1d' },
       }),
     }),
-    
-    PrismaModule, MailModule],
+
+    PrismaModule,
+    MailModule,
+  ],
   controllers: [StockController],
   providers: [StockService, StockGateway],
   exports: [StockService],

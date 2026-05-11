@@ -24,20 +24,27 @@ interface RegisterFormProps {
   onError?: (error: string) => void;
 }
 
+// ✅ Type pour le formulaire (inclut les champs frontend uniquement)
+interface RegisterFormState extends RegisterFormData {
+  confirmPassword: string;
+  acceptTerms: boolean;
+}
+
 export function RegisterForm({ onSuccess, onError }: RegisterFormProps) {
   const { register, isLoading, error, clearError } = useAuth();
-  const [formData, setFormData] = useState<RegisterFormData>({
+  
+  const [formData, setFormData] = useState<RegisterFormState>({
     firstName: '',
     lastName: '',
     email: '',
     phone: '',
     password: '',
-    confirmPassword: '',
-    acceptTerms: false,
+    confirmPassword: '', // ✅ Frontend only
+    acceptTerms: false,   // ✅ Frontend only
   });
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
-  const handleChange = (field: keyof RegisterFormData, value: string | boolean) => {
+  const handleChange = (field: keyof RegisterFormState, value: string | boolean) => {
     setFormData((prev) => ({
       ...prev,
       [field]: value,
@@ -54,32 +61,51 @@ export function RegisterForm({ onSuccess, onError }: RegisterFormProps) {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
-    try {
-      const validation = registerSchema.safeParse(formData);
+    // ✅ Validation manuelle des champs frontend
+    const errors: Record<string, string> = {};
 
-      if (!validation.success) {
-        const errors: Record<string, string> = {};
-        validation.error.issues.forEach((issue: z.ZodIssue) => {
-          const pathKey = issue.path[0]?.toString() || 'firstName';
-          errors[pathKey] = issue.message;
-        });
-        setFieldErrors(errors);
-        return;
-      }
-
-      const result = await register(validation.data);
-
-      if (result.error) {
-        onError?.(result.error);
-        return;
-      }
-
-      onSuccess?.();
-    } catch (err) {
-      const errorMessage =
-        err instanceof Error ? err.message : "Erreur d'inscription";
-      onError?.(errorMessage);
+    // Vérifier que les mots de passe correspondent
+    if (formData.password !== formData.confirmPassword) {
+      errors.confirmPassword = 'Les mots de passe ne correspondent pas';
     }
+
+    // Vérifier que les conditions sont acceptées
+    if (!formData.acceptTerms) {
+      errors.acceptTerms = 'Vous devez accepter les conditions générales';
+    }
+
+    if (Object.keys(errors).length > 0) {
+      setFieldErrors(errors);
+      return;
+    }
+
+    // ✅ Validation Zod pour les champs backend
+    const zodValidation = registerSchema.safeParse({
+      firstName: formData.firstName,
+      lastName: formData.lastName,
+      email: formData.email,
+      phone: formData.phone,
+      password: formData.password,
+    });
+
+    if (!zodValidation.success) {
+      const zodErrors: Record<string, string> = {};
+      zodValidation.error.issues.forEach((issue: z.ZodIssue) => {
+        const pathKey = issue.path[0]?.toString() || 'firstName';
+        zodErrors[pathKey] = issue.message;
+      });
+      setFieldErrors(zodErrors);
+      return;
+    }
+
+    const result = await register(zodValidation.data);
+
+    if (result.error) {
+      onError?.(result.error);
+      return;
+    }
+
+    onSuccess?.();
   };
 
   return (
@@ -150,6 +176,7 @@ export function RegisterForm({ onSuccess, onError }: RegisterFormProps) {
             helperText={fieldErrors.phone}
             startIcon={<Phone className='h-4 w-4' />}
             disabled={isLoading}
+            required
           />
 
           <Input

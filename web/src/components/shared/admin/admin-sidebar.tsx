@@ -31,6 +31,7 @@ import { WebSocketStatus } from '@/components/websocket/WebSocketStatus';
 import { useAuth } from '@/hooks/useAuth';
 import { useContact } from '@/hooks/useContact';
 import { cn } from '@/lib/utils';
+import { useUsers } from '@/hooks/useUsers';
 
 // Types pour les items de navigation
 interface NavItem {
@@ -100,11 +101,6 @@ const navigationConfig: NavItem[] = [
     icon: <Layers className='h-5 w-5' />,
   },
   {
-    title: 'Tags',
-    href: '/tags',
-    icon: <Tag className='h-5 w-5' />,
-  },
-  {
     title: 'Companies',
     href: '/companies',
     icon: <Building2 className='h-5 w-5' />,
@@ -127,9 +123,9 @@ export function AdminSidebar({
   const [showLogoutConfirm, setShowLogoutConfirm] = React.useState(false);
   const pathname = usePathname();
   const router = useRouter();
-  const { logoutAll, logout, user } = useAuth();
+  const { logout, user } = useAuth();
   const { unreadCount } = useContact();
-
+  const { logoutAll } = useUsers();
   // Refs to track listener state
   const handleClickOutsideRef = React.useRef<
     ((event: MouseEvent) => void) | null
@@ -146,15 +142,21 @@ export function AdminSidebar({
     setShowLogoutConfirm(true);
   };
 
-  const handleConfirmLogout = async () => {
-    setShowLogoutConfirm(false);
-    // LogoutAll pour admin (déconnecte tous les utilisateurs SAUF l'admin)
-    if (user?.role === 'ADMIN') {
-      await logoutAll();
-      // L'admin reste connecté, pas de redirection
-    } else {
-      await logout();
-      router.push('/auth/connexion');
+ const handleConfirmLogout = async () => {
+    try {
+      setShowLogoutConfirm(false);
+      
+      if (user?.role === 'ADMIN') {
+        // Appelle l'API via le store Zustand
+        await logoutAll(); 
+        // Note: L'admin reste connecté selon votre logique, 
+        // donc on ne redirige pas forcément ici.
+      } else {
+        await logout();
+        router.push('/auth/connexion');
+      }
+    } catch (error) {
+      console.error("Erreur lors de la déconnexion globale:", error);
     }
   };
 
@@ -226,61 +228,66 @@ export function AdminSidebar({
 
   return (
     <>
-      {/* Mobile menu button */}
+      {/* Mobile menu button - Afficher uniquement sur mobile */}
       <button
         onClick={() => setMobileOpen(true)}
         className='fixed top-4 left-4 z-50 lg:hidden bg-white dark:bg-gray-900 rounded-lg p-2 shadow-md border border-gray-200 dark:border-gray-800 hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors'
       >
-        <Menu className='h-5 w-5 text-gray-600 dark:text-gray-400' />
+        <Menu className='h-5 w-5 text-gray-500 hover:text-blue-600 transition-colors' />
       </button>
+
+      {/* Bouton pour rétracter la sidebar (visible quand collapsed=false) */}
+      {!collapsed && onToggle && (
+        <button
+          onClick={onToggle}
+          className='fixed z-50 mt-4 -ml-22  p-2 hover:bg-gray-50 dark:hover:bg-gray-800 transition-all duration-200 hidden lg:flex items-center justify-center'
+          style={{ left: '260px' }}
+          aria-label="Rétracter la sidebar"
+          title="Rétracter la sidebar"
+        >
+          <ChevronLeft className='h-5 w-5 text-red-500 hover:text-blue-600 transition-colors' />
+        </button>
+      )}
 
       {/* Sidebar */}
       <aside
         id='admin-sidebar'
         className={cn(
-          'fixed top-0 left-0 z-50 h-screen',
+          'fixed top-0 left-0 z-40 h-screen',
           'bg-white/95 backdrop-blur-xl dark:bg-gray-900/95',
           'border-r border-gray-200/50 dark:border-gray-800/50',
           'transition-all duration-300 ease-in-out flex flex-col shadow-xl',
-          // Sidebar avec largeur réduite à 54 (13.5rem au lieu de 16rem)
-          'w-54',
-          mobileOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0',
+          // Sidebar avec largeur réduite à 216px (13.5rem)
+          collapsed ? 'w-0 lg:w-0 overflow-hidden border-r-0' : 'w-54',
+          mobileOpen ? 'translate-x-0 w-54' : '-translate-x-full lg:translate-x-0',
           className
         )}
       >
-        {/* Contenu - masqué par opacity/visibility en mode collapsed sur desktop uniquement */}
-        <div
-          className={cn(
-            'w-full h-full flex flex-col transition-all duration-300',
-            collapsed && !mobileOpen
-              ? 'opacity-0 invisible lg:opacity-0 lg:invisible'
-              : 'opacity-100 visible'
-          )}
-        >
+        {/* Contenu - toujours visible quand la sidebar n'est pas collapsed */}
+        <div className='w-full h-full flex flex-col transition-all duration-300'>
           {/* Logo / Header */}
-          <div className='px-3 py-4 border-b border-gray-200/50 dark:border-gray-800/50'>
+          <div className='px-4 py-4 border-b border-gray-200/50 dark:border-gray-800/50'>
             <div className='flex flex-col items-start gap-3'>
-              {/* Logo - légèrement réduit */}
+              {/* Logo */}
               <Link
                 href='/'
-                className='h-9 w-9 to-blue-600 rounded-xl flex items-center justify-center shadow-md'
+                className='group h-10 w-10 flex items-center justify-center transition-all duration-300 ease-in-out'
               >
                 <Image
                   src='/favicon.png'
                   alt='Logo'
                   width={40}
                   height={40}
-                  className='object-contain w-full h-full rounded'
+                  className='object-contain w-full h-full shadow-xs hover:shadow-sm rounded-lg transition-transform duration-300'
+                  priority
                 />
               </Link>
 
-              {/* Titre et boutons */}
+              {/* Titre et bouton mobile de fermeture */}
               <div className='flex items-center justify-between w-full'>
-                {(!collapsed || mobileOpen) && (
-                  <h1 className='text-base font-bold text-gray-800 dark:text-white'>
-                    Administrateur
-                  </h1>
-                )}
+                <h1 className='text-base font-bold text-gray-800 dark:text-white'>
+                  Administrateur
+                </h1>
 
                 <div className='flex items-center gap-1'>
                   {mobileOpen && (
@@ -292,44 +299,32 @@ export function AdminSidebar({
                       <MoveLeft className='h-4 w-4 text-gray-500 dark:text-gray-400' />
                     </button>
                   )}
-
-                  {!collapsed && onToggle && !mobileOpen && (
-                    <button
-                      onClick={onToggle}
-                      className='p-1 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors hidden lg:block'
-                      title='Rétracter la sidebar'
-                    >
-                      <ChevronLeft className='h-4 w-4 text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200' />
-                    </button>
-                  )}
                 </div>
               </div>
             </div>
 
             {/* WebSocket Status */}
-            {(!collapsed || mobileOpen) && (
-              <div className='mt-2'>
-                <WebSocketStatus namespace='users' showDetailed={false} />
-              </div>
-            )}
+            <div className='mt-2'>
+              <WebSocketStatus compact />
+            </div>
           </div>
 
           {/* Navigation */}
-          <div className='flex-1 py-4 px-2 overflow-y-auto no-scrollbar'>
+          <div className='flex-1 py-4 px-3 overflow-y-auto no-scrollbar'>
             <nav className='space-y-1'>
               {navigationConfig.map(item => (
                 <Link
                   key={item.href}
                   href={`${basePath}${item.href}`}
                   className={cn(
-                    'flex items-center gap-2 px-2 py-2 rounded-lg text-sm font-medium transition-all duration-200 whitespace-nowrap',
+                    'flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-medium transition-all duration-200 whitespace-nowrap',
                     isActive(item.href)
                       ? 'bg-blue-50 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400'
                       : 'text-gray-600 hover:bg-red-50 hover:text-red-600 dark:text-gray-400 dark:hover:bg-red-900/20 dark:hover:text-red-400'
                   )}
                 >
                   <span className={cn(
-                    'transition-colors flex-shrink-0',
+                    'transition-colors shrink-0',
                     isActive(item.href)
                       ? 'text-blue-600 dark:text-blue-400'
                       : 'text-gray-500 group-hover:text-red-500'
@@ -338,7 +333,7 @@ export function AdminSidebar({
                   </span>
                   <span className='flex-1 truncate text-sm'>{item.title}</span>
                   {item.title === 'Messages' && unreadCount > 0 && (
-                    <span className='bg-red-500 text-white text-xs px-1.5 py-0.5 rounded-full flex-shrink-0'>
+                    <span className='bg-red-500 text-white text-xs px-1.5 py-0.5 rounded-full shrink-0'>
                       {unreadCount}
                     </span>
                   )}
@@ -348,78 +343,79 @@ export function AdminSidebar({
           </div>
 
           {/* Footer avec utilisateur et actions */}
-          <div className='p-3 border-t border-gray-200/50 dark:border-gray-800/50 space-y-2'>
-            {(!collapsed || mobileOpen) && (
-              <>
-                {/* Infos utilisateur - version compacte */}
-                <div className='flex items-center gap-2 p-2 rounded-lg hover:bg-gray-50 dark:hover:bg-gray-800/50 transition-colors group'>
-                  <div className='h-8 w-8 rounded-full bg-gradient-to-br from-blue-500 to-blue-600 flex items-center justify-center text-white font-medium shadow-sm overflow-hidden flex-shrink-0'>
-                    {user?.avatarUrl ? (
-                      <img
-                        src={user?.avatarUrl}
-                        alt='Avatar'
-                        className='w-full h-full object-cover'
-                      />
-                    ) : (
-                      <span className='text-xs font-semibold'>
-                        {user?.firstName?.charAt(0)?.toUpperCase() ||
-                         user?.email?.charAt(0)?.toUpperCase() ||
-                         'U'}
-                      </span>
-                    )}
-                  </div>
-                  <div className='flex-1 min-w-0'>
-                    <p className='text-xs font-medium text-gray-800 dark:text-white truncate'>
-                      {user ? `${user.firstName} ${user.lastName}` : ''}
-                    </p>
-                    <p className='text-xs text-gray-500 dark:text-gray-400 truncate'>
-                      {user?.email}
-                    </p>
-                  </div>
-                </div>
+          <div className='p-4 border-t border-gray-200/50 dark:border-gray-800/50 space-y-2'>
 
-                {/* Bouton logout simple - version compacte */}
-                <button
-                  onClick={handleSimpleLogout}
-                  className='w-full flex items-center justify-center gap-2 px-2 py-1.5 rounded-lg bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 transition-all duration-200 cursor-pointer'
-                >
-                  <Power className='h-3.5 w-3.5 text-gray-600 dark:text-gray-400 flex-shrink-0' />
-                  <span className='text-xs font-medium text-gray-700 dark:text-gray-300'>
-                    Se déconnecter
+            {/* Infos utilisateur  */}
+            <div className='flex items-center gap-2 p-2 rounded-lg hover:bg-gray-50 dark:hover:bg-gray-800/50 transition-colors group'>
+              <div className='h-8 w-8 rounded-full bg-linear-to-br from-blue-500 to-blue-600 flex items-center justify-center text-white font-medium shadow-sm overflow-hidden shrink-0'>
+                {user?.avatarUrl ? (
+                  <img
+                    src={user.avatarUrl}
+                    alt='Avatar'
+                    className='w-full h-full object-cover'
+                    onError={(e) => {
+                      // Fallback si l'image ne charge pas
+                      e.currentTarget.style.display = 'none';
+                      e.currentTarget.parentElement!.innerHTML = 
+                        `<span class="text-xs font-semibold">${(user?.firstName?.charAt(0) || user?.email?.charAt(0) || 'U').toUpperCase()}</span>`;
+                    }}
+                  />
+                ) : (
+                  <span className='text-xs font-semibold'>
+                    {(user?.firstName?.charAt(0) || user?.email?.charAt(0) || 'U').toUpperCase()}
                   </span>
-                </button>
-
-                {/* Bouton logoutAll admin - version compacte */}
-                {user?.role === 'ADMIN' && (
-                  <button
-                    onClick={handleLogout}
-                    className='w-full flex items-center justify-center gap-2 px-2 py-1.5 rounded-lg bg-red-50 dark:bg-red-900/20 hover:bg-red-100 dark:hover:bg-red-900/30 transition-all duration-200 cursor-pointer'
-                  >
-                    <Shield className='h-3.5 w-3.5 text-red-600 dark:text-red-400 flex-shrink-0' />
-                    <span className='text-xs font-medium text-red-600 dark:text-red-400'>
-                      Déconnecter tous
-                    </span>
-                  </button>
                 )}
-              </>
+              </div>
+              <div className='flex-1 min-w-0'>
+                <p className='text-xs font-medium text-gray-800 dark:text-white truncate'>
+                  {user ? `${user.firstName || ''} ${user.lastName || ''}`.trim() || user.email?.split('@')[0] || 'Utilisateur' : 'Chargement...'}
+                </p>
+                <p className='text-xs text-gray-500 dark:text-gray-400 truncate'>
+                  {user?.email || 'Email non disponible'}
+                </p>
+              </div>
+            </div>
+
+            {/* Bouton logout simple - version compacte */}
+            <button
+              onClick={handleSimpleLogout}
+              className='w-full flex items-center justify-center gap-2 px-2 py-1.5 rounded-lg bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 transition-all duration-200 cursor-pointer'
+            >
+              <Power className='h-3.5 w-3.5 text-gray-600 dark:text-gray-400 shrink-0' />
+              <span className='text-xs font-medium text-gray-700 dark:text-gray-300'>
+                Se déconnecter
+              </span>
+            </button>
+
+            {/* Bouton logoutAll admin - version compacte */}
+            {user?.role === 'ADMIN' && (
+              <button
+                onClick={handleLogout}
+                className='w-full flex items-center justify-center gap-2 px-2 py-1.5 rounded-lg bg-red-50 dark:bg-red-900/20 hover:bg-red-100 dark:hover:bg-red-900/30 transition-all duration-200 cursor-pointer'
+              >
+                <Shield className='h-3.5 w-3.5 text-red-600 dark:text-red-400 shrink-0' />
+                <span className='text-xs font-medium text-red-600 dark:text-red-400'>
+                  Déconnecter tous
+                </span>
+              </button>
             )}
           </div>
         </div>
       </aside>
 
-      {/* Bouton toggle pour sidebar collapsed - visible uniquement quand collapsed=true ET pas en mobile */}
+      {/* Bouton pour déplier la sidebar (visible quand collapsed=true) */}
       {collapsed && onToggle && !mobileOpen && (
         <button
           onClick={onToggle}
           className={cn(
-            'fixed z-50 bg-white dark:bg-gray-900 rounded-lg p-1.5 shadow-lg border border-gray-200 dark:border-gray-800',
+            'fixed z-50 bg-white dark:bg-gray-900 p-2  dark:border-gray-800',
             'hover:bg-gray-50 dark:hover:bg-gray-800 transition-all duration-200',
-            'top-1/2 -translate-y-1/2 left-4'
+            'mt-5 mx-3 left-0 flex items-center justify-center'
           )}
           aria-label="Déplier la sidebar"
           title="Déplier la sidebar"
         >
-          <ChevronRight className='h-4 w-4 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200' />
+          <ChevronRight className='h-5 w-5 text-blue-500 hover:text-red-600 transition-colors' />
         </button>
       )}
 

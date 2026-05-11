@@ -2,15 +2,15 @@
 
 // app/(admin)/administrators/layout.tsx
 
-
 import * as React from 'react';
 import { Suspense, useEffect, useState } from 'react';
 import { AuthRedirectGuard } from '@/components/auth/AuthRedirectGuard';
 import { AdministratorsLoader } from '@/components/shared/admin/admin-loader';
 import { AdminSidebar } from '@/components/shared/admin/admin-sidebar';
 import { cn } from '@/lib/utils';
-import { useWsStore } from '@/websocket';
 import { useAuthStore } from '@/stores/auth.store';
+import { WebSocketStatus } from '@/components/websocket/WebSocketStatus';
+import { useWsStore } from '@/stores/ws.store';
 
 export default function AdministratorsLayout({
   children,
@@ -19,32 +19,30 @@ export default function AdministratorsLayout({
 }) {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [isMounted, setIsMounted] = useState(false);
-  const { connectNamespace, initialized } = useWsStore();
-  // FIX: read accessToken so it is forwarded to each connectNamespace call.
+  const { initialized } = useWsStore();
   const accessToken = useAuthStore((s) => s.accessToken);
 
   useEffect(() => {
     setIsMounted(true);
   }, []);
 
+ 
   useEffect(() => {
-    
     if (!initialized || !accessToken) return;
-
-    connectNamespace('companies', accessToken);
-    connectNamespace('stock', accessToken);
-    connectNamespace('reviews', accessToken);
-    connectNamespace('analytics', accessToken);
-    connectNamespace('contacts', accessToken);
-    connectNamespace('categories', accessToken);
-    connectNamespace('products', accessToken);
-    connectNamespace('users', accessToken);
-    connectNamespace('orders', accessToken);
-  }, [initialized, accessToken, connectNamespace]);
+    
+    // Simple log pour debug
+    if (process.env.NODE_ENV === 'development') {
+      console.log('[Admin Layout] WebSocket initialized, accessToken present');
+    }
+  }, [initialized, accessToken]);
 
   return (
     <AuthRedirectGuard allowedRoles={['ADMIN']} redirectTo='/auth/connexion'>
       <div className='relative min-h-screen w-full'>
+        <div className="fixed top-4 right-4 z-50">
+            <WebSocketStatus compact />
+        </div>
+        
         <AdminSidebar
           collapsed={sidebarCollapsed}
           onToggle={() => setSidebarCollapsed(!sidebarCollapsed)}

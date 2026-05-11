@@ -1,8 +1,6 @@
-  
 // ============================================================================
-// TYPES - PRODUCTS
+// TYPES - PRODUCTS (Corrigé)
 // ============================================================================
-// types/product.ts
 
 export interface Product {
   id: string;
@@ -56,7 +54,7 @@ export interface ProductDetail extends Product {
   category: {
     id: string;
     name: string;
-    slug: string;
+    slug?: string;
   } | null;
   tags: { id: string; name: string }[];
   images: {
@@ -99,15 +97,6 @@ export interface StockAlert {
   threshold: number;
   managerEmail: string;
   alertDate: Date;
-}
-
-export interface ManagerProductsSummary {
-  totalProducts: number;
-  activeProducts: number;
-  inactiveProducts: number;
-  lowStockProducts: number;
-  outOfStockProducts: number;
-  totalValue: number;
 }
 
 export interface CreateProductData {

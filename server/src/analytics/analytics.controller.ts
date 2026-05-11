@@ -1,5 +1,13 @@
 // analytics.controller.ts
-import { Controller, Get, Query, UseGuards, Param, Post, BadRequestException } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Query,
+  UseGuards,
+  Param,
+  Post,
+  BadRequestException,
+} from '@nestjs/common';
 import {
   ApiBearerAuth,
   ApiOperation,
@@ -14,7 +22,10 @@ import { RolesGuard } from '@/common/guards/roles.guard';
 import { Roles } from '@/common/decorators/roles.decorator';
 import { CurrentUser } from '@/common/decorators/current-user.decorator';
 import { UserRole } from '@prisma/client';
-import type { CurrentUserPayload, CurrentUser as CurrentUserType } from '@/interfaces/current-user.interface';
+import type {
+  CurrentUserPayload,
+  CurrentUser as CurrentUserType,
+} from '@/interfaces/current-user.interface';
 import { IdempotencyKey } from '@/common/decorators/idempotency.decorator';
 import { IdempotencyService } from '@/common/services/idempotency.service';
 import {
@@ -93,42 +104,53 @@ export class AnalyticsController {
   // ==================== MANAGER DASHBOARD (MANAGER + ADMIN) ====================
   // analytics.controller.ts - getManagerDashboard (version corrigée)
 
-@Get('manager/dashboard/:managerId')
-@Roles(UserRole.MANAGER, UserRole.ADMIN)
-@ApiOperation({ summary: 'Dashboard du manager' })
-@ApiParam({ name: 'managerId', description: 'ID du profil manager (optionnel pour MANAGER)' })
-async getManagerDashboard(
-  @Param('managerId') managerId: string,
-  @CurrentUser() user: CurrentUserPayload,
-  @Query('from') from?: string,
-  @Query('to') to?: string,
-): Promise<ManagerDashboardStats> {
-  // Pour un MANAGER, ignorer le paramètre URL et utiliser celui du token
-  let targetManagerId = managerId;
-  
-  if (user.role === UserRole.MANAGER) {
-    if (!user.managerProfileId) {
-      throw new BadRequestException('managerProfileId est manquant dans le token');
-    }
-    targetManagerId = user.managerProfileId;
-  }
-  
-  const period =
-    from && to
-      ? {
-          from: new Date(from),
-          to: new Date(to),
-        }
-      : undefined;
+  @Get('manager/dashboard/:managerId')
+  @Roles(UserRole.MANAGER, UserRole.ADMIN)
+  @ApiOperation({ summary: 'Dashboard du manager' })
+  @ApiParam({
+    name: 'managerId',
+    description: 'ID du profil manager (optionnel pour MANAGER)',
+  })
+  async getManagerDashboard(
+    @Param('managerId') managerId: string,
+    @CurrentUser() user: CurrentUserPayload,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+  ): Promise<ManagerDashboardStats> {
+    // Pour un MANAGER, ignorer le paramètre URL et utiliser celui du token
+    let targetManagerId = managerId;
 
-  return this.analyticsService.getManagerDashboard(targetManagerId, user as any, period);
-}
+    if (user.role === UserRole.MANAGER) {
+      if (!user.managerProfileId) {
+        throw new BadRequestException(
+          'managerProfileId est manquant dans le token',
+        );
+      }
+      targetManagerId = user.managerProfileId;
+    }
+
+    const period =
+      from && to
+        ? {
+            from: new Date(from),
+            to: new Date(to),
+          }
+        : undefined;
+
+    return this.analyticsService.getManagerDashboard(
+      targetManagerId,
+      user,
+      period,
+    );
+  }
 
   // ==================== MANAGER REVENUE CALCULATION (MANAGER + ADMIN) ====================
 
   @Get('manager/revenue/:managerId')
   @Roles(UserRole.MANAGER, UserRole.ADMIN)
-  @ApiOperation({ summary: 'Calculs clés du manager (CA, panier moyen, conversion)' })
+  @ApiOperation({
+    summary: 'Calculs clés du manager (CA, panier moyen, conversion)',
+  })
   @ApiParam({ name: 'managerId', description: 'ID du profil manager' })
   @ApiQuery({ name: 'from', required: false, description: 'Date de début' })
   @ApiQuery({ name: 'to', required: false, description: 'Date de fin' })
@@ -144,7 +166,7 @@ async getManagerDashboard(
     if (user.role === UserRole.MANAGER) {
       targetManagerId = user.managerProfileId!;
     }
-    
+
     const period =
       from && to
         ? {
@@ -153,45 +175,58 @@ async getManagerDashboard(
           }
         : undefined;
 
-    return this.analyticsService.getRevenueCalculation(targetManagerId, user, period);
+    return this.analyticsService.getRevenueCalculation(
+      targetManagerId,
+      user,
+      period,
+    );
   }
 
   // ==================== MANAGER COMMISSIONS (MANAGER + ADMIN) ====================
 
-// analytics.controller.ts 
+  // analytics.controller.ts
 
-@Get('manager/commissions/:managerId')
-@Roles(UserRole.MANAGER, UserRole.ADMIN)
-@ApiOperation({ summary: 'Commissions du manager' })
-@ApiParam({ name: 'managerId', description: 'ID du profil manager' })
-@ApiResponse({ status: 200, description: 'Commissions du manager' })
-async getManagerCommissions(
-  @Param('managerId') managerId: string,
-  @CurrentUser() user: CurrentUserType,
-  @Query('period') period?: string,
-): Promise<any> {
-  // ✅ Vérifier que managerId est fourni
-  if (!managerId) {
-    throw new BadRequestException('managerId est requis');
-  }
-  
-  let targetManagerId = managerId;
-  if (user.role === UserRole.MANAGER) {
-    if (!user.managerProfileId) {
-      throw new BadRequestException('managerProfileId est manquant dans le token');
+  @Get('manager/commissions/:managerId')
+  @Roles(UserRole.MANAGER, UserRole.ADMIN)
+  @ApiOperation({ summary: 'Commissions du manager' })
+  @ApiParam({ name: 'managerId', description: 'ID du profil manager' })
+  @ApiResponse({ status: 200, description: 'Commissions du manager' })
+  async getManagerCommissions(
+    @Param('managerId') managerId: string,
+    @CurrentUser() user: CurrentUserType,
+    @Query('period') period?: string,
+  ): Promise<any> {
+    // ✅ Vérifier que managerId est fourni
+    if (!managerId) {
+      throw new BadRequestException('managerId est requis');
     }
-    targetManagerId = user.managerProfileId;
+
+    let targetManagerId = managerId;
+    if (user.role === UserRole.MANAGER) {
+      if (!user.managerProfileId) {
+        throw new BadRequestException(
+          'managerProfileId est manquant dans le token',
+        );
+      }
+      targetManagerId = user.managerProfileId;
+    }
+
+    return this.analyticsService.getManagerCommissions(
+      targetManagerId,
+      period || 'month',
+    );
   }
-  
-  return this.analyticsService.getManagerCommissions(targetManagerId, period || 'month');
-}
 
   // ==================== ALL COMMISSIONS (ADMIN ONLY) ====================
 
   @Get('commissions')
   @Roles(UserRole.ADMIN)
   @ApiOperation({ summary: 'Toutes les commissions (admin)' })
-  @ApiQuery({ name: 'managerId', required: false, description: 'Filtrer par manager' })
+  @ApiQuery({
+    name: 'managerId',
+    required: false,
+    description: 'Filtrer par manager',
+  })
   @ApiResponse({ status: 200, description: 'Liste des commissions' })
   async getAllCommissions(
     @Query('managerId') managerId?: string,
@@ -206,12 +241,17 @@ async getManagerCommissions(
   @Roles(UserRole.MANAGER, UserRole.ADMIN)
   @ApiHeader({
     name: 'idempotency-key',
-    description: 'Clé d\'idempotence (UUID) pour éviter les exports en double',
+    description: "Clé d'idempotence (UUID) pour éviter les exports en double",
     required: true,
   })
   @ApiOperation({ summary: 'Exporter les données du manager (PDF/CSV)' })
   @ApiParam({ name: 'managerId', description: 'ID du profil manager' })
-  @ApiQuery({ name: 'format', required: true, enum: ['PDF', 'CSV'], description: "Format d'export" })
+  @ApiQuery({
+    name: 'format',
+    required: true,
+    enum: ['PDF', 'CSV'],
+    description: "Format d'export",
+  })
   @ApiQuery({ name: 'from', required: false, description: 'Date de début' })
   @ApiQuery({ name: 'to', required: false, description: 'Date de fin' })
   @ApiResponse({ status: 200, description: "ID du job d'export" })
@@ -228,7 +268,7 @@ async getManagerCommissions(
     if (user.role === UserRole.MANAGER) {
       targetManagerId = user.managerProfileId!;
     }
-    
+
     const period =
       from && to
         ? {
@@ -240,7 +280,13 @@ async getManagerCommissions(
     const jobId = await this.idempotencyService.execute(
       `export-manager-data:${targetManagerId}:${format}:${from ?? 'all'}:${to ?? 'all'}`,
       idempotencyKey,
-      () => this.analyticsService.exportManagerData(targetManagerId, user, format, period),
+      () =>
+        this.analyticsService.exportManagerData(
+          targetManagerId,
+          user,
+          format,
+          period,
+        ),
     );
     return { jobId };
   }
@@ -290,7 +336,7 @@ async getManagerCommissions(
     if (user.role === UserRole.MANAGER) {
       targetManagerId = user.managerProfileId!;
     }
-    
+
     return this.analyticsService.getManagerDashboardWithComparison(
       targetManagerId,
       user,

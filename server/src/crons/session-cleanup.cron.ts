@@ -1,3 +1,5 @@
+// session-cleanup.cron.ts
+
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { PrismaService } from '@/database/prisma.service';
@@ -10,15 +12,21 @@ export class SessionCleanupCron {
 
   constructor(private prisma: PrismaService) {}
 
+  /**
+   * Nettoyage toutes les heures des sessions expirées et inactives
+   */
   @Cron(CronExpression.EVERY_HOUR)
   async cleanupExpiredSessions() {
-    this.logger.log('Nettoyage des sessions expirées');
+    const startTime = Date.now();
+    this.logger.log(' Nettoyage des sessions expirées et inactives...');
 
     try {
       // Vérifier la connexion à la base de données
       await this.prisma.$queryRaw`SELECT 1`;
+      
+      let totalCleaned = 0;
 
-      // Nettoyer les refresh tokens expirés
+      // 1. Nettoyer les refresh tokens expirés
       const expiredTokens = await this.prisma.refreshToken.updateMany({
         where: {
           expiresAt: { lt: new Date() },
@@ -30,10 +38,11 @@ export class SessionCleanupCron {
           revocationReason: RevocationReason.SESSION_EXPIRED,
         },
       });
+      totalCleaned += expiredTokens.count;
 
-      // Nettoyer les sessions inactives (plus d'1 heure)
+      // 2. Nettoyer les sessions inactives (utiliser la constante corrigée)
       const inactivityLimit = new Date(
-        Date.now() - AuthConstants.SESSION_INACTIVITY_LIMIT_MS,
+        Date.now() - AuthConstants.SESSION_INACTIVITY_LIMIT_MS
       );
       const inactiveSessions = await this.prisma.session.updateMany({
         where: {
@@ -46,25 +55,32 @@ export class SessionCleanupCron {
           revocationReason: RevocationReason.INACTIVITY,
         },
       });
+      totalCleaned += inactiveSessions.count;
 
+      const duration = ((Date.now() - startTime) / 1000).toFixed(2);
+      
       this.logger.log(
-        `${expiredTokens.count} sessions expirées, ${inactiveSessions.count} sessions inactives`,
+        ` Nettoyage terminé: ${expiredTokens.count} tokens expirés, ` +
+        `${inactiveSessions.count} sessions inactives (total: ${totalCleaned}) en ${duration}s`
       );
+      
     } catch (error) {
-      this.logger.error(
-        `Erreur nettoyage sessions: ${(error as Error).message}`,
-      );
+      this.logger.error(` Erreur nettoyage sessions: ${(error as Error).message}`);
     }
   }
 
+  /**
+   * Nettoyage quotidien des sessions très anciennes (plus de 30 jours)
+   */
   @Cron(CronExpression.EVERY_DAY_AT_MIDNIGHT)
   async cleanupOldSessions() {
-    this.logger.log('Nettoyage des anciennes sessions');
+    const startTime = Date.now();
+    this.logger.log(' Nettoyage des sessions anciennes (> 30 jours)...');
 
     try {
       const maxAgeDate = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
-      const SESSION_MAX_AGE = RevocationReason.INACTIVITY;
 
+      // Désactiver les sessions anciennes
       const result = await this.prisma.session.updateMany({
         where: {
           createdAt: { lt: maxAgeDate },
@@ -73,15 +89,37 @@ export class SessionCleanupCron {
         data: {
           isActive: false,
           deactivatedAt: new Date(),
-          revocationReason: SESSION_MAX_AGE,
+          revocationReason: RevocationReason.SESSION_EXPIRED,
         },
       });
 
-      this.logger.log(`${result.count} anciennes sessions désactivées`);
-    } catch (error) {
-      this.logger.error(
-        `Erreur nettoyage anciennes sessions: ${(error as Error).message}`,
+      //  Aussi nettoyer les refresh tokens orphelins (sans session associée)
+      const orphanTokens = await this.prisma.refreshToken.updateMany({
+        where: {
+          isActive: true,
+          sessionId: {
+            notIn: (await this.prisma.session.findMany({
+              where: { isActive: true },
+              select: { sessionId: true },
+            })).map(s => s.sessionId)
+          }
+        },
+        data: {
+          isActive: false,
+          deactivatedAt: new Date(),
+          revocationReason: RevocationReason.SESSION_EXPIRED,
+        },
+      });
+
+      const duration = ((Date.now() - startTime) / 1000).toFixed(2);
+      
+      this.logger.log(
+        ` Nettoyage anciennes sessions: ${result.count} sessions, ` +
+        `${orphanTokens.count} tokens orphelins désactivés en ${duration}s`
       );
+      
+    } catch (error) {
+      this.logger.error(` Erreur nettoyage anciennes sessions: ${(error as Error).message}`);
     }
   }
 }

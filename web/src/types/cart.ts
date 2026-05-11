@@ -1,8 +1,6 @@
-  
 // ============================================================================
-// TYPES - CART
+// TYPES - CART (Corrigé)
 // ============================================================================
-// types/cart.ts
 
 export interface CartItem {
   id: string;
@@ -47,17 +45,4 @@ export interface CartMergeResult {
 export interface CheckoutResult {
   orderId: string;
   orderNumber: string;
-}
-
-export interface CartValidationResult {
-  valid: boolean;
-  items: Array<{
-    valid: boolean;
-    item: CartItem;
-    errors?: string[];
-    warnings?: string[];
-  }>;
-  totalErrors: string[];
-  totalWarnings: string[];
-  canCheckout: boolean;
 }

@@ -60,6 +60,17 @@ declare module 'express' {
   }
 }
 
+
+interface RequestWithCookies extends ExpressRequest {
+  cookies: {
+    access_token?: string;
+    refresh_token?: string;
+    [key: string]: string | undefined;
+  };
+}
+
+
+
 @ApiTags('auth')
 @Controller('')
 export class AuthController {
@@ -131,21 +142,13 @@ export class AuthController {
   async refreshToken(
     @CurrentUser() user: CurrentUserType,
     @Body() refreshTokenDto: RefreshTokenDto,
-    @Req() req: ExpressRequest,
+    @Req() req: RequestWithCookies,  // ✅ Typage amélioré
     @Res({ passthrough: true }) response: Response,
   ) {
     this.logger.log('POST /auth/refresh');
 
-    const cookieHeader = req.headers.cookie;
-    const refreshTokenFromCookie = cookieHeader
-      ? cookieHeader
-          .split(';')
-          .find((c) => c.trim().startsWith('refresh_token='))
-          ?.split('=')[1]
-      : undefined;
-
-    const refreshToken =
-      refreshTokenFromCookie ?? refreshTokenDto.refresh_token;
+    // ✅ Version SIMPLIFIÉE : cookie-parser s'occupe de tout !
+    const refreshToken = req.cookies.refresh_token ?? refreshTokenDto.refresh_token;
 
     if (!refreshToken) {
       throw new UnauthorizedException('Refresh token manquant');
@@ -153,6 +156,7 @@ export class AuthController {
 
     const result = await this.authService.refreshToken(user.id, refreshToken);
 
+    // Mise à jour des cookies
     response.cookie('access_token', result.access_token, {
       ...this.cookieOptions,
       maxAge: AuthConstants.ACCESS_TOKEN_EXPIRATION_MS,

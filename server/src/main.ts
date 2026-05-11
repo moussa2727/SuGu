@@ -124,7 +124,7 @@ async function bootstrap() {
       'x-session-id',
       'x-request-id',
       'idempotency-key',
-      'x-idempotency-key', 
+      'x-idempotency-key',
     ],
     exposedHeaders: ['x-request-id', 'x-ratelimit-remaining'],
     credentials: true, // required for httpOnly cookie auth
@@ -178,15 +178,15 @@ async function bootstrap() {
   // ──  Graceful shutdown ─────────────────────────────────────────────────
   // NestJS will call onModuleDestroy() on all providers before exiting,
   // giving Prisma, Redis and in-flight requests time to finish.
-   // Attendre la fin des jobs avant shutdown
-   app.enableShutdownHooks();
-  
-   // Pour BullMQ spécifiquement
-   process.on('SIGTERM', async () => {
-     const queueService = app.get(QueueService);
-     await queueService.closeAllQueues(); // ← à implémenter
-     await app.close();
-   });
+  // Attendre la fin des jobs avant shutdown
+  app.enableShutdownHooks();
+
+  // Pour BullMQ spécifiquement
+  process.on('SIGTERM', async () => {
+    const queueService = app.get(QueueService);
+    await queueService.closeAllQueues(); // ← à implémenter
+    await app.close();
+  });
   // ──  Listen ───────────────────────────────────────────────────────────
   const rawPort = process.env['PORT'];
   if (!rawPort) throw new Error('PORT environment variable is required');

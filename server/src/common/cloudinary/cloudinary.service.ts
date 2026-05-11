@@ -23,7 +23,7 @@ export interface CloudinaryTransformation {
 }
 
 export interface CloudinaryUploadOptions {
-  subFolder?: string;           // 'profiles' | 'products' | 'documents/factures'
+  subFolder?: string; // 'profiles' | 'products' | 'documents/factures'
   transformations?: CloudinaryTransformation[];
   publicId?: string;
   resourceType?: 'auto' | 'image' | 'raw';
@@ -105,7 +105,9 @@ export class CloudinaryService {
   private generatePublicId(prefix?: string): string {
     const timestamp = Date.now();
     const random = Math.round(Math.random() * 10000);
-    const base = prefix ? `${prefix}-${timestamp}-${random}` : `${timestamp}-${random}`;
+    const base = prefix
+      ? `${prefix}-${timestamp}-${random}`
+      : `${timestamp}-${random}`;
     return base.toLowerCase().replace(/[^a-z0-9-]/g, '-');
   }
 
@@ -119,9 +121,13 @@ export class CloudinaryService {
     options?: CloudinaryUploadOptions,
   ): Promise<CloudinaryUploadResult> {
     const folder = this.buildFolderPath(options?.subFolder);
-    const publicId = options?.publicId || this.generatePublicId(options?.subFolder?.replace(/\//g, '-'));
+    const publicId =
+      options?.publicId ||
+      this.generatePublicId(options?.subFolder?.replace(/\//g, '-'));
 
-    this.logger.debug(`Uploading to Cloudinary: folder=${folder}, publicId=${publicId}`);
+    this.logger.debug(
+      `Uploading to Cloudinary: folder=${folder}, publicId=${publicId}`,
+    );
 
     try {
       const result = await new Promise<CloudinaryUploadResponse>(
@@ -173,7 +179,9 @@ export class CloudinaryService {
         bytes: result.bytes,
       };
     } catch (error) {
-      this.logger.error(`Upload error: ${error instanceof Error ? error.message : String(error)}`);
+      this.logger.error(
+        `Upload error: ${error instanceof Error ? error.message : String(error)}`,
+      );
       throw error instanceof Error ? error : new Error(String(error));
     }
   }
@@ -186,9 +194,13 @@ export class CloudinaryService {
     options?: CloudinaryUploadOptions,
   ): Promise<CloudinaryUploadResult> {
     const folder = this.buildFolderPath(options?.subFolder);
-    const publicId = options?.publicId || this.generatePublicId(options?.subFolder?.replace(/\//g, '-'));
+    const publicId =
+      options?.publicId ||
+      this.generatePublicId(options?.subFolder?.replace(/\//g, '-'));
 
-    this.logger.debug(`Uploading buffer to Cloudinary: folder=${folder}, publicId=${publicId}`);
+    this.logger.debug(
+      `Uploading buffer to Cloudinary: folder=${folder}, publicId=${publicId}`,
+    );
 
     return new Promise((resolve, reject) => {
       const uploadStream = cloudinary.uploader.upload_stream(
@@ -249,7 +261,9 @@ export class CloudinaryService {
         bytes: result.bytes,
       };
     } catch (error) {
-      this.logger.error(`Upload from URL error: ${error instanceof Error ? error.message : String(error)}`);
+      this.logger.error(
+        `Upload from URL error: ${error instanceof Error ? error.message : String(error)}`,
+      );
       throw error;
     }
   }
@@ -313,7 +327,9 @@ export class CloudinaryService {
    */
   async deleteFile(publicId: string): Promise<boolean> {
     try {
-      const result = (await cloudinary.uploader.destroy(publicId)) as CloudinaryDeleteResponse;
+      const result = (await cloudinary.uploader.destroy(
+        publicId,
+      )) as CloudinaryDeleteResponse;
       const success = result.result === 'ok';
       if (success) {
         this.logger.log(`File deleted: ${publicId}`);
@@ -322,7 +338,9 @@ export class CloudinaryService {
       }
       return success;
     } catch (error) {
-      this.logger.error(`Delete error: ${error instanceof Error ? error.message : String(error)}`);
+      this.logger.error(
+        `Delete error: ${error instanceof Error ? error.message : String(error)}`,
+      );
       return false;
     }
   }
@@ -330,7 +348,9 @@ export class CloudinaryService {
   /**
    * Supprime plusieurs fichiers
    */
-  async deleteFiles(publicIds: string[]): Promise<{ success: number; failed: number }> {
+  async deleteFiles(
+    publicIds: string[],
+  ): Promise<{ success: number; failed: number }> {
     let success = 0;
     let failed = 0;
 
@@ -354,7 +374,9 @@ export class CloudinaryService {
    */
   async fileExists(publicId: string): Promise<boolean> {
     try {
-      const result = (await cloudinary.api.resource(publicId)) as CloudinaryResource;
+      const result = (await cloudinary.api.resource(
+        publicId,
+      )) as CloudinaryResource;
       return !!result;
     } catch {
       return false;
@@ -383,7 +405,9 @@ export class CloudinaryService {
       this.logger.log(`Orphaned files cleaned: ${orphanedIds.length}`);
       return orphanedIds;
     } catch (error) {
-      this.logger.error(`Cleanup error: ${error instanceof Error ? error.message : String(error)}`);
+      this.logger.error(
+        `Cleanup error: ${error instanceof Error ? error.message : String(error)}`,
+      );
       return [];
     }
   }
@@ -401,7 +425,9 @@ export class CloudinaryService {
         storage: usage.storage?.usage,
       };
     } catch (error) {
-      this.logger.error(`Stats error: ${error instanceof Error ? error.message : String(error)}`);
+      this.logger.error(
+        `Stats error: ${error instanceof Error ? error.message : String(error)}`,
+      );
       return null;
     }
   }
