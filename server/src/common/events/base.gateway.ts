@@ -28,6 +28,8 @@ import {
   CategoriesRealtimeEvent,
   ContactsRealtimeEvent,
   CompanyRealtimeEvent,
+  FavoritesRealtimeEvent,
+  AnalyticsRealtimeEvent,
 } from './app-events.service';
 import { CurrentUser } from '@/interfaces/current-user.interface';
 
@@ -54,25 +56,14 @@ export interface GatewayConfig {
   allowUnauthenticated?: boolean;
 }
 
-/**
- * Configuration de routage pour un type d'événement
- */
 export interface EventRoutingConfig<T = any> {
-  /** Récupérer l'ID du manager concerné */
   getManagerId?: (event: T) => string | null;
-  /** Récupérer l'ID du client concerné */
   getClientId?: (event: T) => string | null;
-  /** Récupérer l'ID de l'entité (produit, commande, etc.) */
   getEntityId?: (event: T) => string | null;
-  /** Type d'entité pour la room (ex: 'product', 'order') */
   getEntityType?: (event: T) => string;
-  /** Rooms supplémentaires */
   additionalRooms?: string[];
-  /** Ne pas envoyer aux admins */
   skipAdmins?: boolean;
-  /** Ne pas envoyer aux managers */
   skipManagers?: boolean;
-  /** Ne pas envoyer au client */
   skipClient?: boolean;
 }
 
@@ -104,12 +95,11 @@ export abstract class BaseGateway
   protected isInitialized = false;
   protected startTime: number;
 
-  // Heartbeat interval
   private heartbeatInterval: NodeJS.Timeout | null = null;
   private readonly HEARTBEAT_INTERVAL_MS = 30000;
 
   // ==========================================================================
-  // UTILITAIRES POUR LES CLASSES FILLES
+  // CONSTRUCTEUR
   // ==========================================================================
 
   constructor(
@@ -169,7 +159,39 @@ export abstract class BaseGateway
     }
   }
 
-  // base.gateway.ts
+  handleDisconnect(client: Socket): void {
+    const socket = client as AuthenticatedSocket;
+    const user = this.getUserFromSocket(socket);
+
+    if (user) {
+      this.unregisterUserSocket(socket.id, user.id);
+      this.emitConnectionStatus(socket, user, false);
+      this.logger.debug(
+        `Client déconnecté: ${socket.id} | User: ${this.maskId(user.id)}`,
+      );
+    } else {
+      this.logger.debug(`Client déconnecté: ${socket.id} (non authentifié)`);
+    }
+  }
+
+  // ==========================================================================
+  // GESTION DES UTILISATEURS ET SOCKETS
+  // ==========================================================================
+
+  protected getUserFromSocket(
+    socket: AuthenticatedSocket,
+  ): AuthenticatedSocket['user'] | null {
+    return socket.user ?? null;
+  }
+
+  protected getRequiredUser(
+    socket: AuthenticatedSocket,
+  ): AuthenticatedSocket['user'] {
+    const user = this.getUserFromSocket(socket);
+    if (!user) throw new UnauthorizedException('Utilisateur non authentifié');
+    return user;
+  }
+
   protected buildCurrentUser(user: AuthenticatedSocket['user']): CurrentUser {
     return {
       id: user.id,
@@ -186,18 +208,56 @@ export abstract class BaseGateway
     };
   }
 
-  handleDisconnect(client: Socket): void {
-    const socket = client as AuthenticatedSocket;
-    const user = this.getUserFromSocket(socket);
+  protected registerUserSocket(
+    socketId: string,
+    user: AuthenticatedSocket['user'],
+  ): void {
+    this.socketUsers.set(socketId, user);
+    if (!this.userSockets.has(user.id)) {
+      this.userSockets.set(user.id, new Set());
+    }
+    this.userSockets.get(user.id)!.add(socketId);
+  }
 
-    if (user) {
-      this.unregisterUserSocket(socket.id, user.id);
-      this.emitConnectionStatus(socket, user, false);
-      this.logger.debug(
-        `Client déconnecté: ${socket.id} | User: ${this.maskId(user.id)}`,
-      );
-    } else {
-      this.logger.debug(`Client déconnecté: ${socket.id} (non authentifié)`);
+  protected unregisterUserSocket(socketId: string, userId: string): void {
+    this.socketUsers.delete(socketId);
+    const userSockets = this.userSockets.get(userId);
+    if (userSockets) {
+      userSockets.delete(socketId);
+      if (userSockets.size === 0) {
+        this.userSockets.delete(userId);
+      }
+    }
+  }
+
+  protected disconnectUserSockets(userId: string, reason?: string): void {
+    const sockets = this.userSockets.get(userId);
+    if (sockets) {
+      for (const socketId of sockets) {
+        const socket = this.server?.sockets.sockets.get(socketId);
+        if (socket) {
+          socket.emit('forced_disconnect', {
+            reason: reason || 'Session terminée',
+          });
+          socket.disconnect(true);
+        }
+      }
+      this.userSockets.delete(userId);
+    }
+  }
+
+  protected disconnectManagerSockets(managerId: string, reason?: string): void {
+    if (!this.server) return;
+    const room = `manager:${managerId}`;
+    const sockets = this.server.sockets.adapter.rooms.get(room);
+    if (sockets) {
+      for (const socketId of sockets) {
+        const socket = this.server.sockets.sockets.get(socketId);
+        if (socket) {
+          socket.emit('forced_disconnect', { reason });
+          socket.disconnect(true);
+        }
+      }
     }
   }
 
@@ -258,31 +318,60 @@ export abstract class BaseGateway
     await socket.join('public');
   }
 
-  protected registerUserSocket(
-    socketId: string,
-    user: AuthenticatedSocket['user'],
-  ): void {
-    this.socketUsers.set(socketId, user);
-    if (!this.userSockets.has(user.id)) {
-      this.userSockets.set(user.id, new Set());
-    }
-    this.userSockets.get(user.id)!.add(socketId);
-  }
+  // ==========================================================================
+  // MÉTHODES D'ÉMISSION
+  // ==========================================================================
 
-  protected unregisterUserSocket(socketId: string, userId: string): void {
-    this.socketUsers.delete(socketId);
-    const userSockets = this.userSockets.get(userId);
-    if (userSockets) {
-      userSockets.delete(socketId);
-      if (userSockets.size === 0) {
-        this.userSockets.delete(userId);
+  protected emitWithRouting<T>(
+    eventName: string,
+    data: T,
+    config: EventRoutingConfig<T>,
+  ): void {
+    if (!this.server) return;
+
+    const rooms: string[] = ['public'];
+
+    if (!config.skipClient && config.getClientId) {
+      const clientId = config.getClientId(data);
+      if (clientId) rooms.push(`user:${clientId}`);
+    }
+
+    if (!config.skipManagers && config.getManagerId) {
+      const managerId = config.getManagerId(data);
+      if (managerId) {
+        rooms.push(`manager:${managerId}`);
+        rooms.push(`company:${managerId}`);
       }
     }
-  }
 
-  // ==========================================================================
-  // MÉTHODES D'ÉMISSION (pour les classes filles)
-  // ==========================================================================
+    if (config.getEntityId && config.getEntityType) {
+      const entityId = config.getEntityId(data);
+      const entityType = config.getEntityType(data);
+      if (entityId) rooms.push(`${entityType}:${entityId}`);
+    }
+
+    if (!config.skipAdmins) rooms.push('admins');
+
+    if (config.additionalRooms) rooms.push(...config.additionalRooms);
+
+    const uniqueRooms = [...new Set(rooms)].filter((r) => r);
+
+    const enrichedData = {
+      ...data,
+      _meta: { timestamp: new Date(), event: eventName },
+    };
+
+    for (const room of uniqueRooms) {
+      this.server.to(room).emit(eventName, {
+        ...enrichedData,
+        _meta: { ...enrichedData._meta, room },
+      });
+    }
+
+    if (this.config.verboseLogging) {
+      this.logger.debug(`Émis ${eventName} vers: ${uniqueRooms.join(', ')}`);
+    }
+  }
 
   protected emitToUser(
     userId: string,
@@ -351,135 +440,6 @@ export abstract class BaseGateway
     }
   }
 
-  /**
-   * Méthode générique pour émettre un événement basé sur la configuration de routage
-   */
-  protected emitWithRouting<T>(
-    eventName: string,
-    data: T,
-    config: EventRoutingConfig<T>,
-  ): void {
-    if (!this.server) return;
-
-    const rooms: string[] = ['public'];
-
-    // Client
-    if (!config.skipClient && config.getClientId) {
-      const clientId = config.getClientId(data);
-      if (clientId) rooms.push(`user:${clientId}`);
-    }
-
-    // Manager
-    if (!config.skipManagers && config.getManagerId) {
-      const managerId = config.getManagerId(data);
-      if (managerId) {
-        rooms.push(`manager:${managerId}`);
-        rooms.push(`company:${managerId}`);
-      }
-    }
-
-    // Entité spécifique
-    if (config.getEntityId && config.getEntityType) {
-      const entityId = config.getEntityId(data);
-      const entityType = config.getEntityType(data);
-      if (entityId) rooms.push(`${entityType}:${entityId}`);
-    }
-
-    // Admins
-    if (!config.skipAdmins) rooms.push('admins');
-
-    // Rooms supplémentaires
-    if (config.additionalRooms) rooms.push(...config.additionalRooms);
-
-    const uniqueRooms = [...new Set(rooms)].filter((r) => r);
-
-    const enrichedData = {
-      ...data,
-      _meta: { timestamp: new Date(), event: eventName },
-    };
-
-    for (const room of uniqueRooms) {
-      this.server.to(room).emit(eventName, {
-        ...enrichedData,
-        _meta: { ...enrichedData._meta, room },
-      });
-    }
-
-    if (this.config.verboseLogging) {
-      this.logger.debug(`Émis ${eventName} vers: ${uniqueRooms.join(', ')}`);
-    }
-  }
-
-  // ==========================================================================
-  // HEARTBEAT & MONITORING
-  // ==========================================================================
-
-  protected setupHeartbeat(): void {
-    if (this.heartbeatInterval) {
-      clearInterval(this.heartbeatInterval);
-    }
-
-    this.heartbeatInterval = setInterval(() => {
-      if (this.server) {
-        this.server.emit('heartbeat', {
-          timestamp: Date.now(),
-          namespace: this.config.namespace,
-        });
-      }
-    }, this.HEARTBEAT_INTERVAL_MS);
-  }
-
-  /**
-   * Récupère les métriques du gateway
-   */
-  getMetrics(): {
-    namespace: string;
-    connections: number;
-    totalSockets: number;
-    uptime: number;
-    isInitialized: boolean;
-  } {
-    let totalSockets = 0;
-    for (const sockets of this.userSockets.values()) {
-      totalSockets += sockets.size;
-    }
-
-    return {
-      namespace: this.config.namespace,
-      connections: this.userSockets.size,
-      totalSockets,
-      uptime: Date.now() - this.startTime,
-      isInitialized: this.isInitialized,
-    };
-  }
-
-  // ==========================================================================
-  // UTILITAIRES POUR LES CLASSES FILLES
-  // ==========================================================================
-
-  /**
-   * Récupère le managerProfileId de manière sécurisée
-   */
-  protected getManagerProfileId(
-    user: AuthenticatedSocket['user'],
-  ): string | undefined {
-    return user.managerProfileId ?? undefined;
-  }
-
-  /**
-   * Vérifie si l'utilisateur a accès aux données d'un manager spécifique
-   */
-  protected hasManagerAccess(
-    user: AuthenticatedSocket['user'],
-    targetManagerId: string,
-  ): boolean {
-    if (user.role === UserRole.ADMIN) return true;
-    return user.managerProfileId === targetManagerId;
-  }
-
-  /**
-   * Émet une erreur formatée à un client spécifique
-   */
   protected emitError(
     socket: AuthenticatedSocket,
     message: string,
@@ -493,9 +453,6 @@ export abstract class BaseGateway
     });
   }
 
-  /**
-   * Émet une notification à un client spécifique
-   */
   protected emitNotification(
     socket: AuthenticatedSocket,
     title: string,
@@ -510,16 +467,27 @@ export abstract class BaseGateway
     });
   }
 
+  protected emitConnectionStatus(
+    socket: AuthenticatedSocket,
+    user: AuthenticatedSocket['user'] | null,
+    isConnected: boolean,
+  ): void {
+    if (!this.server) return;
+    this.server.to('admins').emit('gateway:connection_status', {
+      socketId: socket.id,
+      userId: user?.id ?? null,
+      userRole: user?.role ?? null,
+      isConnected,
+      timestamp: new Date(),
+      namespace: this.config.namespace,
+    });
+  }
+
   // ==========================================================================
   // ABSTRACTION POUR L'ABONNEMENT AUX ÉVÉNEMENTS
   // ==========================================================================
 
-  /**
-   * Configure les abonnements à AppEventsService
-   * Les classes filles doivent appeler les méthodes onXxxEvent()
-   */
   protected setupEventSubscriptions(): void {
-    // Abonnements produits
     this.addSubscription(this.appEvents.products$, (event) =>
       this.onProductEvent(event),
     );
@@ -544,67 +512,25 @@ export abstract class BaseGateway
     this.addSubscription(this.appEvents.company$, (event) =>
       this.onCompanyEvent(event),
     );
+    this.addSubscription(this.appEvents.favorites$, (event) =>
+      this.onFavoriteEvent(event),
+    );
+    this.addSubscription(this.appEvents.analytics$, (event) =>
+      this.onAnalyticsEvent(event),
+    );
   }
 
-  /**
-   * À surcharger pour gérer les événements produits spécifiques au namespace
-   */
-  protected onProductEvent(event: ProductsRealtimeEvent): void {
-    // À implémenter dans les classes filles
-  }
-
-  /**
-   * À surcharger pour gérer les événements commandes spécifiques au namespace
-   */
-  protected onOrderEvent(event: OrdersRealtimeEvent): void {
-    // À implémenter dans les classes filles
-  }
-
-  /**
-   * À surcharger pour gérer les événements ventes spécifiques au namespace
-   */
-  protected onSaleEvent(event: SalesRealtimeEvent): void {
-    // À implémenter dans les classes filles
-  }
-
-  /**
-   * À surcharger pour gérer les événements stock spécifiques au namespace
-   */
-  protected onStockEvent(event: StockRealtimeEvent): void {
-    // À implémenter dans les classes filles
-  }
-
-  /**
-   * À surcharger pour gérer les événements reviews spécifiques au namespace
-   */
-  protected onReviewEvent(event: ReviewsRealtimeEvent): void {
-    // À implémenter dans les classes filles
-  }
-
-  /**
-   * À surcharger pour gérer les événements catégories spécifiques au namespace
-   */
-  protected onCategoryEvent(event: CategoriesRealtimeEvent): void {
-    // À implémenter dans les classes filles
-  }
-
-  /**
-   * À surcharger pour gérer les événements contacts spécifiques au namespace
-   */
-  protected onContactEvent(event: ContactsRealtimeEvent): void {
-    // À implémenter dans les classes filles
-  }
-
-  /**
-   * À surcharger pour gérer les événements company spécifiques au namespace
-   */
-  protected onCompanyEvent(event: CompanyRealtimeEvent): void {
-    // À implémenter dans les classes filles
-  }
-
-  // ==========================================================================
-  // UTILITAIRES
-  // ==========================================================================
+  // Méthodes à surcharger dans les classes filles
+  protected onProductEvent(event: ProductsRealtimeEvent): void {}
+  protected onOrderEvent(event: OrdersRealtimeEvent): void {}
+  protected onSaleEvent(event: SalesRealtimeEvent): void {}
+  protected onStockEvent(event: StockRealtimeEvent): void {}
+  protected onReviewEvent(event: ReviewsRealtimeEvent): void {}
+  protected onCategoryEvent(event: CategoriesRealtimeEvent): void {}
+  protected onContactEvent(event: ContactsRealtimeEvent): void {}
+  protected onCompanyEvent(event: CompanyRealtimeEvent): void {}
+  protected onFavoriteEvent(event: FavoritesRealtimeEvent): void {}
+  protected onAnalyticsEvent(event: AnalyticsRealtimeEvent): void {}
 
   protected addSubscription<T>(
     source: Observable<T>,
@@ -616,6 +542,105 @@ export abstract class BaseGateway
     });
     this.subscriptions.add(sub);
     return sub;
+  }
+
+  protected async sendInitialData(
+    socket: AuthenticatedSocket,
+    user: AuthenticatedSocket['user'] | null,
+  ): Promise<void> {
+    socket.emit('connected', {
+      namespace: this.config.namespace,
+      userId: user?.id,
+      role: user?.role,
+      timestamp: new Date().toISOString(),
+    });
+  }
+
+  // ==========================================================================
+  // HEARTBEAT & MONITORING
+  // ==========================================================================
+
+  protected setupHeartbeat(): void {
+    if (this.heartbeatInterval) {
+      clearInterval(this.heartbeatInterval);
+    }
+
+    this.heartbeatInterval = setInterval(() => {
+      if (this.server) {
+        this.server.emit('heartbeat', {
+          timestamp: Date.now(),
+          namespace: this.config.namespace,
+        });
+      }
+    }, this.HEARTBEAT_INTERVAL_MS);
+  }
+
+  getMetrics(): {
+    namespace: string;
+    connections: number;
+    totalSockets: number;
+    uptime: number;
+    isInitialized: boolean;
+  } {
+    let totalSockets = 0;
+    for (const sockets of this.userSockets.values()) {
+      totalSockets += sockets.size;
+    }
+
+    return {
+      namespace: this.config.namespace,
+      connections: this.userSockets.size,
+      totalSockets,
+      uptime: Date.now() - this.startTime,
+      isInitialized: this.isInitialized,
+    };
+  }
+
+  getConnectionStats(): {
+    totalConnections: number;
+    uniqueUsers: number;
+    userSockets: Map<string, Set<string>>;
+  } {
+    let totalSockets = 0;
+    for (const sockets of this.userSockets.values()) {
+      totalSockets += sockets.size;
+    }
+    return {
+      totalConnections: totalSockets,
+      uniqueUsers: this.userSockets.size,
+      userSockets: this.userSockets,
+    };
+  }
+
+  // ==========================================================================
+  // UTILITAIRES
+  // ==========================================================================
+
+  protected getManagerProfileId(
+    user: AuthenticatedSocket['user'],
+  ): string | undefined {
+    return user.managerProfileId ?? undefined;
+  }
+
+  protected hasManagerAccess(
+    user: AuthenticatedSocket['user'],
+    targetManagerId: string,
+  ): boolean {
+    if (user.role === UserRole.ADMIN) return true;
+    return user.managerProfileId === targetManagerId;
+  }
+
+  protected assertManagerAccess(
+    socket: AuthenticatedSocket,
+    targetManagerId: string,
+  ): AuthenticatedSocket['user'] {
+    const user = this.getRequiredUser(socket);
+    if (!this.hasManagerAccess(user, targetManagerId)) {
+      throw new UnauthorizedException(
+        'Accès non autorisé aux données de ce manager',
+      );
+    }
+    return user;
   }
 
   protected async waitForValue<T>(
@@ -647,79 +672,9 @@ export abstract class BaseGateway
     }
   }
 
-  protected async sendInitialData(
-    socket: AuthenticatedSocket,
-    user: AuthenticatedSocket['user'] | null,
-  ): Promise<void> {
-    // À implémenter dans les classes filles
-    // Par défaut, on envoie juste un message de connexion réussie
-    socket.emit('connected', {
-      namespace: this.config.namespace,
-      userId: user?.id,
-      role: user?.role,
-      timestamp: new Date().toISOString(),
-    });
-  }
-
-  protected getUserFromSocket(
-    socket: AuthenticatedSocket,
-  ): AuthenticatedSocket['user'] | null {
-    return socket.user ?? null;
-  }
-
-  protected getRequiredUser(
-    socket: AuthenticatedSocket,
-  ): AuthenticatedSocket['user'] {
-    const user = this.getUserFromSocket(socket);
-    if (!user) throw new UnauthorizedException('Utilisateur non authentifié');
-    return user;
-  }
-
-  protected assertRole(
-    socket: AuthenticatedSocket,
-    allowedRoles: UserRole[],
-  ): AuthenticatedSocket['user'] {
-    const user = this.getRequiredUser(socket);
-    if (!allowedRoles.includes(user.role)) {
-      throw new UnauthorizedException(
-        `Rôle requis: ${allowedRoles.join(', ')}`,
-      );
-    }
-    return user;
-  }
-
-  protected assertManagerAccess(
-    socket: AuthenticatedSocket,
-    targetManagerId: string,
-  ): AuthenticatedSocket['user'] {
-    const user = this.getRequiredUser(socket);
-    if (!this.hasManagerAccess(user, targetManagerId)) {
-      throw new UnauthorizedException(
-        'Accès non autorisé aux données de ce manager',
-      );
-    }
-    return user;
-  }
-
-  protected emitConnectionStatus(
-    socket: AuthenticatedSocket,
-    user: AuthenticatedSocket['user'] | null,
-    isConnected: boolean,
-  ): void {
-    if (!this.server) return;
-    this.server.to('admins').emit('gateway:connection_status', {
-      socketId: socket.id,
-      userId: user?.id ?? null,
-      userRole: user?.role ?? null,
-      isConnected,
-      timestamp: new Date(),
-      namespace: this.config.namespace,
-    });
-  }
-
   protected maskId(id: string): string {
-    if (!id || id.length <= 6) return '***';
-    return `${id.substring(0, 3)}***${id.substring(id.length - 3)}`;
+    if (!id || id.length <= 4) return '***';
+    return `${id.substring(0, 2)}***${id.substring(id.length - 2)}`;
   }
 
   protected maskEmail(email: string): string {
@@ -729,59 +684,11 @@ export abstract class BaseGateway
     return `${localPart.substring(0, 2)}***${localPart.charAt(localPart.length - 1)}@${domain}`;
   }
 
-  getConnectionStats(): {
-    totalConnections: number;
-    uniqueUsers: number;
-    userSockets: Map<string, Set<string>>;
-  } {
-    let totalSockets = 0;
-    for (const sockets of this.userSockets.values()) {
-      totalSockets += sockets.size;
-    }
-    return {
-      totalConnections: totalSockets,
-      uniqueUsers: this.userSockets.size,
-      userSockets: this.userSockets,
-    };
-  }
-
-  protected disconnectUserSockets(userId: string, reason?: string): void {
-    const sockets = this.userSockets.get(userId);
-    if (sockets) {
-      for (const socketId of sockets) {
-        const socket = this.server?.sockets.sockets.get(socketId);
-        if (socket) {
-          socket.emit('forced_disconnect', {
-            reason: reason || 'Session terminée',
-          });
-          socket.disconnect(true);
-        }
-      }
-      this.userSockets.delete(userId);
-    }
-  }
-
-  protected disconnectManagerSockets(managerId: string, reason?: string): void {
-    if (!this.server) return;
-    const room = `manager:${managerId}`;
-    const sockets = this.server.sockets.adapter.rooms.get(room);
-    if (sockets) {
-      for (const socketId of sockets) {
-        const socket = this.server.sockets.sockets.get(socketId);
-        if (socket) {
-          socket.emit('forced_disconnect', { reason });
-          socket.disconnect(true);
-        }
-      }
-    }
-  }
-
   async onApplicationShutdown(signal?: string): Promise<void> {
     this.logger.log(
       `Arrêt du gateway ${this.config.namespace}${signal ? ` (signal: ${signal})` : ''}`,
     );
 
-    // Nettoyer l'intervalle heartbeat
     if (this.heartbeatInterval) {
       clearInterval(this.heartbeatInterval);
       this.heartbeatInterval = null;

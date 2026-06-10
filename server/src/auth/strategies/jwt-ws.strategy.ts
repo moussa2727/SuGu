@@ -23,7 +23,7 @@ interface AuthenticatedSocket extends Socket {
     role: string;
     firstName: string;
     lastName: string;
-    managerProfileId?: string; // ✅ Ajout de managerProfileId
+    managerProfileId?: string; //  Ajout de managerProfileId
   };
 }
 
@@ -104,7 +104,7 @@ export class JwtWsStrategy extends PassportStrategy(Strategy, 'jwt-ws') {
         throw new UnauthorizedException('Compte temporairement suspendu');
       }
 
-      // ✅ Récupérer le managerProfileId si l'utilisateur est MANAGER
+      //  Récupérer le managerProfileId si l'utilisateur est MANAGER
       let managerProfileId: string | undefined = undefined;
 
       if (user.role === 'MANAGER') {
@@ -121,7 +121,7 @@ export class JwtWsStrategy extends PassportStrategy(Strategy, 'jwt-ws') {
         );
       }
 
-      // ✅ Utiliser le managerProfileId du payload s'il existe (priorité au token)
+      //  Utiliser le managerProfileId du payload s'il existe (priorité au token)
       // Cela permet de récupérer l'ID même si la requête DB échoue
       if (payload.managerProfileId) {
         managerProfileId = payload.managerProfileId;
@@ -134,7 +134,7 @@ export class JwtWsStrategy extends PassportStrategy(Strategy, 'jwt-ws') {
         role: user.role,
         firstName: user.firstName,
         lastName: user.lastName,
-        managerProfileId: managerProfileId, // ✅ Attacher managerProfileId
+        managerProfileId: managerProfileId, //  Attacher managerProfileId
       };
 
       this.logger.log(

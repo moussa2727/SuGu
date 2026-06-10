@@ -12,6 +12,7 @@ import { UserRole } from '@prisma/client';
 import { Logger } from '@nestjs/common';
 import type { CurrentUser } from '@/interfaces/current-user.interface';
 import type { Request } from 'express';
+import type { Socket } from 'socket.io';
 
 @Injectable()
 export class RolesGuard implements CanActivate {
@@ -31,37 +32,48 @@ export class RolesGuard implements CanActivate {
       return true;
     }
 
-    const request = context
-      .switchToHttp()
-      .getRequest<Request & { user: CurrentUser }>();
-    const user = request.user;
+    const contextType = context.getType<'http' | 'ws' | 'rpc'>();
+
+    let user: CurrentUser | undefined;
+
+    if (contextType === 'ws') {
+      const wsClient = context
+        .switchToWs()
+        .getClient<Socket & { user?: CurrentUser }>();
+      user = wsClient?.user;
+    } else {
+      const request = context
+        .switchToHttp()
+        .getRequest<Request & { user?: CurrentUser }>();
+      user = request?.user;
+    }
 
     if (!user) {
       throw new UnauthorizedException('Utilisateur non authentifié');
     }
 
-    // ✅ Vérification du soft delete
+    //  Vérification du soft delete
     if (user.isDeleted === true) {
       throw new ForbiddenException(
         'Votre compte a été supprimé. Contactez le support.',
       );
     }
 
-    // ✅ Vérification que le compte est actif
+    //  Vérification que le compte est actif
     if (user.isActive === false) {
       throw new ForbiddenException(
         'Votre compte est désactivé. Contactez le support.',
       );
     }
 
-    // ✅ Vérification du blocage temporaire
+    //  Vérification du blocage temporaire
     if (user.logoutUntil && new Date() < new Date(user.logoutUntil)) {
       throw new ForbiddenException(
         `Compte temporairement bloqué jusqu'au ${new Date(user.logoutUntil).toLocaleString()}`,
       );
     }
 
-    // ✅ Vérification du rôle requis
+    //  Vérification du rôle requis
     const hasRequiredRole = requiredRoles.some((role) => user.role === role);
     if (!hasRequiredRole) {
       throw new ForbiddenException(
@@ -69,11 +81,11 @@ export class RolesGuard implements CanActivate {
       );
     }
 
-    // ✅ Log pour audit des accès sensibles
+    //  Log pour audit des accès sensibles
     if (user.role === UserRole.ADMIN || user.role === UserRole.MANAGER) {
       const method = context.getHandler().name;
       const className = context.getClass().name;
-      this.logger.log(`🔐 ${user.role} accède à ${className}.${method}`);
+      this.logger.log(`[ACCESS] ${user.role} accède à ${className}.${method}`);
     }
 
     return true;

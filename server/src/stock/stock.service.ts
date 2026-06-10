@@ -258,6 +258,10 @@ export class StockService {
     return result;
   }
 
+  // ==========================================================================
+  // AJUSTEMENT STOCK
+  // ==========================================================================
+
   async adjustStock(
     productId: string,
     newQuantity: number,
@@ -281,6 +285,20 @@ export class StockService {
       );
     }
 
+    //  AJOUT IDEMPOTENCE : vérifier si la quantité est déjà la même
+    if (product.stockQuantity === newQuantity) {
+      this.logger.debug(
+        `Product ${productId} already has stock ${newQuantity}, returning existing without changes`,
+      );
+
+      // Retourner le produit existant sans créer de mouvement
+      return {
+        product: product as unknown as Product,
+        movement: {} as StockMovement,
+        alert: null,
+      };
+    }
+
     const oldStock = product.stockQuantity;
     const delta = newQuantity - oldStock;
 
@@ -291,7 +309,10 @@ export class StockService {
     } = await this.prisma.$transaction(async (tx) => {
       const updatedProduct = await tx.product.update({
         where: { id: productId },
-        data: { stockQuantity: newQuantity, isOutOfStock: newQuantity === 0 },
+        data: {
+          stockQuantity: newQuantity,
+          isOutOfStock: newQuantity === 0,
+        },
       });
 
       const movement = await tx.stockMovement.create({
@@ -308,6 +329,7 @@ export class StockService {
 
       let alert: StockAlert | null;
       if (newQuantity < oldStock) {
+        // Stock diminué → vérifier si alerte nécessaire
         alert = await this.checkAndCreateAlert(
           tx,
           productId,
@@ -317,6 +339,7 @@ export class StockService {
           managerProfileId ?? 'SYSTEM',
         );
       } else {
+        // Stock augmenté → résoudre les alertes existantes
         alert = await this.checkAndResolveAlert(tx, productId, newQuantity);
       }
 
@@ -325,8 +348,41 @@ export class StockService {
 
     await this.invalidateProductCache(productId);
 
+    // Émettre événement WebSocket seulement s'il y a eu un vrai changement
+    if (delta !== 0) {
+      // Émettre l'événement de mise à jour
+      this.appEvents.emitStock({
+        type: 'stock:update',
+        productId,
+        newStock: result.product.stockQuantity,
+        oldStock,
+        triggeredBy: managerProfileId ?? 'SYSTEM',
+      });
+
+      // Émettre événement de mouvement
+      this.appEvents.emitStock({
+        type: 'stock:movement',
+        movement: {
+          productId: result.movement.productId,
+          quantity: result.movement.quantity,
+          type: delta > 0 ? 'in' : 'out',
+        },
+        productId,
+        triggeredBy: managerProfileId ?? 'SYSTEM',
+      });
+
+      // Émettre alerte de rupture si nécessaire
+      if (result.product.isOutOfStock && newQuantity === 0) {
+        this.appEvents.emitStock({
+          type: 'stock:outage',
+          productId,
+          triggeredBy: managerProfileId ?? 'SYSTEM',
+        });
+      }
+    }
+
     this.logger.log(
-      `Ajustement stock: ${oldStock} → ${newQuantity} pour produit ${productId}`,
+      `Ajustement stock: ${oldStock} → ${newQuantity} pour produit ${productId} (delta: ${delta > 0 ? '+' : ''}${delta})`,
     );
 
     return result;

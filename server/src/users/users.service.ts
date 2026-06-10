@@ -443,81 +443,106 @@ export class UsersService {
 
   // Dans users.service.ts - createUser method
 
-async createUser(createUserDto: CreateUserDto): Promise<UserResponseDto> {
-  // Normaliser l'email et le téléphone
-  const normalizedEmail = createUserDto.email.toLowerCase().trim();
-  const normalizedPhone = createUserDto.phone.trim();
-  
-  this.logger.debug(`Creating user - Email: ${normalizedEmail}, Phone: ${normalizedPhone}`);
-  
-  // Vérifier l'email (inclure les comptes soft-deleted pour éviter les conflits)
-  const existingEmail = await this.usersRepository.findByEmail(normalizedEmail);
-  if (existingEmail) {
-    this.logger.warn(`Email already exists: ${normalizedEmail} (User ID: ${existingEmail.id})`);
-    throw new ConflictException('Un utilisateur avec cet email existe déjà');
-  }
+  async createUser(createUserDto: CreateUserDto): Promise<UserResponseDto> {
+    // Normaliser l'email et le téléphone
+    const normalizedEmail = createUserDto.email.toLowerCase().trim();
+    const normalizedPhone = createUserDto.phone.trim();
 
-  // Vérifier le téléphone
-  const existingPhone = await this.usersRepository.findByPhone(normalizedPhone);
-  if (existingPhone) {
-    this.logger.warn(`Phone already exists: ${normalizedPhone} (User ID: ${existingPhone.id})`);
-    throw new ConflictException('Un utilisateur avec ce téléphone existe déjà');
-  }
+    this.logger.debug(
+      `Creating user - Email: ${normalizedEmail}, Phone: ${normalizedPhone}`,
+    );
 
-  // Vérifier si c'est l'email admin
-  const adminEmail = this.configService.get<string>('ADMIN_EMAIL');
-  const isAdmin = normalizedEmail === adminEmail?.toLowerCase();
+    // Vérifier l'email (inclure les comptes soft-deleted pour éviter les conflits)
+    const existingEmail =
+      await this.usersRepository.findByEmail(normalizedEmail);
+    if (existingEmail) {
+      this.logger.warn(
+        `Email already exists: ${normalizedEmail} (User ID: ${existingEmail.id})`,
+      );
+      throw new ConflictException('Un utilisateur avec cet email existe déjà');
+    }
 
-  if (isAdmin) {
-    const existingAdmin = await this.usersRepository.findByRole(UserRole.ADMIN);
-    if (existingAdmin) {
-      throw new ConflictException('Un compte administrateur existe déjà');
+    // Vérifier le téléphone
+    const existingPhone =
+      await this.usersRepository.findByPhone(normalizedPhone);
+    if (existingPhone) {
+      this.logger.warn(
+        `Phone already exists: ${normalizedPhone} (User ID: ${existingPhone.id})`,
+      );
+      throw new ConflictException(
+        'Un utilisateur avec ce téléphone existe déjà',
+      );
+    }
+
+    // Vérifier si c'est l'email admin
+    const adminEmail = this.configService.get<string>('ADMIN_EMAIL');
+    const isAdmin = normalizedEmail === adminEmail?.toLowerCase();
+
+    if (isAdmin) {
+      const existingAdmin = await this.usersRepository.findByRole(
+        UserRole.ADMIN,
+      );
+      if (existingAdmin) {
+        throw new ConflictException('Un compte administrateur existe déjà');
+      }
+    }
+
+    // Hasher le mot de passe
+    const hashedPassword = await bcrypt.hash(
+      createUserDto.password,
+      parseInt(this.configService.get<string>('BCRYPT_ROUNDS') || '12', 10),
+    );
+
+    const userRole = isAdmin
+      ? UserRole.ADMIN
+      : createUserDto.role || UserRole.CLIENT;
+
+    try {
+      const user = await this.usersRepository.create({
+        email: normalizedEmail,
+        password: hashedPassword,
+        firstName: createUserDto.firstName.trim(),
+        lastName: createUserDto.lastName.trim(),
+        role: userRole,
+        phone: normalizedPhone,
+        isActive: true,
+        isDeleted: false,
+      });
+
+      this.logger.log(`Admin created user: ${user.email} (${user.role})`);
+
+      // Envoyer email de bienvenue (optionnel)
+      await this.mailService
+        .sendWelcomeEmail(user.email, user.firstName)
+        .catch((err) => {
+          this.logger.error(`Failed to send welcome email: ${err.message}`);
+        });
+
+      return this.toResponseDto(user);
+    } catch (error) {
+      // Gérer l'erreur Prisma unique constraint
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2002'
+      ) {
+        const target = (error.meta?.target as string[]) || [];
+        if (target.includes('email')) {
+          throw new ConflictException(
+            'Un utilisateur avec cet email existe déjà',
+          );
+        }
+        if (target.includes('phone')) {
+          throw new ConflictException(
+            'Un utilisateur avec ce téléphone existe déjà',
+          );
+        }
+        throw new ConflictException(
+          'Un utilisateur avec ces informations existe déjà',
+        );
+      }
+      throw error;
     }
   }
-
-  // Hasher le mot de passe
-  const hashedPassword = await bcrypt.hash(
-    createUserDto.password,
-    parseInt(this.configService.get<string>('BCRYPT_ROUNDS') || '12', 10),
-  );
-
-  const userRole = isAdmin ? UserRole.ADMIN : (createUserDto.role || UserRole.CLIENT);
-
-  try {
-    const user = await this.usersRepository.create({
-      email: normalizedEmail,
-      password: hashedPassword,
-      firstName: createUserDto.firstName.trim(),
-      lastName: createUserDto.lastName.trim(),
-      role: userRole,
-      phone: normalizedPhone,
-      isActive: true,
-      isDeleted: false,
-    });
-
-    this.logger.log(`Admin created user: ${user.email} (${user.role})`);
-
-    // Envoyer email de bienvenue (optionnel)
-    await this.mailService.sendWelcomeEmail(user.email, user.firstName).catch(err => {
-      this.logger.error(`Failed to send welcome email: ${err.message}`);
-    });
-
-    return this.toResponseDto(user);
-  } catch (error) {
-    // Gérer l'erreur Prisma unique constraint
-    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
-      const target = (error.meta?.target as string[]) || [];
-      if (target.includes('email')) {
-        throw new ConflictException('Un utilisateur avec cet email existe déjà');
-      }
-      if (target.includes('phone')) {
-        throw new ConflictException('Un utilisateur avec ce téléphone existe déjà');
-      }
-      throw new ConflictException('Un utilisateur avec ces informations existe déjà');
-    }
-    throw error;
-  }
-}
   /**
    * Liste tous les utilisateurs
    */
@@ -700,181 +725,205 @@ async createUser(createUserDto: CreateUserDto): Promise<UserResponseDto> {
   }
 
   async updateByAdmin(
-  id: string,
-  updateUserDto: AdminUpdateUserDto,
-  adminId: string,
-): Promise<UserResponseDto> {
-  const existingUser = await this.usersRepository.findById(id);
-  if (!existingUser) {
-    throw new NotFoundException('Utilisateur non trouvé');
-  }
+    id: string,
+    updateUserDto: AdminUpdateUserDto,
+    adminId: string,
+  ): Promise<UserResponseDto> {
+    const existingUser = await this.usersRepository.findById(id);
+    if (!existingUser) {
+      throw new NotFoundException('Utilisateur non trouvé');
+    }
 
-  // EMPÊCHER la modification d'un ADMIN par un autre admin
-  if (existingUser.role === UserRole.ADMIN && updateUserDto.role !== undefined) {
-    throw new ForbiddenException('Impossible de modifier le rôle d\'un administrateur');
-  }
+    // EMPÊCHER la modification d'un ADMIN par un autre admin
+    if (
+      existingUser.role === UserRole.ADMIN &&
+      updateUserDto.role !== undefined
+    ) {
+      throw new ForbiddenException(
+        "Impossible de modifier le rôle d'un administrateur",
+      );
+    }
 
-  // ──────────────────────────────────────────────────────────────────────────
-  // 1. Gestion du changement de rôle (PROMOTION / RÉTROGRADATION)
-  // ──────────────────────────────────────────────────────────────────────────
-  if (updateUserDto.role && updateUserDto.role !== existingUser.role) {
-    
-    //  CAS 1 : Promotion CLIENT → MANAGER
-    if (updateUserDto.role === UserRole.MANAGER && existingUser.role !== UserRole.MANAGER) {
-      // Vérifier qu'il n'y a pas déjà un profil manager pour cet utilisateur
-      const existingProfile = await this.prisma.managerProfile.findUnique({
-        where: { userId: id },
-      });
-      
-      if (!existingProfile) {
-        //  Générer un companySlug unique à partir du nom de l'utilisateur
-        const baseSlug = this.generateSlug(`${existingUser.firstName} ${existingUser.lastName}`);
-        let companySlug = baseSlug;
-        let counter = 1;
-        
-        // Vérifier l'unicité du slug
-        while (await this.prisma.managerProfile.findUnique({ where: { companySlug } })) {
-          companySlug = `${baseSlug}-${counter}`;
-          counter++;
-        }
-        
-        // Créer le profil manager avec TOUS les champs requis
-        await this.prisma.managerProfile.create({
-          data: {
-            userId: id,
-            companyName: `${existingUser.firstName} ${existingUser.lastName}`,
-            companySlug: companySlug, //  Obligatoire dans le schéma Prisma
-            isActive: true,
-            companyIsActive: true,
-            companyDescription: null,
-            companyLogo: null,
-            companyWebsite: null,
-            companyPhone: existingUser.phone || null,
-            companyEmail: existingUser.email,
-            companyAddress: null,
-            companyCity: null,
-            companyPostalCode: null,
-            companyCountry: null,
-            companySiret: null,
-            companyTva: null,
-            companyLegalStatus: null,
-            companyRcs: null,
-            companyCapital: null,
-            companyVatNumber: null,
-          },
+    // ──────────────────────────────────────────────────────────────────────────
+    // 1. Gestion du changement de rôle (PROMOTION / RÉTROGRADATION)
+    // ──────────────────────────────────────────────────────────────────────────
+    if (updateUserDto.role && updateUserDto.role !== existingUser.role) {
+      //  CAS 1 : Promotion CLIENT → MANAGER
+      if (
+        updateUserDto.role === UserRole.MANAGER &&
+        existingUser.role !== UserRole.MANAGER
+      ) {
+        // Vérifier qu'il n'y a pas déjà un profil manager pour cet utilisateur
+        const existingProfile = await this.prisma.managerProfile.findUnique({
+          where: { userId: id },
         });
-        
-        this.logger.log(`User ${id} promoted from CLIENT to MANAGER by admin ${adminId}`);
-        
-        // Audit log
+
+        if (!existingProfile) {
+          //  Générer un companySlug unique à partir du nom de l'utilisateur
+          const baseSlug = this.generateSlug(
+            `${existingUser.firstName} ${existingUser.lastName}`,
+          );
+          let companySlug = baseSlug;
+          let counter = 1;
+
+          // Vérifier l'unicité du slug
+          while (
+            await this.prisma.managerProfile.findUnique({
+              where: { companySlug },
+            })
+          ) {
+            companySlug = `${baseSlug}-${counter}`;
+            counter++;
+          }
+
+          // Créer le profil manager avec TOUS les champs requis
+          await this.prisma.managerProfile.create({
+            data: {
+              userId: id,
+              companyName: `${existingUser.firstName} ${existingUser.lastName}`,
+              companySlug: companySlug, //  Obligatoire dans le schéma Prisma
+              isActive: true,
+              companyIsActive: true,
+              companyDescription: null,
+              companyLogo: null,
+              companyWebsite: null,
+              companyPhone: existingUser.phone || null,
+              companyEmail: existingUser.email,
+              companyAddress: null,
+              companyCity: null,
+              companyPostalCode: null,
+              companyCountry: null,
+              companySiret: null,
+              companyTva: null,
+              companyLegalStatus: null,
+              companyRcs: null,
+              companyCapital: null,
+              companyVatNumber: null,
+            },
+          });
+
+          this.logger.log(
+            `User ${id} promoted from CLIENT to MANAGER by admin ${adminId}`,
+          );
+
+          // Audit log
+          await this.auditService.logUserAction(adminId, AuditAction.UPDATE, {
+            targetUserId: id,
+            action: 'PROMOTE_TO_MANAGER',
+          });
+        }
+      }
+
+      //  CAS 2 : Rétrogradation MANAGER → CLIENT
+      if (
+        existingUser.role === UserRole.MANAGER &&
+        updateUserDto.role !== UserRole.MANAGER
+      ) {
+        // Une raison est obligatoire pour rétrograder un manager
+        if (!updateUserDto.reason) {
+          throw new BadRequestException(
+            'Une raison est requise pour rétrograder un manager',
+          );
+        }
+
+        // Désactiver la company et tous les produits en cascade
+        await this.handleManagerDeactivation(id, adminId, updateUserDto.reason);
+
+        // Supprimer le profil manager
+        await this.prisma.managerProfile.delete({
+          where: { userId: id },
+        });
+
+        this.logger.log(
+          `User ${id} demoted from MANAGER to ${updateUserDto.role} by admin ${adminId}`,
+        );
+
         await this.auditService.logUserAction(adminId, AuditAction.UPDATE, {
           targetUserId: id,
-          action: 'PROMOTE_TO_MANAGER',
+          action: 'DEMOTE_FROM_MANAGER',
+          reason: updateUserDto.reason,
         });
       }
     }
-    
-    //  CAS 2 : Rétrogradation MANAGER → CLIENT
-    if (existingUser.role === UserRole.MANAGER && updateUserDto.role !== UserRole.MANAGER) {
-      // Une raison est obligatoire pour rétrograder un manager
-      if (!updateUserDto.reason) {
-        throw new BadRequestException(
-          'Une raison est requise pour rétrograder un manager'
+
+    // ──────────────────────────────────────────────────────────────────────────
+    // 2. Vérifications des conflits (email / téléphone)
+    // ──────────────────────────────────────────────────────────────────────────
+    if (updateUserDto.email && updateUserDto.email !== existingUser.email) {
+      const emailConflict = await this.usersRepository.findByEmail(
+        updateUserDto.email,
+      );
+      if (emailConflict && emailConflict.id !== existingUser.id) {
+        throw new ConflictException(
+          'Un utilisateur avec cet email existe déjà',
         );
       }
-      
-      // Désactiver la company et tous les produits en cascade
-      await this.handleManagerDeactivation(id, adminId, updateUserDto.reason);
-      
-      // Supprimer le profil manager
-      await this.prisma.managerProfile.delete({
-        where: { userId: id },
-      });
-      
-      this.logger.log(`User ${id} demoted from MANAGER to ${updateUserDto.role} by admin ${adminId}`);
-      
-      await this.auditService.logUserAction(adminId, AuditAction.UPDATE, {
-        targetUserId: id,
-        action: 'DEMOTE_FROM_MANAGER',
-        reason: updateUserDto.reason,
-      });
     }
-  }
 
-  // ──────────────────────────────────────────────────────────────────────────
-  // 2. Vérifications des conflits (email / téléphone)
-  // ──────────────────────────────────────────────────────────────────────────
-  if (updateUserDto.email && updateUserDto.email !== existingUser.email) {
-    const emailConflict = await this.usersRepository.findByEmail(
-      updateUserDto.email,
+    if (updateUserDto.phone && updateUserDto.phone !== existingUser.phone) {
+      const phoneConflict = await this.usersRepository.findByPhone(
+        updateUserDto.phone,
+      );
+      if (phoneConflict && phoneConflict.id !== existingUser.id) {
+        throw new ConflictException(
+          'Un utilisateur avec ce téléphone existe déjà',
+        );
+      }
+    }
+
+    // ──────────────────────────────────────────────────────────────────────────
+    // 3. Hash du mot de passe si fourni
+    // ──────────────────────────────────────────────────────────────────────────
+    const updateData: Prisma.UserUpdateInput = {
+      firstName: updateUserDto.firstName,
+      lastName: updateUserDto.lastName,
+      email: updateUserDto.email,
+      phone: updateUserDto.phone,
+      role: updateUserDto.role,
+    };
+
+    // Filtrer les undefined
+    Object.keys(updateData).forEach((key) => {
+      if (updateData[key as keyof typeof updateData] === undefined) {
+        delete updateData[key as keyof typeof updateData];
+      }
+    });
+
+    if (updateUserDto.password) {
+      updateData.password = await bcrypt.hash(
+        updateUserDto.password,
+        parseInt(this.configService.get<string>('BCRYPT_ROUNDS') || '12', 10),
+      );
+    }
+
+    // ──────────────────────────────────────────────────────────────────────────
+    // 4. Mise à jour en base
+    // ──────────────────────────────────────────────────────────────────────────
+    const updatedUser = await this.usersRepository.update(id, updateData);
+
+    // ──────────────────────────────────────────────────────────────────────────
+    // 5. Invalidation des caches
+    // ──────────────────────────────────────────────────────────────────────────
+    await this.redisSessionService.invalidateUser(id);
+    await this.redisSessionService.invalidateUserByEmail(existingUser.email);
+    if (updateUserDto.email && updateUserDto.email !== existingUser.email) {
+      await this.redisSessionService.invalidateUserByEmail(updateUserDto.email);
+    }
+
+    // ──────────────────────────────────────────────────────────────────────────
+    // 6. Audit log
+    // ──────────────────────────────────────────────────────────────────────────
+    const changes = Object.keys(updateUserDto).filter(
+      (k) => k !== 'password' && k !== 'reason',
     );
-    if (emailConflict && emailConflict.id !== existingUser.id) {
-      throw new ConflictException('Un utilisateur avec cet email existe déjà');
-    }
+    await this.auditService.logUserAction(adminId, AuditAction.UPDATE, {
+      targetUserId: id,
+      action: 'ADMIN_UPDATE_USER',
+      changes,
+    });
+
+    return this.toResponseDto(updatedUser);
   }
-
-  if (updateUserDto.phone && updateUserDto.phone !== existingUser.phone) {
-    const phoneConflict = await this.usersRepository.findByPhone(
-      updateUserDto.phone,
-    );
-    if (phoneConflict && phoneConflict.id !== existingUser.id) {
-      throw new ConflictException('Un utilisateur avec ce téléphone existe déjà');
-    }
-  }
-
-  // ──────────────────────────────────────────────────────────────────────────
-  // 3. Hash du mot de passe si fourni
-  // ──────────────────────────────────────────────────────────────────────────
-  const updateData: Prisma.UserUpdateInput = {
-    firstName: updateUserDto.firstName,
-    lastName: updateUserDto.lastName,
-    email: updateUserDto.email,
-    phone: updateUserDto.phone,
-    role: updateUserDto.role,
-  };
-  
-  // Filtrer les undefined
-  Object.keys(updateData).forEach(key => {
-    if (updateData[key as keyof typeof updateData] === undefined) {
-      delete updateData[key as keyof typeof updateData];
-    }
-  });
-  
-  if (updateUserDto.password) {
-    updateData.password = await bcrypt.hash(
-      updateUserDto.password,
-      parseInt(this.configService.get<string>('BCRYPT_ROUNDS') || '12', 10),
-    );
-  }
-
-  // ──────────────────────────────────────────────────────────────────────────
-  // 4. Mise à jour en base
-  // ──────────────────────────────────────────────────────────────────────────
-  const updatedUser = await this.usersRepository.update(id, updateData);
-
-  // ──────────────────────────────────────────────────────────────────────────
-  // 5. Invalidation des caches
-  // ──────────────────────────────────────────────────────────────────────────
-  await this.redisSessionService.invalidateUser(id);
-  await this.redisSessionService.invalidateUserByEmail(existingUser.email);
-  if (updateUserDto.email && updateUserDto.email !== existingUser.email) {
-    await this.redisSessionService.invalidateUserByEmail(updateUserDto.email);
-  }
-
-  // ──────────────────────────────────────────────────────────────────────────
-  // 6. Audit log
-  // ──────────────────────────────────────────────────────────────────────────
-  const changes = Object.keys(updateUserDto).filter(k => k !== 'password' && k !== 'reason');
-  await this.auditService.logUserAction(adminId, AuditAction.UPDATE, {
-    targetUserId: id,
-    action: 'ADMIN_UPDATE_USER',
-    changes,
-  });
-
-  return this.toResponseDto(updatedUser);
-}
-  
-
 
   /**
    * Met à jour son propre profil admin
@@ -1496,18 +1545,16 @@ async createUser(createUserDto: CreateUserDto): Promise<UserResponseDto> {
     return this.toResponseDto(updatedUser);
   }
 
-
   /**
- * Génère un slug à partir d'une chaîne de caractères
- * @example "Jean Dupont" → "jean-dupont"
- */
-private generateSlug(text: string): string {
-  return text
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '') // Supprime les accents
-    .replace(/[^a-z0-9]+/g, '-')     // Remplace les caractères non alphanumériques par -
-    .replace(/^-|-$/g, '');          // Supprime les tirets au début et à la fin
-}  
-
+   * Génère un slug à partir d'une chaîne de caractères
+   * @example "Jean Dupont" → "jean-dupont"
+   */
+  private generateSlug(text: string): string {
+    return text
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '') // Supprime les accents
+      .replace(/[^a-z0-9]+/g, '-') // Remplace les caractères non alphanumériques par -
+      .replace(/^-|-$/g, ''); // Supprime les tirets au début et à la fin
+  }
 }

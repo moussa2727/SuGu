@@ -7,12 +7,15 @@ import {
   Body,
   Param,
   UseGuards,
+  HttpCode,
+  HttpStatus,
 } from '@nestjs/common';
 import {
   ApiBearerAuth,
   ApiOperation,
   ApiResponse,
   ApiTags,
+  ApiHeader,
 } from '@nestjs/swagger';
 import { CategoriesService } from './categories.service';
 import { CreateCategoryDto, UpdateCategoryDto } from './dto';
@@ -20,6 +23,8 @@ import { JwtAuthGuard } from '@/common/guards/jwt-auth.guard';
 import { RolesGuard } from '@/common/guards/roles.guard';
 import { Roles } from '@/common/decorators/roles.decorator';
 import { Public } from '@/common/decorators/public.decorator';
+import { IdempotencyKey } from '@/common/decorators/idempotency.decorator';
+import { IdempotencyService } from '@/common/services/idempotency.service';
 import { Category, UserRole } from '@prisma/client';
 
 // ============================================================================
@@ -32,13 +37,16 @@ import { Category, UserRole } from '@prisma/client';
 //   2. Routes statiques manager    : GET /categories/all, GET /categories/all/tree
 //   3. Routes statiques admin      : POST /categories/reorder/bulk
 //   4. Routes dynamiques publiques : GET /categories/slug/:slug, GET /categories/:id/subtree, GET /categories/:id
-//   5. Routes dynamiques admin     : PUT /categories/:id, PUT /categories/:id/reorder, DELETE /categories/:id
+//   5. Routes dynamiques admin     : POST /categories, PUT /categories/:id, PUT /categories/:id/reorder, DELETE /categories/:id
 // ============================================================================
 
 @ApiTags('Categories')
 @Controller('categories')
 export class CategoriesController {
-  constructor(private readonly categoriesService: CategoriesService) {}
+  constructor(
+    private readonly categoriesService: CategoriesService,
+    private readonly idempotencyService: IdempotencyService,
+  ) {}
 
   // ==================== ROUTES STATIQUES PUBLIQUES (CLIENT) ====================
 
@@ -95,14 +103,30 @@ export class CategoriesController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @ApiBearerAuth()
   @Roles(UserRole.ADMIN)
+  @ApiHeader({
+    name: 'idempotency-key',
+    description: "Clé d'idempotence (UUID) pour éviter les doublons",
+    required: true,
+  })
   @ApiOperation({
     summary: 'Réordonner plusieurs catégories (ADMIN uniquement)',
   })
   @ApiResponse({ status: 200, description: 'Ordre mis à jour' })
   async reorderBulk(
     @Body('orders') orders: { id: string; sortOrder: number }[],
+    @IdempotencyKey() idempotencyKey: string,
   ): Promise<{ success: boolean }> {
-    await this.categoriesService.reorder(orders);
+    // Créer une clé unique basée sur les orders
+    const ordersKey = orders
+      .map((o) => `${o.id}:${o.sortOrder}`)
+      .sort()
+      .join('|');
+
+    await this.idempotencyService.execute(
+      `reorder-categories-bulk:${ordersKey}`,
+      idempotencyKey,
+      () => this.categoriesService.reorder(orders),
+    );
     return { success: true };
   }
 
@@ -139,36 +163,68 @@ export class CategoriesController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @ApiBearerAuth()
   @Roles(UserRole.ADMIN)
+  @ApiHeader({
+    name: 'idempotency-key',
+    description: "Clé d'idempotence (UUID) pour éviter les doublons",
+    required: true,
+  })
   @ApiOperation({ summary: 'Créer une catégorie (ADMIN uniquement)' })
   @ApiResponse({ status: 201, description: 'Catégorie créée' })
-  async create(@Body() createDto: CreateCategoryDto): Promise<Category> {
-    return this.categoriesService.create(createDto);
+  async create(
+    @Body() createDto: CreateCategoryDto,
+    @IdempotencyKey() idempotencyKey: string,
+  ): Promise<Category> {
+    return this.idempotencyService.execute(
+      `create-category:${createDto.slug || createDto.name}`,
+      idempotencyKey,
+      () => this.categoriesService.create(createDto),
+    );
   }
 
   @Put(':id')
   @UseGuards(JwtAuthGuard, RolesGuard)
   @ApiBearerAuth()
   @Roles(UserRole.ADMIN)
+  @ApiHeader({
+    name: 'idempotency-key',
+    description: "Clé d'idempotence (UUID) pour éviter les doublons",
+    required: true,
+  })
   @ApiOperation({ summary: 'Mettre à jour une catégorie (ADMIN uniquement)' })
   @ApiResponse({ status: 200, description: 'Catégorie mise à jour' })
   async update(
     @Param('id') id: string,
     @Body() updateDto: UpdateCategoryDto,
+    @IdempotencyKey() idempotencyKey: string,
   ): Promise<Category> {
-    return this.categoriesService.update(id, updateDto);
+    return this.idempotencyService.execute(
+      `update-category:${id}:${JSON.stringify(updateDto)}`,
+      idempotencyKey,
+      () => this.categoriesService.update(id, updateDto),
+    );
   }
 
   @Put(':id/reorder')
   @UseGuards(JwtAuthGuard, RolesGuard)
   @ApiBearerAuth()
   @Roles(UserRole.ADMIN)
+  @ApiHeader({
+    name: 'idempotency-key',
+    description: "Clé d'idempotence (UUID) pour éviter les doublons",
+    required: true,
+  })
   @ApiOperation({ summary: 'Réordonner une catégorie (ADMIN uniquement)' })
   @ApiResponse({ status: 200, description: 'Ordre mis à jour' })
   async reorder(
     @Param('id') id: string,
     @Body('sortOrder') sortOrder: number,
+    @IdempotencyKey() idempotencyKey: string,
   ): Promise<Category> {
-    await this.categoriesService.reorder([{ id, sortOrder }]);
+    await this.idempotencyService.execute(
+      `reorder-category:${id}:${sortOrder}`,
+      idempotencyKey,
+      () => this.categoriesService.reorder([{ id, sortOrder }]),
+    );
     return this.categoriesService.findOneAdmin(id);
   }
 
@@ -176,6 +232,12 @@ export class CategoriesController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @ApiBearerAuth()
   @Roles(UserRole.ADMIN)
+  @ApiHeader({
+    name: 'idempotency-key',
+    description:
+      "Clé d'idempotence (UUID) pour éviter les suppressions multiples",
+    required: true,
+  })
   @ApiOperation({
     summary: 'Supprimer définitivement une catégorie (ADMIN uniquement)',
   })
@@ -183,7 +245,15 @@ export class CategoriesController {
     status: 204,
     description: 'Catégorie supprimée définitivement',
   })
-  async remove(@Param('id') id: string): Promise<void> {
-    return this.categoriesService.remove(id);
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async remove(
+    @Param('id') id: string,
+    @IdempotencyKey() idempotencyKey: string,
+  ): Promise<void> {
+    await this.idempotencyService.execute(
+      `delete-category:${id}`,
+      idempotencyKey,
+      () => this.categoriesService.remove(id),
+    );
   }
 }

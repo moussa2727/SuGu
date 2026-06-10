@@ -1,7 +1,4 @@
-// ============================================================================
-// PRODUCTS GATEWAY — étend BaseGateway
-// ============================================================================
-
+// products.gateway.ts
 import {
   WebSocketGateway,
   SubscribeMessage,
@@ -19,6 +16,7 @@ import { WsJwtGuard } from '@/common/guards/ws-jwt.guard';
 import { RolesGuard } from '@/common/guards/roles.guard';
 import { Roles } from '@/common/decorators/roles.decorator';
 import { UserRole } from '@prisma/client';
+import { getSocketCorsOrigins } from '@/common/utils/cors.util';
 import {
   AppEventsService,
   ProductsRealtimeEvent,
@@ -39,15 +37,23 @@ interface FindByIdPayload {
 
 @WebSocketGateway({
   namespace: '/products',
-  cors: { origin: process.env['FRONTEND_URL'] },
+  cors: { origin: getSocketCorsOrigins(), credentials: true },
 })
-@UseGuards(WsJwtGuard, RolesGuard)
 export class ProductsGateway extends BaseGateway {
   constructor(
     private readonly productsService: ProductsService,
     appEvents: AppEventsService,
   ) {
-    super({ namespace: '/products', verboseLogging: false }, appEvents);
+    super(
+      {
+        namespace: '/products',
+        verboseLogging: false,
+        // Visiteurs anonymes peuvent recevoir les events publics (nouveaux
+        // produits, changements de prix, etc.) — ils rejoignent la room 'public'
+        allowUnauthenticated: true,
+      },
+      appEvents,
+    );
   }
 
   // ── AppEvents handler ──────────────────────────────────────────────────────
@@ -55,6 +61,7 @@ export class ProductsGateway extends BaseGateway {
   protected override onProductEvent(evt: ProductsRealtimeEvent): void {
     switch (evt.type) {
       case 'product:created':
+        // Visible publiquement (nouveau produit en vitrine)
         this.emitProductCreated(
           evt.product as unknown as ProductResponseDto,
           evt.triggeredBy,
@@ -95,42 +102,7 @@ export class ProductsGateway extends BaseGateway {
 
   // ── Message handlers ───────────────────────────────────────────────────────
 
-  @SubscribeMessage('createProduct')
-  @Roles(UserRole.MANAGER)
-  async create(
-    @MessageBody() payload: CreateProductPayload,
-    @ConnectedSocket() client: AuthenticatedSocket,
-  ) {
-    const user = this.getRequiredUser(client);
-    return this.productsService.create(payload.dto, user.id, user.role);
-  }
-
-  @SubscribeMessage('updateProduct')
-  @Roles(UserRole.MANAGER)
-  async update(
-    @MessageBody() payload: UpdateProductPayload,
-    @ConnectedSocket() client: AuthenticatedSocket,
-  ) {
-    const user = this.getRequiredUser(client);
-    return this.productsService.update(
-      payload.id,
-      payload.dto,
-      user.id,
-      user.role,
-    );
-  }
-
-  @SubscribeMessage('removeProduct')
-  @Roles(UserRole.MANAGER)
-  async remove(
-    @MessageBody() payload: { id: string },
-    @ConnectedSocket() client: AuthenticatedSocket,
-  ) {
-    const user = this.getRequiredUser(client);
-    await this.productsService.remove(payload.id, user.id, user.role);
-    return { success: true, message: 'Produit supprimé' };
-  }
-
+  /** Lecture publique — accessible sans authentification */
   @SubscribeMessage('findAllProducts')
   async findAll(@MessageBody() query: ProductQueryDto) {
     const params: ProductFilterParams = {
@@ -147,9 +119,50 @@ export class ProductsGateway extends BaseGateway {
     return this.productsService.findAll(params);
   }
 
+  /** Lecture publique — accessible sans authentification */
   @SubscribeMessage('findOneProduct')
   async findOne(@MessageBody() payload: FindByIdPayload) {
     return this.productsService.findById(payload.id);
+  }
+
+  /** Écriture — nécessite authentification MANAGER */
+  @SubscribeMessage('createProduct')
+  @UseGuards(WsJwtGuard, RolesGuard)
+  @Roles(UserRole.MANAGER)
+  async create(
+    @MessageBody() payload: CreateProductPayload,
+    @ConnectedSocket() client: AuthenticatedSocket,
+  ) {
+    const user = this.getRequiredUser(client);
+    return this.productsService.create(payload.dto, user.id, user.role);
+  }
+
+  @SubscribeMessage('updateProduct')
+  @UseGuards(WsJwtGuard, RolesGuard)
+  @Roles(UserRole.MANAGER)
+  async update(
+    @MessageBody() payload: UpdateProductPayload,
+    @ConnectedSocket() client: AuthenticatedSocket,
+  ) {
+    const user = this.getRequiredUser(client);
+    return this.productsService.update(
+      payload.id,
+      payload.dto,
+      user.id,
+      user.role,
+    );
+  }
+
+  @SubscribeMessage('removeProduct')
+  @UseGuards(WsJwtGuard, RolesGuard)
+  @Roles(UserRole.MANAGER)
+  async remove(
+    @MessageBody() payload: { id: string },
+    @ConnectedSocket() client: AuthenticatedSocket,
+  ) {
+    const user = this.getRequiredUser(client);
+    await this.productsService.remove(payload.id, user.id, user.role);
+    return { success: true, message: 'Produit supprimé' };
   }
 
   @SubscribeMessage('ping')
@@ -163,11 +176,13 @@ export class ProductsGateway extends BaseGateway {
     product: ProductResponseDto,
     managerProfileId: string,
   ): void {
+    // Notifier le manager propriétaire
     this.emitToManager(managerProfileId, 'product:created', {
       product,
       managerProfileId,
     });
-    this.emitToRole(UserRole.CLIENT, 'product:created', { product });
+    // Notifier tous les clients connectés (authentifiés ou non) via room 'public'
+    this.server?.to('public').emit('product:created', { product });
   }
 
   protected emitProductUpdated(
@@ -179,6 +194,8 @@ export class ProductsGateway extends BaseGateway {
       managerProfileId,
     });
     this.emitToAdmins('product:updated', { product, managerProfileId });
+    // Les clients voient les mises à jour produit en temps réel
+    this.server?.to('public').emit('product:updated', { product });
   }
 
   private emitProductDeleted(
@@ -189,6 +206,8 @@ export class ProductsGateway extends BaseGateway {
       productId,
       managerProfileId,
     });
+    // Informer tout le monde qu'un produit n'est plus disponible
+    this.server?.to('public').emit('product:deleted', { productId });
   }
 
   private emitProductStatusChanged(
@@ -202,11 +221,11 @@ export class ProductsGateway extends BaseGateway {
       managerProfileId,
       newStatus,
     });
-    this.emitToRole(UserRole.CLIENT, eventName, {
-      productId: product.id,
-      newStatus,
-    });
     this.emitToAdmins(eventName, { product, managerProfileId, newStatus });
+    // Tout le monde voit les changements de disponibilité
+    this.server
+      ?.to('public')
+      .emit(eventName, { productId: product.id, newStatus });
   }
 
   private emitProductPriceChanged(
@@ -214,11 +233,10 @@ export class ProductsGateway extends BaseGateway {
     oldPrice: number,
     newPrice: number,
   ): void {
-    this.emitToRole(UserRole.CLIENT, 'product:price_changed', {
-      productId,
-      oldPrice,
-      newPrice,
-    });
+    // Changement de prix — visible par tous (utile pour les favoris, panier, etc.)
+    this.server
+      ?.to('public')
+      .emit('product:price_changed', { productId, oldPrice, newPrice });
   }
 
   private emitProductStockAlert(
@@ -248,9 +266,8 @@ export class ProductsGateway extends BaseGateway {
       managerProfileId,
       productCount,
     });
-    this.emitToRole(UserRole.CLIENT, 'products:bulk_deactivated', {
-      managerProfileId,
-      productCount,
-    });
+    this.server
+      ?.to('public')
+      .emit('products:bulk_deactivated', { managerProfileId, productCount });
   }
 }

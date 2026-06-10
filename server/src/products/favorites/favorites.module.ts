@@ -1,5 +1,6 @@
+// favorites.module.ts
 // ============================================================================
-// FAVORITES MODULE
+// FAVORITES MODULE - Version complète avec Gateway
 // ============================================================================
 
 import { Module } from '@nestjs/common';
@@ -9,6 +10,8 @@ import { PrismaModule } from '@/database/prisma.module';
 import { ProductsModule } from '@/products/products.module';
 import { FavoritesController } from './favorites.controller';
 import { FavoritesService } from './favorites.service';
+import { FavoritesGateway } from './favorites.gateway';
+import { IdempotencyService } from '@/common/services/idempotency.service';
 
 @Module({
   imports: [
@@ -23,7 +26,7 @@ import { FavoritesService } from './favorites.service';
     }),
   ],
   controllers: [FavoritesController],
-  providers: [FavoritesService],
+  providers: [FavoritesService, FavoritesGateway, IdempotencyService],
   exports: [FavoritesService],
 })
 export class FavoritesModule {}

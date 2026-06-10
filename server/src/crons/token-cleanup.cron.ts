@@ -23,22 +23,25 @@ export class TokenCleanupCron {
       const result = await this.prisma.resetToken.deleteMany({
         where: {
           OR: [
-            { expiresAt: { lt: new Date() } },  // Expirés
-            { used: true },                      // Déjà utilisés
+            { expiresAt: { lt: new Date() } }, // Expirés
+            { used: true }, // Déjà utilisés
           ],
         },
       });
 
       const duration = ((Date.now() - startTime) / 1000).toFixed(2);
-      
+
       if (result.count > 0) {
-        this.logger.log(` ${result.count} reset tokens nettoyés en ${duration}s`);
+        this.logger.log(
+          ` ${result.count} reset tokens nettoyés en ${duration}s`,
+        );
       } else {
         this.logger.debug(`Aucun reset token à nettoyer (${duration}s)`);
       }
-      
     } catch (error) {
-      this.logger.error(` Erreur nettoyage reset tokens: ${(error as Error).message}`);
+      this.logger.error(
+        ` Erreur nettoyage reset tokens: ${(error as Error).message}`,
+      );
     }
   }
 
@@ -52,8 +55,10 @@ export class TokenCleanupCron {
 
     try {
       //  Utiliser la constante pour la période de rétention
-      const retentionDate = new Date(Date.now() - AuthConstants.REVOKED_TOKEN_MAX_AGE_MS);
-      
+      const retentionDate = new Date(
+        Date.now() - AuthConstants.REVOKED_TOKEN_MAX_AGE_MS,
+      );
+
       const result = await this.prisma.revokedToken.deleteMany({
         where: {
           expiresAt: { lt: retentionDate }, // Tokens révoqués expirés depuis plus longtemps
@@ -61,15 +66,18 @@ export class TokenCleanupCron {
       });
 
       const duration = ((Date.now() - startTime) / 1000).toFixed(2);
-      
+
       if (result.count > 0) {
-        this.logger.log(` ${result.count} tokens révoqués nettoyés en ${duration}s`);
+        this.logger.log(
+          ` ${result.count} tokens révoqués nettoyés en ${duration}s`,
+        );
       } else {
         this.logger.debug(`Aucun token révoqué à nettoyer (${duration}s)`);
       }
-      
     } catch (error) {
-      this.logger.error(` Erreur nettoyage tokens révoqués: ${(error as Error).message}`);
+      this.logger.error(
+        ` Erreur nettoyage tokens révoqués: ${(error as Error).message}`,
+      );
     }
   }
 
@@ -85,7 +93,7 @@ export class TokenCleanupCron {
     try {
       // Supprimer physiquement les tokens révoqués de plus de 90 jours
       const oldDate = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000);
-      
+
       const result = await this.prisma.revokedToken.deleteMany({
         where: {
           createdAt: { lt: oldDate },
@@ -93,13 +101,16 @@ export class TokenCleanupCron {
       });
 
       const duration = ((Date.now() - startTime) / 1000).toFixed(2);
-      
+
       if (result.count > 0) {
-        this.logger.log(` Nettoyage profond: ${result.count} tokens supprimés définitivement en ${duration}s`);
+        this.logger.log(
+          ` Nettoyage profond: ${result.count} tokens supprimés définitivement en ${duration}s`,
+        );
       }
-      
     } catch (error) {
-      this.logger.error(` Erreur nettoyage profond tokens: ${(error as Error).message}`);
+      this.logger.error(
+        ` Erreur nettoyage profond tokens: ${(error as Error).message}`,
+      );
     }
   }
 
@@ -122,7 +133,7 @@ export class TokenCleanupCron {
               user: {
                 isDeleted: true,
               },
-            }
+            },
           ],
         },
         data: {
@@ -133,13 +144,16 @@ export class TokenCleanupCron {
       });
 
       const duration = ((Date.now() - startTime) / 1000).toFixed(2);
-      
+
       if (result.count > 0) {
-        this.logger.log(` ${result.count} refresh tokens orphelins désactivés en ${duration}s`);
+        this.logger.log(
+          ` ${result.count} refresh tokens orphelins désactivés en ${duration}s`,
+        );
       }
-      
     } catch (error) {
-      this.logger.error(` Erreur nettoyage tokens orphelins: ${(error as Error).message}`);
+      this.logger.error(
+        ` Erreur nettoyage tokens orphelins: ${(error as Error).message}`,
+      );
     }
   }
 }

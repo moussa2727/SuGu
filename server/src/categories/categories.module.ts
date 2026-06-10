@@ -7,6 +7,7 @@ import { CategoriesController } from './categories.controller';
 import { CategoriesGateway } from './categories.gateway';
 import { CategoriesRepository } from './categories.repository';
 import { CategoriesService } from './categories.service';
+import { IdempotencyService } from '@/common/services/idempotency.service';
 
 @Module({
   imports: [
@@ -20,7 +21,12 @@ import { CategoriesService } from './categories.service';
     }),
   ],
   controllers: [CategoriesController],
-  providers: [CategoriesRepository, CategoriesService, CategoriesGateway],
+  providers: [
+    CategoriesRepository,
+    CategoriesService,
+    CategoriesGateway,
+    IdempotencyService,
+  ],
   exports: [CategoriesService, CategoriesRepository],
 })
 export class CategoriesModule {}

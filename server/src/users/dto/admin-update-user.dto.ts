@@ -78,12 +78,12 @@ export class AdminUpdateUserDto {
   @IsEnum(UserRole, { message: 'Le rôle doit être CLIENT, MANAGER ou ADMIN' })
   role?: UserRole;
 
-    @ApiPropertyOptional({
-    description: 'Raison du changement de rôle (obligatoire pour rétrogradation)',
+  @ApiPropertyOptional({
+    description:
+      'Raison du changement de rôle (obligatoire pour rétrogradation)',
     example: 'Rétrogradation suite à violation des conditions',
   })
   @IsOptional()
   @IsString({ message: 'La raison doit être une chaîne de caractères' })
   reason?: string;
-  
 }

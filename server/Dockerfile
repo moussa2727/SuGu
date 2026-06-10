@@ -1,68 +1,69 @@
 # ============================================
-# STAGE 1: BUILD
+# STAGE 1 — DEPENDENCIES
 # ============================================
-FROM node:20-alpine AS builder
-
-# Installer openssl et les dépendances PostgreSQL
-RUN apk add --no-cache openssl openssl-dev postgresql16-client
-
-# Activer corepack pour pnpm
-RUN corepack enable && corepack prepare pnpm@latest --activate
+FROM oven/bun:1 AS deps
 
 WORKDIR /app
 
-# Copier les fichiers de dépendances
-COPY package.json pnpm-lock.yaml ./
+RUN apt-get update && apt-get install -y \
+    openssl \
+    ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY package.json bun.lockb* ./
 COPY prisma ./prisma
 
-# Installer les dépendances
-RUN pnpm install --frozen-lockfile
-
-# Générer Prisma Client
-RUN pnpm prisma generate
-
-# Copier le reste du code source
-COPY . .
-
-# Build l'application NestJS
-RUN pnpm build
+RUN bun install --frozen-lockfile
 
 # ============================================
-# STAGE 2: PRODUCTION
+# STAGE 2 — BUILD
 # ============================================
-FROM node:20-alpine AS runner
-
-# Installer openssl ET PostgreSQL client pour les migrations
-RUN apk add --no-cache openssl openssl-dev postgresql16-client
-
-# Activer corepack pour pnpm
-RUN corepack enable && corepack prepare pnpm@latest --activate
+FROM oven/bun:1 AS builder
 
 WORKDIR /app
 
-# Créer un utilisateur non-root pour la sécurité
-RUN addgroup -g 1001 -S nodejs && \
-    adduser -S nodejs -u 1001
+RUN apt-get update && apt-get install -y \
+    openssl \
+    ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
 
-# Copier les fichiers nécessaires depuis le builder
-COPY --from=builder --chown=nodejs:nodejs /app/dist ./dist
-COPY --from=builder --chown=nodejs:nodejs /app/node_modules ./node_modules
-COPY --from=builder --chown=nodejs:nodejs /app/prisma ./prisma
-COPY --from=builder --chown=nodejs:nodejs /app/package.json ./package.json
-COPY --from=builder --chown=nodejs:nodejs /app/pnpm-lock.yaml ./pnpm-lock.yaml
+COPY --from=deps /app/node_modules ./node_modules
+COPY --from=deps /app/package.json ./bun.lockb* ./
+COPY --from=deps /app/prisma ./prisma
+COPY . .
 
-# Copier le script d'entrypoint
-COPY --chown=nodejs:nodejs docker-entrypoint.sh /usr/local/bin/
-RUN chmod +x /usr/local/bin/docker-entrypoint.sh
+RUN bunx prisma generate
+RUN bun run build
 
-# Passer à l'utilisateur non-root
-USER nodejs
+# ============================================
+# STAGE 3 — PRODUCTION
+# ============================================
+FROM oven/bun:1-slim AS runner
 
-# Exposer le port
-EXPOSE 10000
+WORKDIR /app
 
-# Entrypoint pour gérer les migrations avant le démarrage
-ENTRYPOINT ["docker-entrypoint.sh"]
+ENV NODE_ENV=production \
+    PORT=10000
 
-# Commande par défaut
-CMD ["node", "dist/src/main.js"]
+RUN apt-get update && apt-get install -y \
+    openssl \
+    ca-certificates \
+    curl \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN groupadd -g 1001 bunjs && \
+    useradd -u 1001 -g bunjs -s /bin/sh -m bunjs
+
+COPY --from=builder --chown=bunjs:bunjs /app/dist ./dist
+COPY --from=builder --chown=bunjs:bunjs /app/node_modules ./node_modules
+COPY --from=builder --chown=bunjs:bunjs /app/prisma ./prisma
+COPY --from=builder --chown=bunjs:bunjs /app/package.json ./package.json
+
+USER bunjs
+
+EXPOSE ${PORT}
+
+HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
+  CMD curl -f http://localhost:${PORT}/health || exit 1
+
+CMD ["sh", "-c", "bunx prisma migrate deploy && bun dist/src/main.js"]

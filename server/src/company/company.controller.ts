@@ -48,7 +48,7 @@ import { IdempotencyService } from '@/common/services/idempotency.service';
 
 @ApiTags('Companies')
 @Controller('companies')
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, RolesGuard) // Ordre explicite: JWT d'abord, puis Rôles
 @ApiBearerAuth()
 export class CompanyController {
   constructor(
@@ -82,7 +82,6 @@ export class CompanyController {
 
   @Post()
   @Roles(UserRole.MANAGER)
-  @UseGuards(RolesGuard)
   @ApiHeader({
     name: 'idempotency-key',
     description: "Clé d'idempotence (UUID) pour éviter les doublons",
@@ -103,7 +102,6 @@ export class CompanyController {
 
   @Get('my-company')
   @Roles(UserRole.MANAGER)
-  @UseGuards(RolesGuard)
   @ApiOperation({ summary: 'Ma société — MANAGER' })
   async findMyCompany(
     @CurrentUser() user: CurrentUserType,
@@ -116,7 +114,6 @@ export class CompanyController {
 
   @Get('my-company/stats')
   @Roles(UserRole.MANAGER)
-  @UseGuards(RolesGuard)
   @ApiOperation({ summary: 'Statistiques de ma société — MANAGER' })
   async getMyStats(
     @CurrentUser() user: CurrentUserType,
@@ -128,25 +125,31 @@ export class CompanyController {
 
   @Patch('my-company')
   @Roles(UserRole.MANAGER)
-  @UseGuards(RolesGuard)
+  @ApiHeader({
+    name: 'idempotency-key',
+    description:
+      "Clé d'idempotence (UUID) pour éviter les doubles mises à jour",
+    required: true,
+  })
   @ApiOperation({ summary: 'Modifier ma société — MANAGER' })
   async updateMyCompany(
     @Body() updateDto: UpdateCompanyDto,
     @CurrentUser() user: CurrentUserType,
+    @IdempotencyKey() idempotencyKey: string,
   ): Promise<CompanyResponseDto> {
     const company = await this.companyService.findByUserId(user.id);
     if (!company) throw new NotFoundException('Aucune société trouvée');
-    return this.companyService.update(
-      company.id,
-      updateDto,
-      user.id,
-      user.role,
+
+    return this.idempotencyService.execute(
+      `update-company:${company.id}:${JSON.stringify(updateDto)}`,
+      idempotencyKey,
+      () =>
+        this.companyService.update(company.id, updateDto, user.id, user.role),
     );
   }
 
   @Patch('my-company/deactivate')
   @Roles(UserRole.MANAGER)
-  @UseGuards(RolesGuard)
   @ApiHeader({
     name: 'idempotency-key',
     description: "Clé d'idempotence (UUID) pour éviter les doublons",
@@ -175,17 +178,28 @@ export class CompanyController {
 
   @Post('my-company/logo')
   @Roles(UserRole.MANAGER)
-  @UseGuards(RolesGuard)
   @ApiConsumes('multipart/form-data')
   @UseInterceptors(FileInterceptor('file'))
+  @ApiHeader({
+    name: 'idempotency-key',
+    description: "Clé d'idempotence (UUID) pour éviter les uploads multiples",
+    required: true,
+  })
   @ApiOperation({ summary: 'Uploader mon logo — MANAGER' })
   async uploadMyLogo(
     @UploadedFile() file: Express.Multer.File,
     @CurrentUser() user: CurrentUserType,
+    @IdempotencyKey() idempotencyKey: string,
   ): Promise<{ logoUrl: string; publicId: string }> {
     const company = await this.companyService.findByUserId(user.id);
     if (!company) throw new NotFoundException('Aucune société trouvée');
-    return this.companyService.uploadLogo(company.id, file, user.id, user.role);
+
+    return this.idempotencyService.execute(
+      `upload-logo:${company.id}`,
+      idempotencyKey,
+      () =>
+        this.companyService.uploadLogo(company.id, file, user.id, user.role),
+    );
   }
 
   // ==========================================================================
@@ -194,7 +208,6 @@ export class CompanyController {
 
   @Get()
   @Roles(UserRole.ADMIN)
-  @UseGuards(RolesGuard)
   @ApiOperation({ summary: 'Liste de toutes les sociétés — ADMIN' })
   async findAll(
     @Query() query: CompanyQueryDto,
@@ -204,7 +217,6 @@ export class CompanyController {
 
   @Get(':id')
   @Roles(UserRole.ADMIN)
-  @UseGuards(RolesGuard)
   @ApiOperation({ summary: "Détail d'une société — ADMIN" })
   async findOne(@Param('id') id: string): Promise<CompanyResponseDto> {
     return this.companyService.findOne(id);
@@ -212,7 +224,6 @@ export class CompanyController {
 
   @Get(':id/stats')
   @Roles(UserRole.ADMIN)
-  @UseGuards(RolesGuard)
   @ApiOperation({ summary: "Statistiques d'une société — ADMIN" })
   async getStats(@Param('id') id: string): Promise<CompanyStatsDto> {
     return this.companyService.getStats(id);
@@ -220,19 +231,28 @@ export class CompanyController {
 
   @Patch(':id')
   @Roles(UserRole.ADMIN)
-  @UseGuards(RolesGuard)
+  @ApiHeader({
+    name: 'idempotency-key',
+    description:
+      "Clé d'idempotence (UUID) pour éviter les doubles mises à jour",
+    required: true,
+  })
   @ApiOperation({ summary: "Modifier n'importe quelle société — ADMIN" })
   async update(
     @Param('id') id: string,
     @Body() updateDto: UpdateCompanyDto,
     @CurrentUser() user: CurrentUserType,
+    @IdempotencyKey() idempotencyKey: string,
   ): Promise<CompanyResponseDto> {
-    return this.companyService.update(id, updateDto, user.id, user.role);
+    return this.idempotencyService.execute(
+      `admin-update-company:${id}:${JSON.stringify(updateDto)}`,
+      idempotencyKey,
+      () => this.companyService.update(id, updateDto, user.id, user.role),
+    );
   }
 
   @Patch(':id/status')
   @Roles(UserRole.ADMIN)
-  @UseGuards(RolesGuard)
   @ApiHeader({
     name: 'idempotency-key',
     description: "Clé d'idempotence (UUID) pour éviter les doublons",
@@ -254,7 +274,6 @@ export class CompanyController {
 
   @Patch(':id/activate')
   @Roles(UserRole.ADMIN)
-  @UseGuards(RolesGuard)
   @ApiHeader({
     name: 'idempotency-key',
     description: "Clé d'idempotence (UUID) pour éviter les doublons",
@@ -281,7 +300,6 @@ export class CompanyController {
 
   @Patch(':id/deactivate')
   @Roles(UserRole.ADMIN)
-  @UseGuards(RolesGuard)
   @ApiHeader({
     name: 'idempotency-key',
     description: "Clé d'idempotence (UUID) pour éviter les doublons",
@@ -310,21 +328,35 @@ export class CompanyController {
 
   @Delete(':id')
   @Roles(UserRole.ADMIN)
-  @UseGuards(RolesGuard)
+  @ApiHeader({
+    name: 'idempotency-key',
+    description:
+      "Clé d'idempotence (UUID) pour éviter les suppressions multiples",
+    required: true,
+  })
   @ApiOperation({ summary: 'Supprimer une société définitivement — ADMIN' })
   async remove(
     @Param('id') id: string,
     @CurrentUser() user: CurrentUserType,
+    @IdempotencyKey() idempotencyKey: string,
   ): Promise<{ message: string }> {
-    await this.companyService.remove(id, user.id);
+    await this.idempotencyService.execute(
+      `delete-company:${id}`,
+      idempotencyKey,
+      () => this.companyService.remove(id, user.id),
+    );
     return { message: 'Société supprimée avec succès' };
   }
 
   @Post(':id/logo')
   @Roles(UserRole.ADMIN)
-  @UseGuards(RolesGuard)
   @ApiConsumes('multipart/form-data')
   @UseInterceptors(FileInterceptor('file'))
+  @ApiHeader({
+    name: 'idempotency-key',
+    description: "Clé d'idempotence (UUID) pour éviter les uploads multiples",
+    required: true,
+  })
   @ApiOperation({
     summary: "Uploader un logo pour n'importe quelle société — ADMIN",
   })
@@ -332,7 +364,12 @@ export class CompanyController {
     @Param('id') id: string,
     @UploadedFile() file: Express.Multer.File,
     @CurrentUser() user: CurrentUserType,
+    @IdempotencyKey() idempotencyKey: string,
   ): Promise<{ logoUrl: string; publicId: string }> {
-    return this.companyService.uploadLogo(id, file, user.id, user.role);
+    return this.idempotencyService.execute(
+      `admin-upload-logo:${id}`,
+      idempotencyKey,
+      () => this.companyService.uploadLogo(id, file, user.id, user.role),
+    );
   }
 }

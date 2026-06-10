@@ -11,6 +11,11 @@ import { RedisConfig } from '@/config/redis.config';
 import { NotificationProcessor } from './processors/notification.processor';
 import { InvoiceProcessor } from './processors/invoice.processor';
 import { InvoiceModule } from '@/common/invoice/invoice.module'; // AJOUTER
+import { IdempotencyService } from '@/common/services/idempotency.service';
+import { SystemBackupProcessor } from './processors/system-backup.processor';
+import { ContactCleanupProcessor } from './processors/contact-cleanup.processor';
+import { PrismaModule } from '@/database/prisma.module';
+import { CacheModule } from '@/cache/cache.module';
 
 // Configuration BullMQ
 const BULL_QUEUE_ATTEMPTS = 5;
@@ -61,6 +66,8 @@ const BULL_MAX_STALLED_COUNT = 1;
       { name: 'analytics' },
       { name: 'reviews' },
       { name: 'backup' },
+      { name: 'system-backup' },
+      { name: 'contact-cleanup' },
       { name: 'report' },
       { name: 'dlq' },
       { name: 'critical' },
@@ -68,6 +75,8 @@ const BULL_MAX_STALLED_COUNT = 1;
     CommonModule,
     CloudinaryModule,
     InvoiceModule,
+    PrismaModule,
+    CacheModule,
   ],
   providers: [
     QueueService,
@@ -75,6 +84,8 @@ const BULL_MAX_STALLED_COUNT = 1;
     EmailProcessor,
     NotificationProcessor,
     InvoiceProcessor,
+    SystemBackupProcessor,
+    IdempotencyService,
   ],
   exports: [QueueService, BullModule],
 })

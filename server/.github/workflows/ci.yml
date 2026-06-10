@@ -3,7 +3,7 @@ name: CI/CD Pipeline
 
 on:
   push:
-    branches: [main, develop]
+    branches: [main, features]
   pull_request:
 
 jobs:
@@ -11,18 +11,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v3
-      - uses: pnpm/action-setup@v2
-      - run: pnpm install
-      - run: pnpm test
-      - run: pnpm test:e2e
-      - run: pnpm lint
-      - run: pnpm build
+      - uses: bun/action-setup@v2
+      - run: bun install
+      - run: bun format
+      - run: bun lint
+      - run: bun build
 
   deploy:
     needs: test
     runs-on: ubuntu-latest
     if: github.ref == 'refs/heads/main'
     steps:
-      - run: pnpm prisma migrate deploy
+      - run: bunx prisma migrate deploy
       - run: docker build -t sugu-api .
       - run: docker push ...

@@ -26,7 +26,7 @@ import * as baseGateway from '@/common/events/base.gateway';
   namespace: '/companies',
   cors: { origin: process.env['FRONTEND_URL'], credentials: true },
 })
-@UseGuards(WsJwtGuard)
+@UseGuards(WsJwtGuard, RolesGuard)
 export class CompanyGateway extends baseGateway.BaseGateway {
   constructor(
     private readonly companyService: CompanyService,

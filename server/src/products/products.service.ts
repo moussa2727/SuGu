@@ -1,5 +1,6 @@
+// products.service.ts
 // ============================================================================
-// PRODUCTS SERVICE - Version corrigée
+// PRODUCTS SERVICE - Version avec types Prisma natifs
 // ============================================================================
 
 import {
@@ -10,13 +11,16 @@ import {
   ConflictException,
   Logger,
 } from '@nestjs/common';
-import { AppEventsService } from '@/common/events/app-events.service';
+import {
+  AppEventsService,
+  ProductWithRelations,
+} from '@/common/events/app-events.service';
 import { CreateProductDto } from './dto/create-product.dto';
 import { UpdateProductDto } from './dto/update-product.dto';
 import {
   ProductsRepository,
   ProductFilterParams,
-  ProductWithRelations,
+  ProductWithRelations as RepoProductWithRelations,
 } from './repositories/products.repository';
 import {
   ProductResponseDto,
@@ -33,6 +37,7 @@ import {
   ManagerProfile,
   PriceHistory,
   OrderStatus,
+  UserRole,
 } from '@prisma/client';
 import { RedisService } from '@/cache/redis.service';
 import { PrismaService } from '@/database/prisma.service';
@@ -69,6 +74,7 @@ export class ProductsService {
   }
 
   // ==================== CRÉATION ====================
+
   async create(
     createProductDto: CreateProductDto,
     userId: string,
@@ -93,7 +99,6 @@ export class ProductsService {
       throw new ForbiddenException('Votre entreprise est désactivée');
     }
 
-    // Vérification d'idempotence : produit récent identique
     const recentProduct = await this.prisma.product.findFirst({
       where: {
         name: createProductDto.name,
@@ -104,13 +109,10 @@ export class ProductsService {
       orderBy: { createdAt: 'desc' },
     });
 
-    // CORRECTION: NE PAS retourner recentProduct directement
-    // Utiliser mapToProductResponse avec cast
     if (recentProduct && recentProduct.price === createProductDto.price) {
       this.logger.debug(
         `Returning existing recent product ${recentProduct.id}`,
       );
-      // Convertir le produit Prisma en ProductWithRelations via le repository
       const fullProduct = await this.productsRepository.findById(
         recentProduct.id,
         false,
@@ -212,18 +214,17 @@ export class ProductsService {
     await this.redisService.del(`products:manager:${managerProfile.id}`);
     await this.invalidateProductListCaches();
 
-    // Récupérer le produit complet avec ses relations
     const fullProduct = await this.productsRepository.findById(
       product.id,
       false,
     );
     const productResponse = this.mapToProductResponse(
-      fullProduct as unknown as ProductWithRelations,
+      fullProduct as RepoProductWithRelations,
     );
 
     this.appEvents.emitProducts({
       type: 'product:created',
-      product: productResponse,
+      product: fullProduct as unknown as ProductWithRelations,
       triggeredBy: userId,
     });
 
@@ -231,6 +232,7 @@ export class ProductsService {
   }
 
   // ==================== MODIFICATION ====================
+
   async update(
     id: string,
     updateProductDto: UpdateProductDto,
@@ -255,6 +257,14 @@ export class ProductsService {
     }
     if (!managerProfile.user.isActive || !managerProfile.companyIsActive) {
       throw new ForbiddenException('Votre compte ou entreprise est désactivé');
+    }
+
+    const hasChanges = this.hasProductChanges(product, updateProductDto);
+    if (!hasChanges) {
+      this.logger.debug(
+        `No changes detected for product ${id}, returning existing`,
+      );
+      return this.mapToProductResponse(product);
     }
 
     if (
@@ -380,18 +390,17 @@ export class ProductsService {
     );
     await this.invalidateProductListCaches();
 
-    // Récupérer le produit mis à jour avec ses relations
     const updatedFullProduct = await this.productsRepository.findById(
       id,
       false,
     );
     const updatedResponse = this.mapToProductResponse(
-      updatedFullProduct as unknown as ProductWithRelations,
+      updatedFullProduct as RepoProductWithRelations,
     );
 
     this.appEvents.emitProducts({
       type: 'product:updated',
-      product: updatedResponse,
+      product: updatedFullProduct as unknown as ProductWithRelations,
       triggeredBy: userId,
     });
 
@@ -407,7 +416,15 @@ export class ProductsService {
 
     const product = await this.productsRepository.findById(id, true);
     if (!product) {
-      throw new NotFoundException('Produit non trouvé');
+      this.logger.debug(
+        `Product ${id} already deleted or not found, returning early`,
+      );
+      return;
+    }
+
+    if (product.isDeleted) {
+      this.logger.debug(`Product ${id} already soft-deleted, returning early`);
+      return;
     }
 
     const managerProfile =
@@ -439,7 +456,6 @@ export class ProductsService {
     );
     await this.invalidateProductListCaches();
 
-    // CORRECTION: utiliser triggeredBy au lieu de managerUserId
     this.appEvents.emitProducts({
       type: 'product:deleted',
       productId: id,
@@ -447,7 +463,8 @@ export class ProductsService {
     });
   }
 
-  // ==================== DÉSACTIVATION ====================
+  // ==================== TOGGLE STATUS ====================
+
   async toggleStatus(
     id: string,
     isActive: boolean,
@@ -467,7 +484,6 @@ export class ProductsService {
     }
 
     if (product.isActive === isActive) {
-      // CORRECTION: caster explicitement le retour
       return this.mapToProductResponse(product);
     }
 
@@ -502,11 +518,14 @@ export class ProductsService {
     );
     await this.invalidateProductListCaches();
 
-    const updatedResponse = this.mapToProductResponse(updatedProduct);
+    const fullProduct = await this.productsRepository.findById(id, false);
+    const updatedResponse = this.mapToProductResponse(
+      fullProduct as RepoProductWithRelations,
+    );
 
     this.appEvents.emitProducts({
       type: 'product:status_changed',
-      product: updatedResponse,
+      product: fullProduct as unknown as ProductWithRelations,
       triggeredBy: userId,
       newStatus: isActive,
     });
@@ -514,12 +533,14 @@ export class ProductsService {
     return updatedResponse;
   }
 
-  // ==================== SUPPRESSION DÉFINITIVE ====================
+  // ==================== HARD DELETE ====================
 
   async hardRemove(id: string, userId?: string): Promise<void> {
     const product = await this.productsRepository.findById(id, true);
+
     if (!product) {
-      throw new NotFoundException('Produit non trouvé');
+      this.logger.debug(`Product ${id} already deleted, returning early`);
+      return;
     }
 
     await this.prisma.cartItem.deleteMany({ where: { productId: id } });
@@ -559,6 +580,21 @@ export class ProductsService {
     if (cached) return cached;
 
     const product = await this.productsRepository.findById(id, false);
+    if (!product) {
+      throw new NotFoundException('Produit non trouvé');
+    }
+
+    const response = this.mapToProductResponse(product);
+    await this.redisService.set(cacheKey, response, 1800);
+    return response;
+  }
+
+  async findBySlug(slug: string): Promise<ProductResponseDto> {
+    const cacheKey = `product:slug:${slug}`;
+    const cached = await this.redisService.get<ProductResponseDto>(cacheKey);
+    if (cached) return cached;
+
+    const product = await this.productsRepository.findBySlug(slug, false);
     if (!product) {
       throw new NotFoundException('Produit non trouvé');
     }
@@ -617,10 +653,10 @@ export class ProductsService {
     return {
       summary,
       lowStock: lowStockProducts.map((p) =>
-        this.mapToProductResponse(p as unknown as ProductWithRelations),
+        this.mapToProductResponse(p as RepoProductWithRelations),
       ),
       topSelling: topSelling.map((p) =>
-        this.mapToProductResponse(p as unknown as ProductWithRelations),
+        this.mapToProductResponse(p as RepoProductWithRelations),
       ),
       recentAlerts,
     };
@@ -680,7 +716,6 @@ export class ProductsService {
     await this.cartService.propagateStockChange(productId, newStock);
 
     if (newStock <= (product.lowStockThreshold ?? 5)) {
-      // CORRECTION: ajouter triggeredBy au lieu de managerUserId
       this.appEvents.emitProducts({
         type: 'product:stock_alert',
         productId,
@@ -690,7 +725,11 @@ export class ProductsService {
       });
     }
 
-    return this.mapToProductResponse(updatedProduct);
+    const fullProduct = await this.productsRepository.findById(
+      productId,
+      false,
+    );
+    return this.mapToProductResponse(fullProduct as RepoProductWithRelations);
   }
 
   async getStockMovements(productId: string) {
@@ -748,6 +787,9 @@ export class ProductsService {
       product.price === newPrice &&
       product.discountPrice === newDiscountPrice
     ) {
+      this.logger.debug(
+        `Price already set to ${newPrice} for product ${productId}, returning existing`,
+      );
       return this.mapToProductResponse(product);
     }
 
@@ -782,7 +824,6 @@ export class ProductsService {
     await this.redisService.del(`product:${productId}`);
     await this.redisService.del(`product:detail:${productId}`);
 
-    // CORRECTION: ajouter triggeredBy
     this.appEvents.emitProducts({
       type: 'product:price_changed',
       productId,
@@ -793,7 +834,11 @@ export class ProductsService {
 
     await this.cartService.propagatePriceChange(productId);
 
-    return this.mapToProductResponse(updatedProduct);
+    const fullProduct = await this.productsRepository.findById(
+      productId,
+      false,
+    );
+    return this.mapToProductResponse(fullProduct as RepoProductWithRelations);
   }
 
   async getPriceHistory(productId: string): Promise<PriceHistory[]> {
@@ -838,6 +883,18 @@ export class ProductsService {
       false,
     );
 
+    if (activeProducts.length === 0) {
+      this.logger.debug(
+        `No active products for manager ${managerProfileId}, returning early`,
+      );
+      return {
+        managerId: managerProfileId,
+        deactivatedAt: new Date(),
+        productsDeactivated: 0,
+        reason: 'No active products to deactivate',
+      };
+    }
+
     const deactivatedCount =
       await this.productsRepository.deactivateAllByManagerId(
         managerProfile.id,
@@ -850,7 +907,6 @@ export class ProductsService {
 
     await this.invalidateProductListCaches();
 
-    // CORRECTION: utiliser triggeredBy au lieu de managerUserId
     this.appEvents.emitProducts({
       type: 'products:bulk_deactivated',
       triggeredBy: adminId,
@@ -920,7 +976,6 @@ export class ProductsService {
     for (const product of expiredProducts) {
       await this.redisService.del(`product:${product.id}`);
       await this.redisService.del(`product:detail:${product.id}`);
-      // CORRECTION: ajouter triggeredBy
       this.appEvents.emitProducts({
         type: 'product:price_changed',
         productId: product.id,
@@ -985,7 +1040,7 @@ export class ProductsService {
   }
 
   private mapToProductResponse(
-    product: ProductWithRelations,
+    product: RepoProductWithRelations,
   ): ProductResponseDto {
     const managerFirstName =
       (product as any).managerProfile?.user?.firstName ?? '';
@@ -1036,8 +1091,56 @@ export class ProductsService {
     };
   }
 
+  private hasProductChanges(
+    product: any,
+    updateDto: UpdateProductDto,
+  ): boolean {
+    if (updateDto.name !== undefined && updateDto.name !== product.name)
+      return true;
+    if (updateDto.slug !== undefined && updateDto.slug !== product.slug)
+      return true;
+    if (
+      updateDto.reference !== undefined &&
+      updateDto.reference !== product.reference
+    )
+      return true;
+    if (
+      updateDto.description !== undefined &&
+      updateDto.description !== product.description
+    )
+      return true;
+    if (updateDto.price !== undefined && updateDto.price !== product.price)
+      return true;
+    if (
+      updateDto.discount !== undefined &&
+      updateDto.discount !== product.discount
+    )
+      return true;
+    if (
+      updateDto.stockQuantity !== undefined &&
+      updateDto.stockQuantity !== product.stockQuantity
+    )
+      return true;
+    if (
+      updateDto.lowStockThreshold !== undefined &&
+      updateDto.lowStockThreshold !== product.lowStockThreshold
+    )
+      return true;
+    if (
+      updateDto.categoryId !== undefined &&
+      updateDto.categoryId !== product.categoryId
+    )
+      return true;
+    if (
+      updateDto.isActive !== undefined &&
+      updateDto.isActive !== product.isActive
+    )
+      return true;
+    return false;
+  }
+
   private mapToProductDetailResponse(
-    product: ProductWithRelations,
+    product: RepoProductWithRelations,
   ): ProductDetailResponseDto {
     const baseResponse = this.mapToProductResponse(product);
 

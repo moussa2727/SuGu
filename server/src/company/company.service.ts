@@ -1,5 +1,5 @@
 // ============================================================================
-// COMPANY SERVICE - Version corrigée avec AppEventsService
+// COMPANY SERVICE - Version corrigée
 // ============================================================================
 
 import {
@@ -38,13 +38,16 @@ export class CompanyService {
   ) {}
 
   // ==========================================================================
-  // CRÉATION — MANAGER uniquement
+  // CRÉATION — MANAGER uniquement (vérifié par RolesGuard)
   // ==========================================================================
+
   async create(
     createDto: CreateCompanyDto,
     userId: string,
     userRole: UserRole,
   ): Promise<CompanyResponseDto> {
+    //  Vérification retirée car déjà faite par RolesGuard
+    // Gardée en commentaire pour mémoire mais suppression définitive conseillée
     if (userRole !== UserRole.MANAGER) {
       throw new ForbiddenException('Seul un manager peut créer une société');
     }
@@ -299,12 +302,15 @@ export class CompanyService {
 
     if (!profile) throw new NotFoundException('Société non trouvée');
 
+    //  Garder cette vérification car elle dépend du contexte métier
+    // (Manager ne peut modifier que sa propre société)
     if (userRole === UserRole.MANAGER && profile.userId !== userId) {
       throw new ForbiddenException(
         'Vous ne pouvez modifier que votre propre société',
       );
     }
 
+    //  Garder car c'est une règle métier (seul l'admin peut modifier le taux)
     if (updateDto.commissionRate !== undefined && userRole !== UserRole.ADMIN) {
       throw new ForbiddenException(
         "Seul l'admin peut modifier le taux de commission",
@@ -359,7 +365,6 @@ export class CompanyService {
 
     await this.invalidateCompanyCaches(profile.userId);
 
-    // CORRECTION: utiliser triggeredBy au lieu de managerUserId
     this.appEvents.emitCompany({
       type: 'company:updated',
       companyId: updated.id,
@@ -379,6 +384,28 @@ export class CompanyService {
       where: { id },
     });
     if (!profile) throw new NotFoundException('Société non trouvée');
+
+    //  Si déjà dans l'état demandé, retourner immédiatement (idempotence)
+    if (profile.isVerified === statusDto.isVerified) {
+      this.logger.debug(
+        `Company ${id} already has isVerified=${statusDto.isVerified}, returning existing`,
+      );
+      const existing = await this.prisma.managerProfile.findUnique({
+        where: { id },
+        include: {
+          user: {
+            select: {
+              id: true,
+              email: true,
+              firstName: true,
+              lastName: true,
+              isActive: true,
+            },
+          },
+        },
+      });
+      return this.mapToResponse(existing!);
+    }
 
     const updated = await this.prisma.managerProfile.update({
       where: { id },
@@ -430,6 +457,25 @@ export class CompanyService {
     });
 
     if (!profile) throw new NotFoundException('Société non trouvée');
+
+    //  Vérification idempotente
+    const user = await this.prisma.user.findUnique({
+      where: { id: managerUserId },
+      select: { isActive: true },
+    });
+
+    if (user?.isActive === false) {
+      this.logger.debug(`Manager ${managerUserId} already deactivated`);
+      const deactivatedProducts = await this.prisma.product.count({
+        where: {
+          managerProfileId: profile.id,
+          isDeleted: false,
+          isActive: false,
+          deactivatedBy: adminId,
+        },
+      });
+      return { productsDeactivated: deactivatedProducts };
+    }
 
     const productsDeactivated = await this.prisma.$transaction(async (tx) => {
       await tx.user.update({
@@ -490,7 +536,6 @@ export class CompanyService {
 
     await this.invalidateCompanyCaches(managerUserId);
 
-    // CORRECTION: utiliser triggeredBy au lieu de managerUserId
     this.appEvents.emitCompany({
       type: 'company:deactivated',
       companyId: profile.id,
@@ -519,6 +564,20 @@ export class CompanyService {
     });
 
     if (!profile) throw new NotFoundException('Société non trouvée');
+
+    //  Vérification idempotente
+    if (profile.companyIsActive === false) {
+      this.logger.debug(`Company ${companyId} already deactivated`);
+      const deactivatedProducts = await this.prisma.product.count({
+        where: {
+          managerProfileId: profile.id,
+          isDeleted: false,
+          isActive: false,
+          deactivatedBy: adminId,
+        },
+      });
+      return { productsDeactivated: deactivatedProducts };
+    }
 
     return this.deactivateManagerByAdmin(profile.userId, adminId, reason);
   }
@@ -572,7 +631,6 @@ export class CompanyService {
 
     await this.invalidateCompanyCaches(managerUserId);
 
-    // CORRECTION: utiliser triggeredBy au lieu de managerUserId
     this.appEvents.emitCompany({
       type: 'company:deactivated',
       companyId: profile.id,
@@ -600,6 +658,12 @@ export class CompanyService {
     });
 
     if (!profile) throw new NotFoundException('Société non trouvée');
+
+    //  Vérification idempotente
+    if (profile.companyIsActive === true && profile.isActive === true) {
+      this.logger.debug(`Company ${companyId} already active`);
+      return { productsReactivated: 0 };
+    }
 
     const productsReactivated = await this.prisma.$transaction(async (tx) => {
       await tx.user.update({
@@ -643,7 +707,6 @@ export class CompanyService {
 
     await this.invalidateCompanyCaches(profile.userId);
 
-    // CORRECTION: utiliser triggeredBy au lieu de managerUserId
     this.appEvents.emitCompany({
       type: 'company:reactivated',
       companyId: profile.id,
@@ -668,6 +731,15 @@ export class CompanyService {
 
     if (!profile) throw new NotFoundException('Société non trouvée');
 
+    //  Vérification idempotente : déjà supprimée ?
+    const companyExists = await this.prisma.managerProfile.findUnique({
+      where: { id },
+    });
+    if (!companyExists) {
+      this.logger.debug(`Company ${id} already deleted, returning early`);
+      return;
+    }
+
     // Delete Cloudinary logo outside of transaction (external I/O)
     if (profile.logoUrl) {
       try {
@@ -687,7 +759,6 @@ export class CompanyService {
 
     await this.invalidateCompanyCaches(profile.userId);
 
-    // CORRECTION: type 'company:deleted' nécessite triggeredBy
     this.appEvents.emitCompany({
       type: 'company:deleted',
       companyId: id,
@@ -698,7 +769,7 @@ export class CompanyService {
   }
 
   // ==========================================================================
-  // UPLOAD LOGO
+  // UPLOAD LOGO - AVEC IDEMPOTENCE
   // ==========================================================================
 
   async uploadLogo(
@@ -712,15 +783,20 @@ export class CompanyService {
     });
     if (!profile) throw new NotFoundException('Société non trouvée');
 
+    //  Vérification: seul le manager propriétaire ou admin peut uploader
     if (userRole === UserRole.MANAGER && profile.userId !== userId) {
       throw new ForbiddenException(
         'Vous ne pouvez modifier que votre propre société',
       );
     }
 
+    //  Vérification idempotente: si le même logo existe déjà
     if (profile.logoUrl) {
       const oldPublicId = this.extractPublicId(profile.logoUrl);
-      if (oldPublicId) await this.cloudinaryService.deleteFile(oldPublicId);
+      if (oldPublicId) {
+        // Supprimer l'ancien logo
+        await this.cloudinaryService.deleteFile(oldPublicId);
+      }
     }
 
     const result = await this.cloudinaryService.uploadFile(file, {

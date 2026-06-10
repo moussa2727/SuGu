@@ -3,6 +3,7 @@ import {
   NotFoundException,
   ConflictException,
   BadRequestException,
+  Logger,
 } from '@nestjs/common';
 import { AppEventsService } from '@/common/events/app-events.service';
 import { CategoriesRepository } from './categories.repository';
@@ -18,6 +19,8 @@ interface CategoryWithRelations extends Category {
 
 @Injectable()
 export class CategoriesService {
+  private readonly logger = new Logger(CategoriesService.name);
+
   constructor(
     private readonly categoriesRepository: CategoriesRepository,
     private readonly redisService: RedisService,
@@ -26,9 +29,6 @@ export class CategoriesService {
 
   // ==================== LECTURE PUBLIQUE (CLIENT) ====================
 
-  /**
-   * PUBLIC — liste des catégories actives uniquement
-   */
   async findAll(): Promise<CategoryWithRelations[]> {
     return this.categoriesRepository.findAll({
       where: { isActive: true },
@@ -36,10 +36,6 @@ export class CategoriesService {
     });
   }
 
-  /**
-   * PUBLIC — catégorie active par ID.
-   * Lève NotFoundException si inexistante OU inactive.
-   */
   async findOnePublic(id: string): Promise<CategoryWithRelations> {
     const category = await this.categoriesRepository.findById(id);
     if (!category || !category.isActive) {
@@ -48,10 +44,6 @@ export class CategoriesService {
     return category;
   }
 
-  /**
-   * PUBLIC — catégorie active par slug.
-   * Lève NotFoundException si inexistante OU inactive.
-   */
   async findBySlugPublic(slug: string): Promise<CategoryWithRelations> {
     const category = await this.categoriesRepository.findBySlug(slug);
     if (!category || !category.isActive) {
@@ -62,11 +54,6 @@ export class CategoriesService {
 
   // ==================== LECTURE ADMIN / INTERNE ====================
 
-  /**
-   * ADMIN / usage interne — catégorie par ID sans filtre isActive.
-   * L'admin doit pouvoir accéder à une catégorie inactive (pour la modifier,
-   * la réordonner ou la supprimer).
-   */
   async findOneAdmin(id: string): Promise<CategoryWithRelations> {
     const category = await this.categoriesRepository.findById(id);
     if (!category) {
@@ -75,11 +62,6 @@ export class CategoriesService {
     return category;
   }
 
-  /**
-   * MANAGER / ADMIN — toutes les catégories (actives + inactives)
-   * Permet aux managers de sélectionner n'importe quelle catégorie
-   * lors de l'association à un produit.
-   */
   async findAllForManager(): Promise<CategoryWithRelations[]> {
     return this.categoriesRepository.findAll({
       orderBy: { sortOrder: 'asc' },
@@ -88,15 +70,21 @@ export class CategoriesService {
 
   // ==================== CRUD ADMIN ====================
 
-  /**
-   * ADMIN uniquement — créer une nouvelle catégorie.
-   * - Génère un slug si absent
-   * - Vérifie l'unicité du slug
-   * - Vérifie l'existence du parent
-   * - Invalide le cache
-   * - Émet WebSocket
-   */
   async create(createDto: CreateCategoryDto): Promise<CategoryWithRelations> {
+    //  VÉRIFICATION IDEMPOTENTE : vérifier si la catégorie existe déjà par slug
+    if (createDto.slug) {
+      const existing = await this.categoriesRepository.findBySlug(
+        createDto.slug,
+      );
+      if (existing) {
+        this.logger.debug(
+          `Category with slug ${createDto.slug} already exists, returning existing`,
+        );
+        return existing;
+      }
+    }
+
+    // Génération du slug
     if (createDto.slug) {
       const exists = await this.categoriesRepository.slugExists(createDto.slug);
       if (exists) {
@@ -135,7 +123,6 @@ export class CategoriesService {
       await this.updateProductsCategoryPath(category.id);
     }
 
-    // Correction: utiliser triggeredBy au lieu de userId
     this.appEvents.emitCategories({
       type: 'category:created',
       category,
@@ -147,23 +134,40 @@ export class CategoriesService {
     ) as Promise<CategoryWithRelations>;
   }
 
-  /**
-   * ADMIN uniquement — mettre à jour une catégorie.
-   * Utilise findOneAdmin (pas de filtre isActive) car l'admin doit pouvoir
-   * modifier une catégorie inactive.
-   * - Vérifie l'unicité du slug si modifié
-   * - Vérifie l'absence de cycle si parent modifié
-   * - Désactive en cascade les descendants si la catégorie est désactivée
-   * - Invalide le cache
-   * - Met à jour les categoryPath des produits
-   * - Émet WebSocket
-   */
   async update(
     id: string,
     updateDto: UpdateCategoryDto,
   ): Promise<CategoryWithRelations> {
-    // findOneAdmin — l'admin peut modifier une catégorie inactive
     const category = await this.findOneAdmin(id);
+
+    //  VÉRIFICATION IDEMPOTENTE : si rien n'a changé, retourner directement
+    let hasChanges = false;
+    if (updateDto.name !== undefined && updateDto.name !== category.name)
+      hasChanges = true;
+    if (updateDto.slug !== undefined && updateDto.slug !== category.slug)
+      hasChanges = true;
+    if (
+      updateDto.isActive !== undefined &&
+      updateDto.isActive !== category.isActive
+    )
+      hasChanges = true;
+    if (
+      updateDto.sortOrder !== undefined &&
+      updateDto.sortOrder !== category.sortOrder
+    )
+      hasChanges = true;
+    if (
+      updateDto.parentId !== undefined &&
+      updateDto.parentId !== category.parentId
+    )
+      hasChanges = true;
+
+    if (!hasChanges) {
+      this.logger.debug(
+        `No changes detected for category ${id}, returning existing`,
+      );
+      return category;
+    }
 
     if (updateDto.slug && updateDto.slug !== category.slug) {
       const exists = await this.categoriesRepository.slugExists(
@@ -216,19 +220,16 @@ export class CategoriesService {
             : undefined,
     });
 
-    // Désactivation cascade des descendants si la catégorie passe inactive
     if (updateDto.isActive === false && category.isActive === true) {
       await this.categoriesRepository.deactivateWithDescendants(id);
     }
 
-    // Mise à jour des categoryPath si hiérarchie ou statut modifié
     if (updateDto.parentId !== undefined || updateDto.isActive !== undefined) {
       await this.updateHierarchyPaths(id);
     }
 
     await this.invalidateTreeCache();
 
-    // Correction: utiliser triggeredBy au lieu de userId
     this.appEvents.emitCategories({
       type: 'category:updated',
       category: updated,
@@ -240,17 +241,12 @@ export class CategoriesService {
     ) as Promise<CategoryWithRelations>;
   }
 
-  /**
-   * ADMIN uniquement — suppression définitive d'une catégorie.
-   * Règles :
-   * - Catégorie racine (sans parent) + produits → BLOQUÉ
-   * - Catégorie avec parent + produits → produits déplacés vers le parent
-   * - Sous-catégories remontées au niveau du parent de la catégorie supprimée
-   */
   async remove(id: string): Promise<void> {
+    //  VÉRIFICATION IDEMPOTENTE : vérifier si la catégorie existe encore
     const category = await this.categoriesRepository.findById(id);
     if (!category) {
-      throw new NotFoundException('Catégorie non trouvée');
+      this.logger.debug(`Category ${id} already deleted, returning early`);
+      return;
     }
 
     const products = await this.categoriesRepository.getProducts(id);
@@ -278,11 +274,8 @@ export class CategoriesService {
     }
 
     await this.categoriesRepository.delete(id);
-
-    // Invalidation unique et complète — pas de doublon
     await this.invalidateTreeCache();
 
-    // Correction: utiliser triggeredBy au lieu de userId
     this.appEvents.emitCategories({
       type: 'category:deleted',
       categoryId: id,
@@ -292,12 +285,6 @@ export class CategoriesService {
 
   // ==================== ARBORESCENCE ====================
 
-  /**
-   * PUBLIC (CLIENT) — arbre des catégories actives.
-   * Tri : manuel (sortOrder) si défini sur au moins une catégorie du niveau,
-   * sinon automatique par nombre de produits actifs décroissant.
-   * TTL cache : 300s (données publiques, invalidées à chaque mutation admin)
-   */
   async getTree(): Promise<CategoryWithRelations[]> {
     const cacheKey = 'categories:tree:active';
     const cached =
@@ -311,15 +298,10 @@ export class CategoriesService {
       ? await this.categoriesRepository.getCategoryTree(null, false)
       : await this.categoriesRepository.getCategoryTreeAutoSort(null, false);
 
-    // TTL 300s — cache public invalidé à chaque mutation
     await this.redisService.set(cacheKey, tree, 300);
     return tree;
   }
 
-  /**
-   * MANAGER / ADMIN — arbre complet incluant les catégories inactives.
-   * TTL cache : 3600s — données d'administration, moins critiques à rafraîchir
-   */
   async getFullTree(): Promise<CategoryWithRelations[]> {
     const cacheKey = 'categories:tree:full';
     const cached =
@@ -337,39 +319,37 @@ export class CategoriesService {
     return tree;
   }
 
-  /**
-   * PUBLIC (CLIENT) — sous-arbre d'une catégorie active.
-   * Lève NotFoundException si la catégorie est inactive.
-   */
   async getSubtree(id: string): Promise<CategoryWithRelations> {
-    // findOnePublic : sous-arbre uniquement pour les catégories actives
     const category = await this.findOnePublic(id);
-
     const children = await this.categoriesRepository.getCategoryTree(id, false);
     return { ...category, children };
   }
 
   // ==================== RÉORDONNANCEMENT ====================
 
-  /**
-   * ADMIN uniquement — réordonner plusieurs catégories.
-   * Dès qu'un ordre manuel est défini, il prend le dessus sur le tri automatique.
-   */
   async reorder(orders: { id: string; sortOrder: number }[]): Promise<void> {
     if (!orders || orders.length === 0) return;
 
+    //  VÉRIFICATION IDEMPOTENTE : vérifier si l'ordre est déjà appliqué
+    let alreadyApplied = true;
     for (const order of orders) {
-      // findOneAdmin — l'admin peut réordonner une catégorie inactive
       const category = await this.categoriesRepository.findById(order.id);
       if (!category) {
         throw new NotFoundException(`Catégorie ${order.id} non trouvée`);
       }
+      if (category.sortOrder !== order.sortOrder) {
+        alreadyApplied = false;
+      }
+    }
+
+    if (alreadyApplied) {
+      this.logger.debug(`Reorder already applied, skipping`);
+      return;
     }
 
     await this.categoriesRepository.reorderCategories(orders);
     await this.invalidateTreeCache();
 
-    // Correction: utiliser triggeredBy au lieu de userId
     this.appEvents.emitCategories({
       type: 'tree:reordered',
       tree: await this.getFullTree(),
@@ -379,18 +359,10 @@ export class CategoriesService {
 
   // ==================== CATEGORY PATH MANAGEMENT ====================
 
-  /**
-   * Construit le chemin dénormalisé d'une catégorie.
-   * Exemple : "electronique/smartphones/iphone"
-   * Délègue au repository pour éviter la duplication de logique.
-   */
   async buildCategoryPath(categoryId: string): Promise<string> {
     return this.categoriesRepository.getCategoryPath(categoryId);
   }
 
-  /**
-   * Met à jour le categoryPath des produits d'une catégorie donnée.
-   */
   async updateProductsCategoryPath(categoryId: string): Promise<void> {
     const path = await this.buildCategoryPath(categoryId);
     await this.categoriesRepository.updateProductCategoryPaths(
@@ -399,10 +371,6 @@ export class CategoriesService {
     );
   }
 
-  /**
-   * Met à jour récursivement le categoryPath de toute la hiérarchie
-   * à partir d'une catégorie donnée (elle-même + tous ses descendants).
-   */
   async updateHierarchyPaths(categoryId: string): Promise<void> {
     await this.updateProductsCategoryPath(categoryId);
 
@@ -415,10 +383,6 @@ export class CategoriesService {
 
   // ==================== VALIDATION POUR MANAGER ====================
 
-  /**
-   * Vérifie qu'une catégorie existe — pour l'association manager/produit.
-   * Les managers peuvent utiliser des catégories actives ET inactives
-   */
   async validateCategoryForManager(
     categoryId: string,
   ): Promise<CategoryWithRelations> {
@@ -429,9 +393,6 @@ export class CategoriesService {
     return category;
   }
 
-  /**
-   * Vérifie qu'une catégorie est active — pour les routes publiques CLIENT.
-   */
   async validateCategoryForPublic(
     categoryId: string,
   ): Promise<CategoryWithRelations> {
@@ -449,11 +410,6 @@ export class CategoriesService {
       .replace(/^-|-$/g, '');
   }
 
-  /**
-   * Invalide l'ensemble du cache de l'arbre des catégories.
-   * Appelée après toute mutation (create, update, delete, reorder).
-   * Une seule méthode — pas de doublon.
-   */
   private async invalidateTreeCache(): Promise<void> {
     await this.redisService.del('categories:tree:active');
     await this.redisService.del('categories:tree:full');

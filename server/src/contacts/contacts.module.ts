@@ -8,6 +8,7 @@ import { MailModule } from '@/mail/mail.module';
 import { QueueModule } from '@/queue/queue.module';
 import { JwtModule } from '@nestjs/jwt';
 import { ConfigModule, ConfigService } from '@nestjs/config';
+import { IdempotencyService } from '@/common/services/idempotency.service';
 
 @Module({
   imports: [
@@ -24,7 +25,12 @@ import { ConfigModule, ConfigService } from '@nestjs/config';
     }),
   ],
   controllers: [ContactsController],
-  providers: [ContactsService, ContactsRepository, ContactsGateway],
+  providers: [
+    ContactsService,
+    ContactsRepository,
+    ContactsGateway,
+    IdempotencyService,
+  ],
   exports: [ContactsService, ContactsRepository],
 })
 export class ContactsModule {}

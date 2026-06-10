@@ -24,6 +24,8 @@ import { JwtAuthGuard } from '@/common/guards/jwt-auth.guard';
 import { RolesGuard } from '@/common/guards/roles.guard';
 import { Roles } from '@/common/decorators/roles.decorator';
 import { Public } from '@/common/decorators/public.decorator';
+import { IdempotencyKey } from '@/common/decorators/idempotency.decorator';
+import { IdempotencyService } from '@/common/services/idempotency.service';
 import { UserRole } from '@prisma/client';
 import {
   ApiTags,
@@ -31,6 +33,7 @@ import {
   ApiResponse,
   ApiBearerAuth,
   ApiQuery,
+  ApiHeader,
 } from '@nestjs/swagger';
 
 @ApiTags('contacts')
@@ -38,7 +41,10 @@ import {
 export class ContactsController {
   private readonly logger = new Logger(ContactsController.name);
 
-  constructor(private readonly contactsService: ContactsService) {}
+  constructor(
+    private readonly contactsService: ContactsService,
+    private readonly idempotencyService: IdempotencyService,
+  ) {}
 
   @Public()
   @Post('contacts')
@@ -103,7 +109,6 @@ export class ContactsController {
   async getStatistics(@Req() req: Request & { user: { id: string } }) {
     const startTime = Date.now();
     try {
-      // CORRECTION: passer l'adminId
       const result = await this.contactsService.getStatistics(req.user.id);
       const duration = Date.now() - startTime;
       this.logger.log(`GET /admin/contacts/statistics -> 200 (${duration}ms)`);
@@ -126,7 +131,6 @@ export class ContactsController {
   async getUnreadCount() {
     const startTime = Date.now();
     try {
-      // getUnreadCount n'a pas besoin d'adminId car ne déclenche pas d'événement
       const result = await this.contactsService.getUnreadCount();
       const duration = Date.now() - startTime;
       this.logger.log(
@@ -171,6 +175,11 @@ export class ContactsController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.ADMIN)
   @ApiBearerAuth()
+  @ApiHeader({
+    name: 'idempotency-key',
+    description: "Clé d'idempotence (UUID) pour éviter les doubles réponses",
+    required: true,
+  })
   @ApiOperation({ summary: 'Répondre à un message (Admin seulement)' })
   @ApiResponse({
     status: 200,
@@ -183,14 +192,14 @@ export class ContactsController {
     @Param('id') id: string,
     @Body() respondContactDto: RespondContactDto,
     @Req() req: Request & { user: { id: string } },
+    @IdempotencyKey() idempotencyKey: string,
   ): Promise<ContactResponseDto> {
     const startTime = Date.now();
     try {
-      // CORRECTION: passer l'adminId
-      const result = await this.contactsService.respond(
-        id,
-        respondContactDto,
-        req.user.id,
+      const result = await this.idempotencyService.execute(
+        `respond-contact:${id}:${respondContactDto.response}`,
+        idempotencyKey,
+        () => this.contactsService.respond(id, respondContactDto, req.user.id),
       );
       const duration = Date.now() - startTime;
       this.logger.log(
@@ -200,7 +209,7 @@ export class ContactsController {
     } catch (error) {
       const duration = Date.now() - startTime;
       this.logger.warn(
-        `PATCH /admin/contacts/:id/respond -> 400 (${duration}ms)`,
+        `PATCH /admin/contacts/:id/respond -> ${error instanceof Error ? error.message : '400'} (${duration}ms)`,
       );
       throw error;
     }
@@ -210,6 +219,11 @@ export class ContactsController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.ADMIN)
   @ApiBearerAuth()
+  @ApiHeader({
+    name: 'idempotency-key',
+    description: "Clé d'idempotence (UUID) pour éviter les doublons",
+    required: true,
+  })
   @ApiOperation({ summary: 'Marquer un message comme lu (Admin seulement)' })
   @ApiResponse({
     status: 200,
@@ -221,14 +235,14 @@ export class ContactsController {
     @Param('id') id: string,
     @Body('isRead') isRead: boolean,
     @Req() req: Request & { user: { id: string } },
+    @IdempotencyKey() idempotencyKey: string,
   ): Promise<ContactResponseDto> {
     const startTime = Date.now();
     try {
-      // CORRECTION: passer l'adminId
-      const result = await this.contactsService.markAsRead(
-        id,
-        isRead,
-        req.user.id,
+      const result = await this.idempotencyService.execute(
+        `mark-contact-read:${id}:${isRead}`,
+        idempotencyKey,
+        () => this.contactsService.markAsRead(id, isRead, req.user.id),
       );
       const duration = Date.now() - startTime;
       this.logger.log(`PATCH /admin/contacts/:id/read -> 200 (${duration}ms)`);
@@ -245,17 +259,26 @@ export class ContactsController {
   @Roles(UserRole.ADMIN)
   @ApiBearerAuth()
   @HttpCode(HttpStatus.OK)
+  @ApiHeader({
+    name: 'idempotency-key',
+    description: "Clé d'idempotence (UUID) pour éviter les doublons",
+    required: true,
+  })
   @ApiOperation({
     summary: 'Marquer tous les messages comme lus (Admin seulement)',
   })
   @ApiResponse({ status: 200, description: 'Messages marqués' })
   async markAllAsRead(
     @Req() req: Request & { user: { id: string } },
+    @IdempotencyKey() idempotencyKey: string,
   ): Promise<{ count: number }> {
     const startTime = Date.now();
     try {
-      // CORRECTION: passer l'adminId
-      const result = await this.contactsService.markAllAsRead(req.user.id);
+      const result = await this.idempotencyService.execute(
+        `mark-all-contacts-read`,
+        idempotencyKey,
+        () => this.contactsService.markAllAsRead(req.user.id),
+      );
       const duration = Date.now() - startTime;
       this.logger.log(
         `POST /admin/contacts/mark-all-read -> 200 (${duration}ms)`,
@@ -275,6 +298,12 @@ export class ContactsController {
   @Roles(UserRole.ADMIN)
   @ApiBearerAuth()
   @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiHeader({
+    name: 'idempotency-key',
+    description:
+      "Clé d'idempotence (UUID) pour éviter les suppressions multiples",
+    required: true,
+  })
   @ApiOperation({ summary: 'Supprimer un message (Admin seulement)' })
   @ApiQuery({
     name: 'permanent',
@@ -288,11 +317,15 @@ export class ContactsController {
     @Param('id') id: string,
     @Query('permanent') permanent = false,
     @Req() req: Request & { user: { id: string } },
+    @IdempotencyKey() idempotencyKey: string,
   ): Promise<void> {
     const startTime = Date.now();
     try {
-      // CORRECTION: passer l'adminId (string), permanent est boolean
-      await this.contactsService.remove(id, req.user.id, permanent);
+      await this.idempotencyService.execute(
+        `delete-contact:${id}:${permanent}`,
+        idempotencyKey,
+        () => this.contactsService.remove(id, req.user.id, permanent),
+      );
       const duration = Date.now() - startTime;
       this.logger.log(
         `DELETE /admin/contacts/:id/delete -> 204 (${duration}ms)`,

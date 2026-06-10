@@ -6,6 +6,7 @@ import { PrismaModule } from '@/database/prisma.module';
 import { MailModule } from '@/mail/mail.module';
 import { JwtModule } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
+import { IdempotencyService } from '@/common/services/idempotency.service';
 
 @Module({
   imports: [
@@ -22,7 +23,7 @@ import { ConfigService } from '@nestjs/config';
     MailModule,
   ],
   controllers: [StockController],
-  providers: [StockService, StockGateway],
+  providers: [StockService, StockGateway, IdempotencyService],
   exports: [StockService],
 })
 export class StockModule {}

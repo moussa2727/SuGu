@@ -1,6 +1,6 @@
 // cart.service.ts
 // ============================================================================
-// CART SERVICE - Logique métier complète du panier
+// CART SERVICE - Version complète avec types Prisma natifs
 // ============================================================================
 
 import {
@@ -21,6 +21,7 @@ import { CartGateway } from './cart.gateway';
 import {
   AppEventsService,
   OrdersRealtimeEvent,
+  OrderWithRelations,
 } from '@/common/events/app-events.service';
 import {
   OrderStatus,
@@ -28,25 +29,21 @@ import {
   StockMovementType,
   CartStatus,
   Prisma,
+  Product,
+  Cart,
+  CartItem,
 } from '@prisma/client';
 
 // ============================================================================
+// TYPES INTERNES
+// ============================================================================
 
-// Type interne complet pour les requêtes incluant les relations nécessaires
 type CartWithFullRelations = Prisma.CartGetPayload<{
   include: {
     items: {
       include: {
         product: {
-          select: {
-            id: true;
-            name: true;
-            photoUrl: true;
-            price: true;
-            discountPrice: true;
-            isActive: true;
-            isDeleted: true;
-            stockQuantity: true;
+          include: {
             managerProfile: {
               select: { isActive: true; companyIsActive: true };
             };
@@ -56,6 +53,16 @@ type CartWithFullRelations = Prisma.CartGetPayload<{
     };
   };
 }>;
+
+interface ProductWithVisibility extends Product {
+  managerProfile: { isActive: boolean; companyIsActive: boolean } | null;
+}
+
+interface CartItemWithProduct extends CartItem {
+  product: ProductWithVisibility;
+}
+
+// ============================================================================
 
 @Injectable()
 export class CartService {
@@ -71,7 +78,7 @@ export class CartService {
   ) {}
 
   // ==========================================================================
-  // INCLUDE PRISMA — centralisé pour éviter la duplication
+  // INCLUDE PRISMA — centralisé
   // ==========================================================================
 
   private get cartInclude() {
@@ -79,15 +86,7 @@ export class CartService {
       items: {
         include: {
           product: {
-            select: {
-              id: true,
-              name: true,
-              photoUrl: true,
-              price: true,
-              discountPrice: true,
-              isActive: true,
-              isDeleted: true,
-              stockQuantity: true,
+            include: {
               managerProfile: {
                 select: { isActive: true, companyIsActive: true },
               },
@@ -123,15 +122,7 @@ export class CartService {
   // RÈGLE DE VISIBILITÉ COMPLÈTE
   // ==========================================================================
 
-  /**
-   * Vérifie que le produit satisfait la règle de visibilité complète
-   * product.isActive && !product.isDeleted && managerProfile.isActive && companyIsActive
-   */
-  private isProductVisible(product: {
-    isActive: boolean;
-    isDeleted: boolean;
-    managerProfile: { isActive: boolean; companyIsActive: boolean } | null;
-  }): boolean {
+  private isProductVisible(product: ProductWithVisibility): boolean {
     return (
       product.isActive &&
       !product.isDeleted &&
@@ -140,22 +131,21 @@ export class CartService {
     );
   }
 
-  /**
-   * Récupère ou crée le panier d'un utilisateur authentifié
-   */
+  // ==========================================================================
+  // RÉCUPÉRATION / CRÉATION PANIER
+  // ==========================================================================
+
   async getOrCreateCart(userId: string): Promise<CartResponseDto> {
     const cached = await this.redisService.get<CartResponseDto>(
       this.cartCacheKey(userId),
     );
     if (cached) return cached;
 
-    // ✅ CORRECTION: Chercher le panier utilisateur sans restriction de status
     let cart = await this.prisma.cart.findFirst({
       where: { userId },
       include: this.cartInclude,
     });
 
-    // Si un panier existe mais n'est pas ACTIVE, le réactiver
     if (cart && cart.status !== CartStatus.ACTIVE) {
       cart = await this.prisma.cart.update({
         where: { id: cart.id },
@@ -167,7 +157,6 @@ export class CartService {
       });
     }
 
-    // Créer s'il n'existe pas du tout
     if (!cart) {
       cart = await this.prisma.cart.create({
         data: {
@@ -194,13 +183,11 @@ export class CartService {
     );
     if (cached) return cached;
 
-    // ✅ CORRECTION: Chercher le panier anonyme sans restriction de status
     let cart = await this.prisma.cart.findFirst({
       where: { sessionId },
       include: this.cartInclude,
     });
 
-    // Réactiver si nécessaire
     if (cart && cart.status !== CartStatus.ACTIVE) {
       cart = await this.prisma.cart.update({
         where: { id: cart.id },
@@ -214,7 +201,6 @@ export class CartService {
       });
     }
 
-    // Créer s'il n'existe pas
     if (!cart) {
       cart = await this.prisma.cart.create({
         data: {
@@ -235,27 +221,21 @@ export class CartService {
     return dto;
   }
 
-  /**
-   * Fusionner le panier anonyme avec le panier CLIENT après login
-   */
+  // ==========================================================================
+  // FUSION DES PANIERS
+  // ==========================================================================
+
   async mergeCarts(
     sessionId: string,
     userId: string,
   ): Promise<{ cart: CartResponseDto; mergedCount: number }> {
-    // Récupérer le panier anonyme ACTIF
     const anonymousCart = await this.prisma.cart.findFirst({
       where: { sessionId, status: CartStatus.ACTIVE },
       include: {
         items: {
           include: {
             product: {
-              select: {
-                id: true,
-                price: true,
-                discountPrice: true,
-                isActive: true,
-                isDeleted: true,
-                stockQuantity: true,
+              include: {
                 managerProfile: {
                   select: { isActive: true, companyIsActive: true },
                 },
@@ -266,17 +246,11 @@ export class CartService {
       },
     });
 
-    // ✅ CORRECTION: Chercher le panier utilisateur SANS restriction de status
-    // Un utilisateur ne peut avoir qu'un seul panier avec userId non-null
     let userCart = await this.prisma.cart.findFirst({
-      where: {
-        userId: userId,
-        // Ne pas filtrer par status - on veut le panier utilisateur quel que soit son statut
-      },
+      where: { userId },
       include: { items: true },
     });
 
-    // ✅ CORRECTION: Si un panier existe mais n'est pas ACTIVE, le réactiver
     if (userCart && userCart.status !== CartStatus.ACTIVE) {
       userCart = await this.prisma.cart.update({
         where: { id: userCart.id },
@@ -290,7 +264,6 @@ export class CartService {
       });
     }
 
-    // Créer un nouveau panier uniquement si aucun n'existe du tout
     if (!userCart) {
       userCart = await this.prisma.cart.create({
         data: {
@@ -304,10 +277,8 @@ export class CartService {
 
     let mergedCount = 0;
 
-    // Si un panier anonyme existe avec des articles, les fusionner
     if (anonymousCart && anonymousCart.items.length > 0) {
       for (const anonItem of anonymousCart.items) {
-        // Vérifier que le produit est toujours visible
         if (!this.isProductVisible(anonItem.product)) {
           continue;
         }
@@ -319,7 +290,6 @@ export class CartService {
         );
 
         if (existingItem) {
-          // Vérifier le stock avant fusion
           const stockAvailable = anonItem.product.stockQuantity;
           const newQuantity = Math.min(
             existingItem.quantity + anonItem.quantity,
@@ -328,13 +298,11 @@ export class CartService {
           );
 
           if (newQuantity > existingItem.quantity && newQuantity > 0) {
-            // Mettre à jour l'unité de prix si elle a changé
             const updateData: any = {
               quantity: newQuantity,
               totalPrice: newQuantity * unitPrice,
             };
 
-            // Mettre à jour le prix unitaire si différent
             if (existingItem.unitPrice !== unitPrice) {
               updateData.unitPrice = unitPrice;
               updateData.priceChanged = true;
@@ -368,27 +336,18 @@ export class CartService {
         }
       }
 
-      // Supprimer l'ancien panier anonyme et ses items
       await this.prisma.cartItem.deleteMany({
         where: { cartId: anonymousCart.id },
       });
       await this.prisma.cart.delete({ where: { id: anonymousCart.id } });
     }
 
-    // Recalculer le panier utilisateur
     await this.recalculateCart(userCart.id);
     await this.updateLastActivity(userCart.id);
-
-    // Invalider les caches
     await this.invalidateCartCache(userId, sessionId);
-
-    // Revalider les flags
     await this.revalidateCartItems(userId);
 
-    // Récupérer le panier final
     const mergedCart = await this.getOrCreateCart(userId);
-
-    // Émettre l'événement WebSocket
     this.cartGateway.emitCartUpdated(mergedCart, userId);
 
     this.logger.log(
@@ -402,17 +361,6 @@ export class CartService {
   // AJOUT AU PANIER - AUTHENTIFIÉ
   // ==========================================================================
 
-  /**
-   * Ajouter un produit au panier authentifié
-   *
-   * 1. Vérifier règle de visibilité complète
-   * 2. Vérifier stockQuantity > 0
-   * 3. Récupérer ou créer le panier ACTIVE
-   * 4. Additionner si existant, créer si absent
-   * 5. Limiter à min(nouvelle_quantite, stockQuantity, 100)
-   * 6. Recalculer totalAmount et itemCount
-   * 7. Invalider cache + émettre cart:updated sur user:{userId}
-   */
   async addToCart(userId: string, dto: AddToCartDto): Promise<CartResponseDto> {
     const { productId, quantity } = dto;
 
@@ -422,17 +370,9 @@ export class CartService {
       );
     }
 
-    // Vérifier règle de visibilité complète
     const product = await this.prisma.product.findUnique({
       where: { id: productId },
-      select: {
-        id: true,
-        name: true,
-        price: true,
-        discountPrice: true,
-        isActive: true,
-        isDeleted: true,
-        stockQuantity: true,
+      include: {
         managerProfile: {
           select: { isActive: true, companyIsActive: true },
         },
@@ -449,7 +389,6 @@ export class CartService {
       throw new BadRequestException('Ce produit est en rupture de stock');
     }
 
-    // Récupérer ou créer le panier ACTIVE
     let cart = await this.prisma.cart.findFirst({
       where: { userId, status: CartStatus.ACTIVE },
     });
@@ -503,15 +442,11 @@ export class CartService {
       });
     }
 
-    // Recalculer totalAmount et itemCount
     await this.recalculateCart(cart.id);
     await this.updateLastActivity(cart.id);
-
-    // Invalider cache + charger panier mis à jour + émettre WS
     await this.invalidateCartCache(userId);
-    const updatedCart = await this.getOrCreateCart(userId);
 
-    // WS sur user:{userId} uniquement — pas admins
+    const updatedCart = await this.getOrCreateCart(userId);
     this.cartGateway.emitCartUpdated(updatedCart, userId);
 
     return updatedCart;
@@ -521,9 +456,6 @@ export class CartService {
   // AJOUT AU PANIER - ANONYME
   // ==========================================================================
 
-  /**
-   * Ajouter un produit au panier anonyme
-   */
   async addToAnonymousCart(
     sessionId: string,
     dto: AddToCartDto,
@@ -536,17 +468,9 @@ export class CartService {
       );
     }
 
-    // Vérifier règle de visibilité complète
     const product = await this.prisma.product.findUnique({
       where: { id: productId },
-      select: {
-        id: true,
-        name: true,
-        price: true,
-        discountPrice: true,
-        isActive: true,
-        isDeleted: true,
-        stockQuantity: true,
+      include: {
         managerProfile: {
           select: { isActive: true, companyIsActive: true },
         },
@@ -563,7 +487,6 @@ export class CartService {
       throw new BadRequestException('Ce produit est en rupture de stock');
     }
 
-    // Récupérer ou créer le panier anonyme ACTIVE
     let cart = await this.prisma.cart.findFirst({
       where: { sessionId, status: CartStatus.ACTIVE },
     });
@@ -621,20 +544,16 @@ export class CartService {
       });
     }
 
-    // Recalculer totalAmount et itemCount
     await this.recalculateCart(cart.id);
     await this.updateLastActivity(cart.id);
-
-    // Invalider cache
     await this.invalidateCartCache(undefined, sessionId);
-    const updatedCart = await this.getAnonymousCart(sessionId);
 
-    // PAS de WebSocket pour panier anonyme (pas de room user)
+    const updatedCart = await this.getAnonymousCart(sessionId);
     return updatedCart;
   }
 
   // ==========================================================================
-  // MODIFICATION QUANTITÉ - AUTHENTIFIÉ
+  // MODIFICATION QUANTITÉ
   // ==========================================================================
 
   async updateCartItem(
@@ -650,14 +569,11 @@ export class CartService {
       );
     }
 
-    const item = await this.prisma.cartItem.findFirst({
+    const existingItem = await this.prisma.cartItem.findFirst({
       where: { id: itemId, cart: { userId, status: CartStatus.ACTIVE } },
       include: {
         product: {
-          select: {
-            stockQuantity: true,
-            isActive: true,
-            isDeleted: true,
+          include: {
             managerProfile: {
               select: { isActive: true, companyIsActive: true },
             },
@@ -667,10 +583,20 @@ export class CartService {
       },
     });
 
-    if (!item) throw new NotFoundException('Article non trouvé dans le panier');
+    if (!existingItem) {
+      throw new NotFoundException('Article non trouvé dans le panier');
+    }
 
-    // Vérifier que le produit est toujours visible
-    if (!this.isProductVisible(item.product)) {
+    if (existingItem.quantity === quantity) {
+      this.logger.debug(
+        `Item ${itemId} already has quantity ${quantity}, returning existing cart`,
+      );
+      const cart = await this.getOrCreateCart(userId);
+      this.cartGateway.emitCartUpdated(cart, userId);
+      return cart;
+    }
+
+    if (!this.isProductVisible(existingItem.product)) {
       await this.prisma.cartItem.update({
         where: { id: itemId },
         data: { isUnavailable: true },
@@ -678,9 +604,9 @@ export class CartService {
       throw new BadRequestException("Ce produit n'est plus disponible");
     }
 
-    if (quantity > item.product.stockQuantity) {
+    if (quantity > existingItem.product.stockQuantity) {
       throw new BadRequestException(
-        `Stock insuffisant. Maximum disponible : ${item.product.stockQuantity}`,
+        `Stock insuffisant. Maximum disponible : ${existingItem.product.stockQuantity}`,
       );
     }
 
@@ -688,22 +614,18 @@ export class CartService {
       where: { id: itemId },
       data: {
         quantity,
-        totalPrice: quantity * item.unitPrice,
+        totalPrice: quantity * existingItem.unitPrice,
       },
     });
 
-    await this.recalculateCart(item.cart.id);
-    await this.updateLastActivity(item.cart.id);
+    await this.recalculateCart(existingItem.cart.id);
+    await this.updateLastActivity(existingItem.cart.id);
     await this.invalidateCartCache(userId);
 
     const updatedCart = await this.getOrCreateCart(userId);
     this.cartGateway.emitCartUpdated(updatedCart, userId);
     return updatedCart;
   }
-
-  // ==========================================================================
-  // MODIFICATION QUANTITÉ - ANONYME
-  // ==========================================================================
 
   async updateAnonymousCartItem(
     sessionId: string,
@@ -718,14 +640,11 @@ export class CartService {
       );
     }
 
-    const item = await this.prisma.cartItem.findFirst({
+    const existingItem = await this.prisma.cartItem.findFirst({
       where: { id: itemId, cart: { sessionId, status: CartStatus.ACTIVE } },
       include: {
         product: {
-          select: {
-            stockQuantity: true,
-            isActive: true,
-            isDeleted: true,
+          include: {
             managerProfile: {
               select: { isActive: true, companyIsActive: true },
             },
@@ -735,10 +654,18 @@ export class CartService {
       },
     });
 
-    if (!item) throw new NotFoundException('Article non trouvé dans le panier');
+    if (!existingItem) {
+      throw new NotFoundException('Article non trouvé dans le panier');
+    }
 
-    // Vérifier que le produit est toujours visible
-    if (!this.isProductVisible(item.product)) {
+    if (existingItem.quantity === quantity) {
+      this.logger.debug(
+        `Anonymous item ${itemId} already has quantity ${quantity}`,
+      );
+      return this.getAnonymousCart(sessionId);
+    }
+
+    if (!this.isProductVisible(existingItem.product)) {
       await this.prisma.cartItem.update({
         where: { id: itemId },
         data: { isUnavailable: true },
@@ -746,9 +673,9 @@ export class CartService {
       throw new BadRequestException("Ce produit n'est plus disponible");
     }
 
-    if (quantity > item.product.stockQuantity) {
+    if (quantity > existingItem.product.stockQuantity) {
       throw new BadRequestException(
-        `Stock insuffisant. Maximum disponible : ${item.product.stockQuantity}`,
+        `Stock insuffisant. Maximum disponible : ${existingItem.product.stockQuantity}`,
       );
     }
 
@@ -756,37 +683,43 @@ export class CartService {
       where: { id: itemId },
       data: {
         quantity,
-        totalPrice: quantity * item.unitPrice,
+        totalPrice: quantity * existingItem.unitPrice,
       },
     });
 
-    await this.recalculateCart(item.cart.id);
-    await this.updateLastActivity(item.cart.id);
+    await this.recalculateCart(existingItem.cart.id);
+    await this.updateLastActivity(existingItem.cart.id);
     await this.invalidateCartCache(undefined, sessionId);
 
     const updatedCart = await this.getAnonymousCart(sessionId);
-    // PAS de WebSocket pour panier anonyme
     return updatedCart;
   }
 
   // ==========================================================================
-  // SUPPRESSION ARTICLE - AUTHENTIFIÉ
+  // SUPPRESSION ARTICLE
   // ==========================================================================
 
   async removeFromCart(
     userId: string,
     itemId: string,
   ): Promise<CartResponseDto> {
-    const item = await this.prisma.cartItem.findFirst({
+    const existingItem = await this.prisma.cartItem.findFirst({
       where: { id: itemId, cart: { userId, status: CartStatus.ACTIVE } },
       include: { cart: { select: { id: true } } },
     });
 
-    if (!item) throw new NotFoundException('Article non trouvé dans le panier');
+    if (!existingItem) {
+      this.logger.debug(
+        `Item ${itemId} already removed, returning existing cart`,
+      );
+      const cart = await this.getOrCreateCart(userId);
+      this.cartGateway.emitCartUpdated(cart, userId);
+      return cart;
+    }
 
     await this.prisma.cartItem.delete({ where: { id: itemId } });
-    await this.recalculateCart(item.cart.id);
-    await this.updateLastActivity(item.cart.id);
+    await this.recalculateCart(existingItem.cart.id);
+    await this.updateLastActivity(existingItem.cart.id);
     await this.invalidateCartCache(userId);
 
     const updatedCart = await this.getOrCreateCart(userId);
@@ -794,24 +727,23 @@ export class CartService {
     return updatedCart;
   }
 
-  // ==========================================================================
-  // SUPPRESSION ARTICLE - ANONYME
-  // ==========================================================================
-
   async removeFromAnonymousCart(
     sessionId: string,
     itemId: string,
   ): Promise<CartResponseDto> {
-    const item = await this.prisma.cartItem.findFirst({
+    const existingItem = await this.prisma.cartItem.findFirst({
       where: { id: itemId, cart: { sessionId, status: CartStatus.ACTIVE } },
       include: { cart: { select: { id: true } } },
     });
 
-    if (!item) throw new NotFoundException('Article non trouvé dans le panier');
+    if (!existingItem) {
+      this.logger.debug(`Anonymous item ${itemId} already removed`);
+      return this.getAnonymousCart(sessionId);
+    }
 
     await this.prisma.cartItem.delete({ where: { id: itemId } });
-    await this.recalculateCart(item.cart.id);
-    await this.updateLastActivity(item.cart.id);
+    await this.recalculateCart(existingItem.cart.id);
+    await this.updateLastActivity(existingItem.cart.id);
     await this.invalidateCartCache(undefined, sessionId);
 
     const updatedCart = await this.getAnonymousCart(sessionId);
@@ -819,15 +751,27 @@ export class CartService {
   }
 
   // ==========================================================================
-  // VIDER LE PANIER - AUTHENTIFIÉ
+  // VIDER LE PANIER
   // ==========================================================================
 
   async clearCart(userId: string): Promise<CartResponseDto> {
     const cart = await this.prisma.cart.findFirst({
       where: { userId, status: CartStatus.ACTIVE },
+      include: { items: true },
     });
 
-    if (!cart) throw new NotFoundException('Panier non trouvé');
+    if (!cart) {
+      throw new NotFoundException('Panier non trouvé');
+    }
+
+    if (cart.items.length === 0) {
+      this.logger.debug(
+        `Cart for user ${userId} is already empty, returning existing cart`,
+      );
+      const existingCart = await this.getOrCreateCart(userId);
+      this.cartGateway.emitCartCleared(userId);
+      return existingCart;
+    }
 
     await this.prisma.cartItem.deleteMany({ where: { cartId: cart.id } });
     await this.prisma.cart.update({
@@ -842,16 +786,22 @@ export class CartService {
     return updatedCart;
   }
 
-  // ==========================================================================
-  // VIDER LE PANIER - ANONYME
-  // ==========================================================================
-
   async clearAnonymousCart(sessionId: string): Promise<CartResponseDto> {
     const cart = await this.prisma.cart.findFirst({
       where: { sessionId, status: CartStatus.ACTIVE },
+      include: { items: true },
     });
 
-    if (!cart) throw new NotFoundException('Panier non trouvé');
+    if (!cart) {
+      throw new NotFoundException('Panier non trouvé');
+    }
+
+    if (cart.items.length === 0) {
+      this.logger.debug(
+        `Anonymous cart for session ${sessionId} is already empty`,
+      );
+      return this.getAnonymousCart(sessionId);
+    }
 
     await this.prisma.cartItem.deleteMany({ where: { cartId: cart.id } });
     await this.prisma.cart.update({
@@ -866,14 +816,9 @@ export class CartService {
   }
 
   // ==========================================================================
-  // REVALIDATION AVANT CHECKOUT
+  // REVALIDATION
   // ==========================================================================
 
-  /**
-   * Revalider chaque article du panier
-   * Met à jour les flags isUnavailable, priceChanged, stockChanged en base
-   * Retourne le panier avec flags à jour
-   */
   async revalidateCartItems(userId: string): Promise<CartResponseDto> {
     const cart = await this.prisma.cart.findFirst({
       where: { userId, status: CartStatus.ACTIVE },
@@ -881,13 +826,7 @@ export class CartService {
         items: {
           include: {
             product: {
-              select: {
-                id: true,
-                price: true,
-                discountPrice: true,
-                isActive: true,
-                isDeleted: true,
-                stockQuantity: true,
+              include: {
                 managerProfile: {
                   select: { isActive: true, companyIsActive: true },
                 },
@@ -917,31 +856,17 @@ export class CartService {
   }
 
   // ==========================================================================
-  // CHECKOUT
+  // CHECKOUT - avec émission directe de l'ordre Prisma
   // ==========================================================================
 
-  /**
-   * Convertir le panier en commande
-   * Workflow :
-   * - Panier non vide
-   * - Aucun isUnavailable ni stockChanged
-   * - Vérifier si une commande récente existe déjà (idempotence)
-   * - Tout dans une transaction atomique
-   * - Revalidation finale dans la transaction (race condition safe)
-   * - Cart passe en CONVERTED
-   * - StockMovement ORDER créé pour chaque article
-   * - isOutOfStock mis à jour si stock = 0
-   * - Émission événement order:created via AppEventsService
-   */
   async convertToOrder(
     userId: string,
   ): Promise<{ orderId: string; orderNumber: string }> {
-    // Vérifier si une commande récente existe déjà (idempotence)
     const existingOrder = await this.prisma.order.findFirst({
       where: {
         clientId: userId,
         orderStatus: { in: [OrderStatus.PENDING, OrderStatus.PROCESSING] },
-        createdAt: { gte: new Date(Date.now() - 5 * 60 * 1000) }, // 5 minutes
+        createdAt: { gte: new Date(Date.now() - 5 * 60 * 1000) },
       },
       orderBy: { createdAt: 'desc' },
     });
@@ -956,7 +881,6 @@ export class CartService {
       };
     }
 
-    // Revalider d'abord les articles hors transaction
     const cart = await this.revalidateCartItems(userId);
 
     if (cart.items.length === 0) {
@@ -982,22 +906,13 @@ export class CartService {
     const clientEmail = user?.email ?? '';
 
     const result = await this.prisma.$transaction(async (tx) => {
-      // Charger le panier DANS la transaction pour éviter la race condition
       const freshCart = await tx.cart.findFirst({
         where: { userId, status: CartStatus.ACTIVE },
         include: {
           items: {
             include: {
               product: {
-                select: {
-                  id: true,
-                  name: true,
-                  price: true,
-                  discountPrice: true,
-                  isActive: true,
-                  isDeleted: true,
-                  stockQuantity: true,
-                  managerProfileId: true,
+                include: {
                   managerProfile: {
                     select: { isActive: true, companyIsActive: true },
                   },
@@ -1012,7 +927,6 @@ export class CartService {
         throw new BadRequestException('Le panier est vide');
       }
 
-      // Revalidation finale dans la transaction
       for (const item of freshCart.items) {
         if (!this.isProductVisible(item.product)) {
           throw new BadRequestException(
@@ -1033,18 +947,7 @@ export class CartService {
 
       const orderNumber = await this.generateOrderNumber(tx);
 
-      // Construire les items pour l'événement
-      const orderItems = freshCart.items.map((item) => ({
-        productId: item.productId,
-        productName: item.product.name,
-        quantity: item.quantity,
-        unitPrice: item.unitPrice,
-        subtotal: item.unitPrice * item.quantity,
-        managerProfileId: item.product.managerProfileId,
-        companyName: '',
-        companySlug: '',
-      }));
-
+      // Création de la commande avec TOUTES les relations incluses
       const order = await tx.order.create({
         data: {
           orderNumber,
@@ -1067,9 +970,33 @@ export class CartService {
             })),
           },
         },
+        include: {
+          client: {
+            select: {
+              id: true,
+              firstName: true,
+              lastName: true,
+              email: true,
+              phone: true,
+            },
+          },
+          items: {
+            include: {
+              product: {
+                select: {
+                  id: true,
+                  name: true,
+                  price: true,
+                  managerProfileId: true,
+                },
+              },
+            },
+          },
+          history: true,
+        },
       });
 
-      // Décrémenter le stock + créer StockMovement ORDER
+      // Décrémentation du stock
       for (const item of freshCart.items) {
         const oldStock = item.product.stockQuantity;
         const newStock = oldStock - item.quantity;
@@ -1097,7 +1024,6 @@ export class CartService {
         });
       }
 
-      // Passer le Cart en CONVERTED
       await tx.cart.update({
         where: { id: freshCart.id },
         data: {
@@ -1107,10 +1033,8 @@ export class CartService {
         },
       });
 
-      // Vider les CartItem du panier converti
       await tx.cartItem.deleteMany({ where: { cartId: freshCart.id } });
 
-      // Créer l'historique de commande
       await tx.orderHistory.create({
         data: {
           orderId: order.id,
@@ -1129,62 +1053,44 @@ export class CartService {
       ];
 
       return {
-        orderId: order.id,
-        orderNumber,
-        totalAmount,
+        order,
         managerProfileIds,
-        orderItems,
-        createdAt: order.createdAt,
       };
     });
 
-    // Post-transaction asynchrone
     await this.invalidateCartCache(userId);
     await this.redisService.delPattern(`orders:${userId}*`);
 
-    // WS cart:converted sur user:{userId}
     this.cartGateway.emitCartConverted({}, userId, {
-      orderId: result.orderId,
-      orderNumber: result.orderNumber,
-      totalAmount: result.totalAmount,
+      orderId: result.order.id,
+      orderNumber: result.order.orderNumber,
+      totalAmount: result.order.totalAmount,
     });
 
-    // Émettre l'événement order:created via AppEventsService pour chaque manager
+    // Émission directe de l'ordre Prisma
     for (const managerProfileId of result.managerProfileIds) {
-      const orderEvent: OrdersRealtimeEvent = {
+      this.appEvents.emitOrders({
         type: 'order:created',
-        order: {
-          id: result.orderId,
-          orderNumber: result.orderNumber,
-          totalAmount: result.totalAmount,
-          orderStatus: OrderStatus.PENDING,
-          paymentStatus: PaymentStatus.PENDING,
-          clientId: userId,
-          managerProfileId: managerProfileId,
-          createdAt: result.createdAt,
-          items: result.orderItems,
-        },
+        order: result.order as OrderWithRelations,
         clientId: userId,
         triggeredBy: userId,
-        orderNumber: result.orderNumber,
-      };
-      this.appEvents.emitOrders(orderEvent);
+        orderNumber: result.order.orderNumber,
+      });
     }
 
     this.logger.log(
-      `Commande ${result.orderNumber} créée depuis le panier de ${userId}`,
+      `Commande ${result.order.orderNumber} créée depuis le panier de ${userId}`,
     );
-    return { orderId: result.orderId, orderNumber: result.orderNumber };
+    return {
+      orderId: result.order.id,
+      orderNumber: result.order.orderNumber,
+    };
   }
 
   // ==========================================================================
   // PROPAGATION DEPUIS PRODUCTS SERVICE
   // ==========================================================================
 
-  /**
-   * Appelé par ProductsService quand un produit est désactivé
-   * Marque isUnavailable=true sur tous les CartItem liés
-   */
   async propagateProductDeactivation(productId: string): Promise<void> {
     const result = await this.prisma.cartItem.updateMany({
       where: { productId, cart: { status: CartStatus.ACTIVE } },
@@ -1213,10 +1119,6 @@ export class CartService {
     );
   }
 
-  /**
-   * Appelé par ProductsService quand le prix d'un produit change
-   * Marque priceChanged=true sur tous les CartItem liés
-   */
   async propagatePriceChange(productId: string): Promise<void> {
     const result = await this.prisma.cartItem.updateMany({
       where: { productId, cart: { status: CartStatus.ACTIVE } },
@@ -1242,9 +1144,6 @@ export class CartService {
     );
   }
 
-  /**
-   * Appelé par ProductsService quand le stock d'un produit change
-   */
   async propagateStockChange(
     productId: string,
     newStock: number,
@@ -1284,9 +1183,6 @@ export class CartService {
   // CRONS
   // ==========================================================================
 
-  /**
-   * 02h00 quotidien : ACTIVE → ABANDONED si lastActivity > 24h
-   */
   async markAbandonedCarts(): Promise<void> {
     const threshold = new Date(Date.now() - 24 * 60 * 60 * 1000);
 
@@ -1298,10 +1194,6 @@ export class CartService {
     this.logger.log(`[CRON 02h00] ${result.count} paniers passés en ABANDONED`);
   }
 
-  /**
-   * 03h00 quotidien : supprimer définitivement les paniers ABANDONED > 7 jours
-   * Paniers anonymes uniquement
-   */
   async cleanupAbandonedCarts(): Promise<void> {
     const threshold = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
 
@@ -1325,9 +1217,6 @@ export class CartService {
     );
   }
 
-  /**
-   * Hebdomadaire (dimanche 01h00) : ACTIVE CLIENT → EXPIRED si lastActivity > 30 jours
-   */
   async expireClientCarts(): Promise<void> {
     const threshold = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
 

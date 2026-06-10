@@ -60,7 +60,6 @@ declare module 'express' {
   }
 }
 
-
 interface RequestWithCookies extends ExpressRequest {
   cookies: {
     access_token?: string;
@@ -68,8 +67,6 @@ interface RequestWithCookies extends ExpressRequest {
     [key: string]: string | undefined;
   };
 }
-
-
 
 @ApiTags('auth')
 @Controller('')
@@ -131,6 +128,14 @@ export class AuthController {
         : AuthConstants.REFRESH_TOKEN_EXPIRATION_MS,
     });
 
+    response.cookie('remember_me', String(loginResponse.remember_me), {
+      ...this.cookieOptions,
+      httpOnly: false,
+      maxAge: loginResponse.remember_me
+        ? AuthConstants.REMEMBER_ME_EXPIRATION_MS
+        : AuthConstants.REFRESH_TOKEN_EXPIRATION_MS,
+    });
+
     return loginResponse;
   }
 
@@ -142,13 +147,14 @@ export class AuthController {
   async refreshToken(
     @CurrentUser() user: CurrentUserType,
     @Body() refreshTokenDto: RefreshTokenDto,
-    @Req() req: RequestWithCookies,  // ✅ Typage amélioré
+    @Req() req: RequestWithCookies, //  Typage amélioré
     @Res({ passthrough: true }) response: Response,
   ) {
     this.logger.log('POST /auth/refresh');
 
-    // ✅ Version SIMPLIFIÉE : cookie-parser s'occupe de tout !
-    const refreshToken = req.cookies.refresh_token ?? refreshTokenDto.refresh_token;
+    //  Version SIMPLIFIÉE : cookie-parser s'occupe de tout !
+    const refreshToken =
+      req.cookies.refresh_token ?? refreshTokenDto.refresh_token;
 
     if (!refreshToken) {
       throw new UnauthorizedException('Refresh token manquant');
@@ -169,9 +175,22 @@ export class AuthController {
         : AuthConstants.REFRESH_TOKEN_EXPIRATION_MS,
     });
 
+    response.cookie('remember_me', String(result.rememberMe), {
+      ...this.cookieOptions,
+      httpOnly: false,
+      maxAge: result.rememberMe
+        ? AuthConstants.REMEMBER_ME_EXPIRATION_MS
+        : AuthConstants.REFRESH_TOKEN_EXPIRATION_MS,
+    });
+
     return {
       message: 'Tokens rafraîchis',
-      data: { refresh_token: result.refresh_token },
+      data: {
+        refresh_token: result.refresh_token,
+        access_token: result.access_token,
+        remember_me: result.rememberMe,
+        user: result.user,
+      },
     };
   }
 

@@ -1,70 +1,89 @@
 // app-events.service.ts
-/**
- * AppEventsService — UNIQUE singleton in-process event bus.
- *
- * Tous les événements métier (products, company, stock, orders,
- * reviews, categories, contacts, sales) passent exclusivement par ici.
- *
- * Les WebSocket gateways s'abonnent et forwardent vers Socket.IO.
- *
- * Ce service doit être fourni par AppEventsModule (@Global) et ne jamais
- * être fourni à nouveau dans un module feature.
- */
+// ============================================================================
+// APP EVENTS SERVICE - Version complète avec types Prisma natifs
+// ============================================================================
+
 import { Injectable } from '@nestjs/common';
 import { Observable, Subject } from 'rxjs';
+import {
+  Product,
+  Order,
+  OrderItem,
+  Review,
+  Category,
+  ManagerProfile,
+  Contact,
+  User,
+  StockMovement,
+  Prisma,
+} from '@prisma/client';
 
 // ============================================================================
-// TYPES PARTAGÉS
+// TYPES AVEC RELATIONS - Basés sur les types Prisma
 // ============================================================================
-// app-events.service.ts
-// Remplacer l'interface Product existante
 
-export interface Product {
+// Type pour Product avec toutes les relations utilisées dans l'application
+export type ProductWithRelations = Product & {
+  category?: Category | null;
+  managerProfile?:
+    | (ManagerProfile & {
+        user?: Pick<
+          User,
+          'id' | 'email' | 'firstName' | 'lastName' | 'isActive'
+        > | null;
+      })
+    | null;
+  tags?: { tag: { id: string; name: string } }[];
+  images?: {
+    id: string;
+    url: string;
+    altText: string | null;
+    isPrimary: boolean;
+  }[];
+  _count?: { favorites?: number; cartItems?: number };
+};
+
+// Type pour Order avec toutes les relations utilisées
+export type OrderWithRelations = Order & {
+  client?: Pick<
+    User,
+    'id' | 'firstName' | 'lastName' | 'email' | 'phone'
+  > | null;
+  items?: (OrderItem & {
+    product?: Pick<
+      Product,
+      'id' | 'name' | 'price' | 'managerProfileId'
+    > | null;
+  })[];
+  history?: {
+    id: string;
+    status: string;
+    description: string | null;
+    changedBy: string;
+    createdAt: Date;
+  }[];
+};
+
+// Type pour Review avec ses relations
+export type ReviewWithRelations = Review & {
+  user?: Pick<User, 'firstName' | 'lastName'> | null;
+  product?: Pick<Product, 'id' | 'name' | 'managerProfileId'> | null;
+};
+
+// Type pour StockAlert avec ses relations
+export interface StockAlertPayload {
   id: string;
-  name: string;
-  slug?: string;
-  reference?: string | null;
-  description?: string | null;
-  price: number;
-  discount?: number | null;
-  discountPrice?: number | null;
-  discountStart?: Date | null;
-  discountEnd?: Date | null;
-  photoUrl: string;
-  photoPublicId?: string | null;
-  photoMetadata?: any; // Accepte JsonValue de Prisma
-  stockQuantity: number;
-  lowStockThreshold: number;
-  isOutOfStock: boolean;
-  totalSold?: number;
-  averageRating?: number;
-  reviewCount?: number;
-  isActive: boolean;
-  isDeleted?: boolean;
-  managerProfileId: string;
-  categoryId?: string | null;
-  categoryName?: string;
-  managerName?: string;
+  productId: string;
+  productName: string;
+  currentStock: number;
+  threshold: number;
+  message: string;
   createdAt: Date;
-  updatedAt: Date;
-  hasLowStock?: boolean;
-  status?: boolean; // Compatibilité
-  stock?: number; // Compatibilité
+  isResolved: boolean;
 }
 
-export interface Order {
-  id: string;
-  orderNumber: string;
-  totalAmount: number;
-  orderStatus: string;
-  paymentStatus: string;
-  clientId: string;
-  managerProfileId: string;
-  items: OrderItem[];
-  createdAt: Date;
-}
-
-export interface OrderItem {
+// Type pour les items de vente
+export interface SaleItemPayload {
   productId: string;
   productName: string;
   quantity: number;
@@ -75,35 +94,16 @@ export interface OrderItem {
   companySlug: string;
 }
 
-export interface Review {
-  id: string;
-  productId: string;
-  rating: number;
-  comment?: string;
-  managerProfileId: string;
-}
-
-export interface Category {
+// Type pour les favoris
+export interface FavoriteProductPayload {
   id: string;
   name: string;
-  parentId?: string | null;
-  [key: string]: any;
-}
-
-export interface StockAlert {
-  productId: string;
-  currentStock: number;
-  threshold: number;
-  productName: string;
-}
-
-export interface Contact {
-  id: string;
-  email: string;
-  message: string;
-  isRead: boolean;
-  isResponded: boolean;
-  createdAt: Date;
+  slug: string;
+  price: number;
+  discountPrice: number | null;
+  photoUrl: string | null;
+  stockQuantity: number;
+  isOutOfStock: boolean;
 }
 
 // ============================================================================
@@ -112,12 +112,20 @@ export interface Contact {
 
 // ─── Products events ────────────────────────────────────────────────────────
 export type ProductsRealtimeEvent =
-  | { type: 'product:created'; product: Product; triggeredBy: string }
-  | { type: 'product:updated'; product: Product; triggeredBy: string }
+  | {
+      type: 'product:created';
+      product: ProductWithRelations;
+      triggeredBy: string;
+    }
+  | {
+      type: 'product:updated';
+      product: ProductWithRelations;
+      triggeredBy: string;
+    }
   | { type: 'product:deleted'; productId: string; triggeredBy: string }
   | {
       type: 'product:status_changed';
-      product: Product;
+      product: ProductWithRelations;
       triggeredBy: string;
       newStatus: boolean;
     }
@@ -161,7 +169,7 @@ export type CompanyRealtimeEvent =
 
 // ─── Stock events ──────────────────────────────────────────────────────────
 export type StockRealtimeEvent =
-  | { type: 'stock:alert'; alert: StockAlert; triggeredBy: string }
+  | { type: 'stock:alert'; alert: StockAlertPayload; triggeredBy: string }
   | {
       type: 'stock:movement';
       movement: { productId: string; quantity: number; type: 'in' | 'out' };
@@ -181,26 +189,7 @@ export type StockRealtimeEvent =
 export type OrdersRealtimeEvent =
   | {
       type: 'order:created';
-      order: {
-        id: string;
-        orderNumber: string;
-        totalAmount: number;
-        orderStatus: string;
-        paymentStatus: string;
-        clientId: string;
-        managerProfileId: string;
-        createdAt: Date;
-        items: Array<{
-          productId: string;
-          productName: string;
-          quantity: number;
-          unitPrice: number;
-          subtotal: number;
-          managerProfileId: string | null;
-          companyName: string | null;
-          companySlug: string | null;
-        }>;
-      };
+      order: OrderWithRelations;
       clientId: string;
       triggeredBy: string;
       orderNumber: string;
@@ -234,24 +223,13 @@ export type OrdersRealtimeEvent =
       triggeredBy: string;
     };
 
-// ─── Sales events (NOUVEAU - remplace RealTimeSalesService) ─────────────────
-export interface SaleItem {
-  productId: string;
-  productName: string;
-  quantity: number;
-  unitPrice: number;
-  subtotal: number;
-  managerProfileId: string;
-  companyName: string;
-  companySlug: string;
-}
-
+// ─── Sales events ──────────────────────────────────────────────────────────
 export type SalesRealtimeEvent =
   | {
       type: 'sale:new_order';
       orderId: string;
       orderNumber: string;
-      items: SaleItem[];
+      items: SaleItemPayload[];
       totalAmount: number;
       orderStatus: string;
       paymentStatus: string;
@@ -264,7 +242,7 @@ export type SalesRealtimeEvent =
       orderNumber: string;
       oldStatus: string;
       newStatus: string;
-      items: SaleItem[];
+      items: SaleItemPayload[];
       totalAmount: number;
       triggeredBy: string;
     }
@@ -272,7 +250,7 @@ export type SalesRealtimeEvent =
       type: 'sale:payment_confirmed';
       orderId: string;
       orderNumber: string;
-      items: SaleItem[];
+      items: SaleItemPayload[];
       totalAmount: number;
       triggeredBy: string;
     }
@@ -290,43 +268,18 @@ export type SalesRealtimeEvent =
       triggeredBy: string;
     };
 
-// app-events.service.ts - Modification des types Reviews
-
+// ─── Reviews events ─────────────────────────────────────────────────────────
 export type ReviewsRealtimeEvent =
   | {
       type: 'review:created';
-      review: {
-        id: string;
-        userId: string;
-        productId: string;
-        rating: number;
-        title: string | null;
-        comment: string | null;
-        isVerified: boolean;
-        isVisible: boolean;
-        likeCount: number;
-        createdAt: Date;
-        updatedAt: Date;
-      };
+      review: ReviewWithRelations;
       productId: string;
       managerProfileId: string;
       triggeredBy: string;
     }
   | {
       type: 'review:updated';
-      review: {
-        id: string;
-        userId: string;
-        productId: string;
-        rating: number;
-        title: string | null;
-        comment: string | null;
-        isVerified: boolean;
-        isVisible: boolean;
-        likeCount: number;
-        createdAt: Date;
-        updatedAt: Date;
-      };
+      review: ReviewWithRelations;
       productId: string;
       managerProfileId: string;
       triggeredBy: string;
@@ -406,6 +359,71 @@ export type ContactsRealtimeEvent =
       triggeredBy: string;
     };
 
+// ─── Favorites events ───────────────────────────────────────────────────────
+export type FavoritesRealtimeEvent =
+  | {
+      type: 'favorite:added';
+      userId?: string;
+      sessionId?: string;
+      productId: string;
+      product: FavoriteProductPayload;
+      count: number;
+      triggeredBy?: string;
+    }
+  | {
+      type: 'favorite:removed';
+      userId?: string;
+      sessionId?: string;
+      productId: string;
+      count: number;
+      triggeredBy?: string;
+    }
+  | {
+      type: 'favorite:synced';
+      userId?: string;
+      count: number;
+      oldCount?: number;
+      newCount?: number;
+      triggeredBy?: string;
+    }
+  | {
+      type: 'favorite:merged';
+      userId?: string;
+      count: number;
+      oldCount?: number;
+      newCount?: number;
+      triggeredBy?: string;
+    };
+
+// ─── Analytics events ───────────────────────────────────────────────────────
+export type AnalyticsRealtimeEvent =
+  | {
+      type: 'dashboard:updated';
+      data: Partial<unknown>;
+      managerId: string | null;
+      triggeredBy: string;
+      timestamp: Date;
+    }
+  | {
+      type: 'commission:updated';
+      data: unknown;
+      managerId: string;
+      triggeredBy: string;
+      timestamp: Date;
+    }
+  | {
+      type: 'stock:alert_triggered';
+      data: {
+        productId: string;
+        currentStock: number;
+        threshold: number;
+        productName: string;
+      };
+      managerId: string;
+      triggeredBy: string;
+      timestamp: Date;
+    };
+
 // ============================================================================
 // SERVICE PRINCIPAL
 // ============================================================================
@@ -420,6 +438,8 @@ export class AppEventsService {
   private readonly _reviews$ = new Subject<ReviewsRealtimeEvent>();
   private readonly _categories$ = new Subject<CategoriesRealtimeEvent>();
   private readonly _contacts$ = new Subject<ContactsRealtimeEvent>();
+  private readonly _favorites$ = new Subject<FavoritesRealtimeEvent>();
+  private readonly _analytics$ = new Subject<AnalyticsRealtimeEvent>();
 
   // Observables publics
   readonly products$: Observable<ProductsRealtimeEvent> =
@@ -436,8 +456,15 @@ export class AppEventsService {
     this._categories$.asObservable();
   readonly contacts$: Observable<ContactsRealtimeEvent> =
     this._contacts$.asObservable();
+  readonly favorites$: Observable<FavoritesRealtimeEvent> =
+    this._favorites$.asObservable();
+  readonly analytics$: Observable<AnalyticsRealtimeEvent> =
+    this._analytics$.asObservable();
 
-  // Méthodes d'émission (uniquement utilisées par les services métier)
+  // ==========================================================================
+  // MÉTHODES D'ÉMISSION
+  // ==========================================================================
+
   emitProducts(event: ProductsRealtimeEvent): void {
     this._products$.next(event);
   }
@@ -468,5 +495,13 @@ export class AppEventsService {
 
   emitContacts(event: ContactsRealtimeEvent): void {
     this._contacts$.next(event);
+  }
+
+  emitFavorites(event: FavoritesRealtimeEvent): void {
+    this._favorites$.next(event);
+  }
+
+  emitAnalytics(event: AnalyticsRealtimeEvent): void {
+    this._analytics$.next(event);
   }
 }

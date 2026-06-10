@@ -92,24 +92,22 @@ export class TransformInterceptor<T> implements NestInterceptor<
     }
 
     const dataObj = data as DataWithMessage;
-
-    // Si c'est un objet avec une propriété 'data', extraire cette propriété
-    if (dataObj.data !== undefined) {
-      return dataObj.data as T;
-    }
-
     const dataWithResults = data as DataWithResults;
+    const dataWithMeta = data as DataWithMeta;
 
-    // Si l'objet a une propriété 'results' (pour la pagination), garder la structure
+    // Si l'objet a une propriété 'results' (pour les DTO paginés), garder la structure
     if (dataWithResults.results !== undefined) {
       return data;
     }
 
-    const dataWithMeta = data as DataWithMeta;
-
-    // Si l'objet a une propriété 'meta', garder la structure
+    // Si l'objet a une propriété 'meta', garder la structure pour ne pas perdre les métadonnées
     if (dataWithMeta.meta !== undefined) {
       return data;
+    }
+
+    // Si c'est un objet avec une propriété 'data', extraire cette propriété
+    if (dataObj.data !== undefined) {
+      return dataObj.data as T;
     }
 
     return data;

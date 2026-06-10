@@ -23,7 +23,6 @@ import { LoggingInterceptor } from '@/common/interceptors/logging.interceptor';
 import { HttpExceptionFilter } from '@/common/filters/http-exception.filter';
 
 // Configuration
-import configuration from '@/config/configuration';
 import { APP_GUARD, APP_PIPE, APP_INTERCEPTOR, APP_FILTER } from '@nestjs/core';
 import { AppController } from '@/app.controller';
 import { EmailConfig } from '@/config/email.config';
@@ -39,19 +38,16 @@ import { CategoriesModule } from '@/categories/categories.module';
 import { StockModule } from '@/stock/stock.module';
 import { CommonModule } from '@/common/common.module';
 import { AppEventsModule } from './common/events/appevents.module';
+import { AppConfigModule } from './config/app.config.module';
 
 @Module({
   imports: [
     // ==================== CONFIGURATION ====================
     ConfigModule.forRoot({
-      load: [configuration],
-      isGlobal: true,
-      envFilePath: '.env',
-      validationOptions: {
-        allowUnknown: true,
-        abortEarly: false,
-      },
+      isGlobal: true, // Rendre ConfigService disponible partout
+      envFilePath: ['.env', '.env.local'],
     }),
+    AppConfigModule,
 
     // ==================== RATE LIMITING ====================
     ThrottlerModule.forRootAsync({
@@ -99,15 +95,15 @@ import { AppEventsModule } from './common/events/appevents.module';
     // ==================== GUARDS GLOBAUX (ordre important) ====================
     {
       provide: APP_GUARD,
-      useClass: ThrottlerGuard, // 1️⃣ Rate limiting d'abord
+      useClass: JwtAuthGuard, // 1. Authentification d'abord
     },
     {
       provide: APP_GUARD,
-      useClass: JwtAuthGuard, // 2️⃣ Authentification JWT
+      useClass: RolesGuard, // 2. Puis autorisation basée sur les rôles (avec contexte utilisateur)
     },
     {
       provide: APP_GUARD,
-      useClass: RolesGuard, // 3️⃣ Vérification des rôles
+      useClass: ThrottlerGuard, // 3. Rate limiting EN DERNIER (avec contexte utilisateur)
     },
 
     // ==================== PIPE GLOBAL ====================

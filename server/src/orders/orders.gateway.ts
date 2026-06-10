@@ -1,8 +1,4 @@
 // orders.gateway.ts
-// ============================================================================
-// ORDERS GATEWAY — étend BaseGateway
-// ============================================================================
-
 import { UseGuards } from '@nestjs/common';
 import {
   SubscribeMessage,
@@ -20,12 +16,22 @@ import { RolesGuard } from '@/common/guards/roles.guard';
 import { Roles } from '@/common/decorators/roles.decorator';
 import { UserRole, OrderStatus } from '@prisma/client';
 import { OrdersService } from './orders.service';
-import { OrderQueryDto } from './dto';
 
-// Importer l'interface CurrentUser du service
-import type { CurrentUser } from '@/interfaces/current-user.interface';
+function extractManagerProfileIdFromOrder(order: {
+  items?: Array<{
+    managerProfileId?: string | null;
+    product?: { managerProfileId?: string } | null;
+  }>;
+}): string {
+  if (order.items?.length) {
+    const first = order.items[0];
+    return (
+      first.managerProfileId ?? first.product?.managerProfileId ?? 'unknown'
+    );
+  }
+  return 'unknown';
+}
 
-@UseGuards(WsJwtGuard, RolesGuard)
 @WebSocketGateway({
   namespace: '/orders',
   cors: { origin: process.env.FRONTEND_URL ?? '*', credentials: true },
@@ -40,22 +46,21 @@ export class OrdersGateway extends baseGateway.BaseGateway {
       {
         namespace: '/orders',
         verboseLogging: process.env.NODE_ENV === 'development',
-        allowUnauthenticated: false,
+        // Connexion autorisée à tous — les events sensibles sont filtrés
+        // par room (user:id, manager:id) et ne sortent pas en public
+        allowUnauthenticated: true,
       },
       appEvents,
     );
   }
 
-  // ==========================================================================
-  // IMPLÉMENTATION DE L'ABSTRACTION - GESTION DES ÉVÉNEMENTS MÉTIER
-  // ==========================================================================
+  // ── AppEvents handler ──────────────────────────────────────────────────────
 
   protected override onOrderEvent(event: OrdersRealtimeEvent): void {
     switch (event.type) {
       case 'order:created': {
         const { clientId, order, triggeredBy } = event;
-        const managerProfileId = order.managerProfileId;
-
+        const managerProfileId = extractManagerProfileIdFromOrder(order);
         this.emitWithRouting(
           'order:created',
           {
@@ -73,10 +78,12 @@ export class OrdersGateway extends baseGateway.BaseGateway {
           },
           {
             getClientId: () => clientId,
-            getManagerId: () => managerProfileId ?? null,
+            getManagerId: () => managerProfileId,
             getEntityId: () => order.id,
             getEntityType: () => 'orders:order',
             additionalRooms: ['orders:live'],
+            // Ne pas diffuser en room 'public' — données privées
+            skipAdmins: false,
           },
         );
         break;
@@ -92,29 +99,24 @@ export class OrdersGateway extends baseGateway.BaseGateway {
           managerProfileId,
           triggeredBy,
         } = event;
-
-        const payload = {
-          orderId,
-          orderNumber,
-          oldStatus,
-          newStatus,
-          triggeredBy,
-          timestamp: new Date().toISOString(),
-        };
-
-        this.emitWithRouting('order:status_changed', payload, {
-          getClientId: () => clientId,
-          getManagerId: () => managerProfileId,
-          getEntityId: () => orderId,
-          getEntityType: () => 'orders:order',
-          additionalRooms: ['orders:live'],
-        });
-
-        if (this.config.verboseLogging) {
-          this.logger.log(
-            `Order ${orderNumber} status changed: ${oldStatus} → ${newStatus}`,
-          );
-        }
+        this.emitWithRouting(
+          'order:status_changed',
+          {
+            orderId,
+            orderNumber,
+            oldStatus,
+            newStatus,
+            triggeredBy,
+            timestamp: new Date().toISOString(),
+          },
+          {
+            getClientId: () => clientId,
+            getManagerId: () => managerProfileId,
+            getEntityId: () => orderId,
+            getEntityType: () => 'orders:order',
+            additionalRooms: ['orders:live'],
+          },
+        );
         break;
       }
 
@@ -127,22 +129,23 @@ export class OrdersGateway extends baseGateway.BaseGateway {
           managerProfileId,
           triggeredBy,
         } = event;
-
-        const payload = {
-          orderId,
-          orderNumber,
-          paymentStatus,
-          triggeredBy,
-          timestamp: new Date().toISOString(),
-        };
-
-        this.emitWithRouting('order:payment_updated', payload, {
-          getClientId: () => clientId,
-          getManagerId: () => managerProfileId,
-          getEntityId: () => orderId,
-          getEntityType: () => 'orders:order',
-          additionalRooms: ['orders:live'],
-        });
+        this.emitWithRouting(
+          'order:payment_updated',
+          {
+            orderId,
+            orderNumber,
+            paymentStatus,
+            triggeredBy,
+            timestamp: new Date().toISOString(),
+          },
+          {
+            getClientId: () => clientId,
+            getManagerId: () => managerProfileId,
+            getEntityId: () => orderId,
+            getEntityType: () => 'orders:order',
+            additionalRooms: ['orders:live'],
+          },
+        );
         break;
       }
 
@@ -155,39 +158,39 @@ export class OrdersGateway extends baseGateway.BaseGateway {
           reason,
           triggeredBy,
         } = event;
-
-        const payload = {
-          orderId,
-          orderNumber,
-          reason: reason || 'Aucune raison fournie',
-          cancelledAt: new Date().toISOString(),
-          triggeredBy,
-        };
-
-        this.emitWithRouting('order:cancelled', payload, {
-          getClientId: () => clientId,
-          getManagerId: () => managerProfileId,
-          getEntityId: () => orderId,
-          getEntityType: () => 'orders:order',
-          additionalRooms: ['orders:live'],
-        });
+        this.emitWithRouting(
+          'order:cancelled',
+          {
+            orderId,
+            orderNumber,
+            reason: reason || 'Aucune raison fournie',
+            cancelledAt: new Date().toISOString(),
+            triggeredBy,
+          },
+          {
+            getClientId: () => clientId,
+            getManagerId: () => managerProfileId,
+            getEntityId: () => orderId,
+            getEntityType: () => 'orders:order',
+            additionalRooms: ['orders:live'],
+          },
+        );
         break;
       }
 
       default: {
         const _exhaustiveCheck: never = event;
         this.logger.warn(
-          `Unhandled order event type: ${(_exhaustiveCheck as any).type}`,
+          `Unhandled order event: ${(_exhaustiveCheck as any).type}`,
         );
       }
     }
   }
 
-  // ==========================================================================
-  // MESSAGE HANDLERS (client → server)
-  // ==========================================================================
+  // ── Message handlers — authentifiés requis ────────────────────────────────
 
   @SubscribeMessage('orders:subscribe')
+  @UseGuards(WsJwtGuard, RolesGuard)
   @Roles(UserRole.CLIENT, UserRole.MANAGER, UserRole.ADMIN)
   async handleSubscribe(
     @MessageBody()
@@ -195,27 +198,13 @@ export class OrdersGateway extends baseGateway.BaseGateway {
     @ConnectedSocket() client: baseGateway.AuthenticatedSocket,
   ): Promise<{ success: boolean; message?: string }> {
     const user = this.getRequiredUser(client);
-
-    // Construire l'objet CurrentUser complet
-    const currentUser: CurrentUser = {
-      id: user.id,
-      email: user.email,
-      role: user.role,
-      managerProfileId: user.managerProfileId || '',
-      firstName: '',
-      lastName: '',
-      phone: '',
-      createdAt: new Date(),
-      updatedAt: new Date(),
-      isActive: true,
-      isDeleted: false,
-    };
+    const currentUser = this.buildCurrentUser(user);
 
     if (data.orderId) {
       const order = await this.ordersService.findOne(data.orderId, currentUser);
       if (!order) {
         this.emitError(client, 'Commande non trouvée', 'ORDER_NOT_FOUND');
-        return { success: false, message: 'Order not found' };
+        return { success: false };
       }
 
       const hasAccess =
@@ -226,7 +215,7 @@ export class OrdersGateway extends baseGateway.BaseGateway {
 
       if (!hasAccess) {
         this.emitError(client, 'Accès non autorisé', 'FORBIDDEN');
-        return { success: false, message: 'Access denied' };
+        return { success: false };
       }
 
       await client.join(`orders:order:${data.orderId}`);
@@ -234,11 +223,7 @@ export class OrdersGateway extends baseGateway.BaseGateway {
         orderId: data.orderId,
         timestamp: new Date().toISOString(),
       });
-
-      this.logger.debug(
-        `User ${this.maskId(user.id)} subscribed to order ${data.orderId}`,
-      );
-      return { success: true, message: `Subscribed to order ${data.orderId}` };
+      return { success: true };
     }
 
     if (data.type === 'client' && user.role === UserRole.CLIENT) {
@@ -247,7 +232,7 @@ export class OrdersGateway extends baseGateway.BaseGateway {
         type: 'client',
         timestamp: new Date().toISOString(),
       });
-      return { success: true, message: 'Subscribed to your orders' };
+      return { success: true };
     }
 
     if (data.type === 'manager' && user.managerProfileId) {
@@ -256,7 +241,7 @@ export class OrdersGateway extends baseGateway.BaseGateway {
         type: 'manager',
         timestamp: new Date().toISOString(),
       });
-      return { success: true, message: 'Subscribed to manager orders' };
+      return { success: true };
     }
 
     return { success: false, message: 'Invalid subscription parameters' };
@@ -267,49 +252,32 @@ export class OrdersGateway extends baseGateway.BaseGateway {
     @MessageBody() data: { orderId?: string; type?: string },
     @ConnectedSocket() client: baseGateway.AuthenticatedSocket,
   ): Promise<{ success: boolean }> {
-    if (data.orderId) {
-      await client.leave(`orders:order:${data.orderId}`);
-      client.emit('orders:unsubscribed', { orderId: data.orderId });
-    }
-
+    if (data.orderId) await client.leave(`orders:order:${data.orderId}`);
     if (data.type === 'client') {
       const user = this.getUserFromSocket(client);
       if (user) await client.leave(`orders:client:${user.id}`);
     }
-
     if (data.type === 'manager') {
       const user = this.getUserFromSocket(client);
       if (user?.managerProfileId)
         await client.leave(`orders:manager:${user.managerProfileId}`);
     }
-
     return { success: true };
   }
 
   @SubscribeMessage('orders:getMyOrders')
+  @UseGuards(WsJwtGuard, RolesGuard)
   @Roles(UserRole.CLIENT)
   async handleGetMyOrders(
     @ConnectedSocket() client: baseGateway.AuthenticatedSocket,
     @MessageBody() data?: { page?: number; limit?: number },
   ) {
     const user = this.getRequiredUser(client);
-
-    const currentUser: CurrentUser = {
-      id: user.id,
-      email: user.email,
-      role: user.role,
-      managerProfileId: user.managerProfileId || '',
-      firstName: '',
-      lastName: '',
-      phone: '',
-      createdAt: new Date(),
-      updatedAt: new Date(),
-      isActive: true,
-      isDeleted: false,
-    };
-
-    const query: OrderQueryDto = { page: data?.page, limit: data?.limit };
-    const result = await this.ordersService.findAll(query, currentUser);
+    const currentUser = this.buildCurrentUser(user);
+    const result = await this.ordersService.findAll(
+      { page: data?.page, limit: data?.limit },
+      currentUser,
+    );
     client.emit('orders:my_orders', {
       orders: result.data,
       timestamp: new Date().toISOString(),
@@ -318,6 +286,7 @@ export class OrdersGateway extends baseGateway.BaseGateway {
   }
 
   @SubscribeMessage('orders:getManagerOrders')
+  @UseGuards(WsJwtGuard, RolesGuard)
   @Roles(UserRole.MANAGER)
   async handleGetManagerOrders(
     @ConnectedSocket() client: baseGateway.AuthenticatedSocket,
@@ -333,27 +302,11 @@ export class OrdersGateway extends baseGateway.BaseGateway {
       );
       return null;
     }
-
-    const currentUser: CurrentUser = {
-      id: user.id,
-      email: user.email,
-      role: user.role,
-      managerProfileId: user.managerProfileId,
-      firstName: '',
-      lastName: '',
-      phone: '',
-      createdAt: new Date(),
-      updatedAt: new Date(),
-      isActive: true,
-      isDeleted: false,
-    };
-
-    const query: OrderQueryDto = {
-      page: data?.page,
-      limit: data?.limit,
-      status: data?.status,
-    };
-    const result = await this.ordersService.findAll(query, currentUser);
+    const currentUser = this.buildCurrentUser(user);
+    const result = await this.ordersService.findAll(
+      { page: data?.page, limit: data?.limit, status: data?.status },
+      currentUser,
+    );
     client.emit('orders:manager_orders', {
       orders: result.data,
       timestamp: new Date().toISOString(),
@@ -362,30 +315,16 @@ export class OrdersGateway extends baseGateway.BaseGateway {
   }
 
   @SubscribeMessage('orders:getOrder')
+  @UseGuards(WsJwtGuard)
   async handleGetOrder(
     @MessageBody() data: { orderId: string },
     @ConnectedSocket() client: baseGateway.AuthenticatedSocket,
   ) {
     const user = this.getRequiredUser(client);
-
-    const currentUser: CurrentUser = {
-      id: user.id,
-      email: user.email,
-      role: user.role,
-      managerProfileId: user.managerProfileId || '',
-      firstName: '',
-      lastName: '',
-      phone: '',
-      createdAt: new Date(),
-      updatedAt: new Date(),
-      isActive: true,
-      isDeleted: false,
-    };
-
+    const currentUser = this.buildCurrentUser(user);
     try {
-      const order = await this.ordersService.findOne(data.orderId, currentUser);
-      return order;
-    } catch (error) {
+      return await this.ordersService.findOne(data.orderId, currentUser);
+    } catch {
       this.emitError(client, 'Commande non trouvée', 'ORDER_NOT_FOUND');
       return null;
     }
@@ -396,36 +335,23 @@ export class OrdersGateway extends baseGateway.BaseGateway {
     client.emit('pong', { timestamp: new Date().toISOString() });
   }
 
-  // ==========================================================================
-  // SURCHARGE DE sendInitialData
-  // ==========================================================================
+  // ── sendInitialData ────────────────────────────────────────────────────────
 
   protected override async sendInitialData(
     socket: baseGateway.AuthenticatedSocket,
     user: baseGateway.AuthenticatedSocket['user'] | null,
   ): Promise<void> {
-    if (!user) return;
-
     socket.emit('connected', {
       namespace: this.config.namespace,
-      userId: user.id,
-      role: user.role,
+      userId: user?.id ?? null,
+      role: user?.role ?? null,
+      authenticated: !!user,
       timestamp: new Date().toISOString(),
     });
 
-    const currentUser: CurrentUser = {
-      id: user.id,
-      email: user.email,
-      role: user.role,
-      managerProfileId: user.managerProfileId || '',
-      firstName: '',
-      lastName: '',
-      phone: '',
-      createdAt: new Date(),
-      updatedAt: new Date(),
-      isActive: true,
-      isDeleted: false,
-    };
+    if (!user) return;
+
+    const currentUser = this.buildCurrentUser(user);
 
     if (user.role === UserRole.CLIENT) {
       await socket.join(`orders:client:${user.id}`);
@@ -433,7 +359,7 @@ export class OrdersGateway extends baseGateway.BaseGateway {
         { limit: 5 },
         currentUser,
       );
-      if (recentOrders.data && recentOrders.data.length > 0) {
+      if (recentOrders.data?.length) {
         socket.emit('orders:recent', {
           orders: recentOrders.data,
           timestamp: new Date().toISOString(),
@@ -449,9 +375,5 @@ export class OrdersGateway extends baseGateway.BaseGateway {
       await socket.join('orders:admin');
       await socket.join('orders:live');
     }
-
-    this.logger.debug(
-      `Initial data sent to ${this.maskId(user.id)} on /orders`,
-    );
   }
 }

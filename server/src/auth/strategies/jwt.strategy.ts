@@ -74,6 +74,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
         loginCount: user.loginCount,
         createdAt: user.createdAt,
         updatedAt: user.updatedAt,
+        managerProfileId: payload.managerProfileId,
       };
     } catch (error) {
       if (!(error instanceof UnauthorizedException)) {

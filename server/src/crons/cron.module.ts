@@ -2,7 +2,6 @@ import { Module } from '@nestjs/common';
 import { ScheduleModule } from '@nestjs/schedule';
 import { SessionCleanupCron } from './session-cleanup.cron';
 import { TokenCleanupCron } from './token-cleanup.cron';
-import { DatabaseBackupCron } from './database-backup.cron';
 import { QueueRetryCron } from './queue-retry.cron';
 import { CartCron } from './cart.cron';
 import { StockCron } from './stock.cron';
@@ -41,7 +40,6 @@ import { ProductsModule } from '@/products/products.module';
   providers: [
     SessionCleanupCron,
     TokenCleanupCron,
-    DatabaseBackupCron,
     QueueRetryCron,
     CartCron,
     StockCron,
@@ -54,7 +52,6 @@ import { ProductsModule } from '@/products/products.module';
   exports: [
     SessionCleanupCron,
     TokenCleanupCron,
-    DatabaseBackupCron,
     QueueRetryCron,
     CartCron,
     StockCron,

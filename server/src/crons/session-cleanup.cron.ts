@@ -23,7 +23,7 @@ export class SessionCleanupCron {
     try {
       // Vérifier la connexion à la base de données
       await this.prisma.$queryRaw`SELECT 1`;
-      
+
       let totalCleaned = 0;
 
       // 1. Nettoyer les refresh tokens expirés
@@ -42,7 +42,7 @@ export class SessionCleanupCron {
 
       // 2. Nettoyer les sessions inactives (utiliser la constante corrigée)
       const inactivityLimit = new Date(
-        Date.now() - AuthConstants.SESSION_INACTIVITY_LIMIT_MS
+        Date.now() - AuthConstants.SESSION_INACTIVITY_LIMIT_MS,
       );
       const inactiveSessions = await this.prisma.session.updateMany({
         where: {
@@ -58,14 +58,15 @@ export class SessionCleanupCron {
       totalCleaned += inactiveSessions.count;
 
       const duration = ((Date.now() - startTime) / 1000).toFixed(2);
-      
+
       this.logger.log(
         ` Nettoyage terminé: ${expiredTokens.count} tokens expirés, ` +
-        `${inactiveSessions.count} sessions inactives (total: ${totalCleaned}) en ${duration}s`
+          `${inactiveSessions.count} sessions inactives (total: ${totalCleaned}) en ${duration}s`,
       );
-      
     } catch (error) {
-      this.logger.error(` Erreur nettoyage sessions: ${(error as Error).message}`);
+      this.logger.error(
+        ` Erreur nettoyage sessions: ${(error as Error).message}`,
+      );
     }
   }
 
@@ -98,11 +99,13 @@ export class SessionCleanupCron {
         where: {
           isActive: true,
           sessionId: {
-            notIn: (await this.prisma.session.findMany({
-              where: { isActive: true },
-              select: { sessionId: true },
-            })).map(s => s.sessionId)
-          }
+            notIn: (
+              await this.prisma.session.findMany({
+                where: { isActive: true },
+                select: { sessionId: true },
+              })
+            ).map((s) => s.sessionId),
+          },
         },
         data: {
           isActive: false,
@@ -112,14 +115,15 @@ export class SessionCleanupCron {
       });
 
       const duration = ((Date.now() - startTime) / 1000).toFixed(2);
-      
+
       this.logger.log(
         ` Nettoyage anciennes sessions: ${result.count} sessions, ` +
-        `${orphanTokens.count} tokens orphelins désactivés en ${duration}s`
+          `${orphanTokens.count} tokens orphelins désactivés en ${duration}s`,
       );
-      
     } catch (error) {
-      this.logger.error(` Erreur nettoyage anciennes sessions: ${(error as Error).message}`);
+      this.logger.error(
+        ` Erreur nettoyage anciennes sessions: ${(error as Error).message}`,
+      );
     }
   }
 }

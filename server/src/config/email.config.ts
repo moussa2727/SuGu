@@ -172,7 +172,7 @@ export class EmailConfig implements OnApplicationBootstrap, OnModuleDestroy {
 
       this.isAvailable = true;
       this.logger.log(
-        `✅ Service EMAIL opérationnel (${this.maskEmail(this.emailUser)}) sur ${this.emailHost}:${this.emailPort}`,
+        ` Service EMAIL opérationnel (${this.maskEmail(this.emailUser)}) sur ${this.emailHost}:${this.emailPort}`,
       );
     } catch (error) {
       const msg = (error as Error).message;
@@ -180,11 +180,11 @@ export class EmailConfig implements OnApplicationBootstrap, OnModuleDestroy {
         /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g,
         (email) => this.maskEmail(email),
       );
-      this.logger.error(`❌ Échec initialisation EMAIL: ${sanitizedMsg}`);
+      this.logger.error(` Échec initialisation EMAIL: ${sanitizedMsg}`);
 
       if (msg.includes('Invalid login') || msg.includes('535')) {
         this.logger.error(
-          '⚠️ Identifiants EMAIL invalides. Solutions possibles :\n' +
+          ' Identifiants EMAIL invalides. Solutions possibles :\n' +
             '   1. Vérifiez votre email et mot de passe\n' +
             "   2. Pour Gmail, activez la validation en deux étapes et utilisez un mot de passe d'application\n" +
             '   3. Pour Outlook/Office365, utilisez le mot de passe normal\n' +
@@ -251,7 +251,7 @@ export class EmailConfig implements OnApplicationBootstrap, OnModuleDestroy {
           : 'unknown';
 
       this.logger.log(
-        `📧 Email envoyé - Destinataire: ${this.maskArrayEmails(options.to)}, Sujet: ${options.subject.substring(0, 50)}${options.subject.length > 50 ? '...' : ''}`,
+        ` Email envoyé - Destinataire: ${this.maskArrayEmails(options.to)}, Sujet: ${options.subject.substring(0, 50)}${options.subject.length > 50 ? '...' : ''}`,
       );
 
       return { success: true, messageId };
@@ -261,7 +261,7 @@ export class EmailConfig implements OnApplicationBootstrap, OnModuleDestroy {
         /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g,
         (email) => this.maskEmail(email),
       );
-      this.logger.error(`❌ Échec envoi email: ${sanitizedMsg}`);
+      this.logger.error(` Échec envoi email: ${sanitizedMsg}`);
 
       // Si erreur d'authentification, marquer comme indisponible
       if (
@@ -271,7 +271,7 @@ export class EmailConfig implements OnApplicationBootstrap, OnModuleDestroy {
       ) {
         this.isAvailable = false;
         this.logger.warn(
-          "⚠️ Problème d'authentification, service email désactivé",
+          " Problème d'authentification, service email désactivé",
         );
       }
 
@@ -307,7 +307,7 @@ export class EmailConfig implements OnApplicationBootstrap, OnModuleDestroy {
     const errors: string[] = [];
 
     this.logger.log(
-      `📧 Envoi groupé d'emails - Destinataires: ${recipients.length}, Sujet: ${subject.substring(0, 50)}${subject.length > 50 ? '...' : ''}`,
+      ` Envoi groupé d'emails - Destinataires: ${recipients.length}, Sujet: ${subject.substring(0, 50)}${subject.length > 50 ? '...' : ''}`,
     );
 
     for (const recipient of recipients) {
@@ -329,7 +329,7 @@ export class EmailConfig implements OnApplicationBootstrap, OnModuleDestroy {
     }
 
     this.logger.log(
-      `✅ Envoi groupé terminé - Succès: ${success}, Échecs: ${failed}`,
+      ` Envoi groupé terminé - Succès: ${success}, Échecs: ${failed}`,
     );
 
     return { success, failed, errors };
@@ -363,7 +363,7 @@ export class EmailConfig implements OnApplicationBootstrap, OnModuleDestroy {
       }
       if (this.transporter) {
         await this.transporter.verify();
-        return { success: true, message: '✅ Connexion EMAIL réussie' };
+        return { success: true, message: ' Connexion EMAIL réussie' };
       }
       return { success: false, message: 'Transporteur non initialisé' };
     } catch (error) {
@@ -374,7 +374,7 @@ export class EmailConfig implements OnApplicationBootstrap, OnModuleDestroy {
       );
       return {
         success: false,
-        message: `❌ Échec de connexion: ${sanitizedMsg}`,
+        message: ` Échec de connexion: ${sanitizedMsg}`,
       };
     }
   }
@@ -390,7 +390,7 @@ export class EmailConfig implements OnApplicationBootstrap, OnModuleDestroy {
 
     const result = await this.sendEmail({
       to,
-      subject: '🔧 Test de configuration EMAIL - SuGu',
+      subject: ' Test de configuration EMAIL - SuGu',
       html,
     });
 

@@ -10,6 +10,7 @@ import {
 } from '@nestjs/websockets';
 import { UseGuards } from '@nestjs/common';
 import { WsJwtGuard } from '@/common/guards/ws-jwt.guard';
+import { RolesGuard } from '@/common/guards/roles.guard';
 import { AuthService } from './auth.service';
 import { AppEventsService } from '@/common/events/app-events.service';
 import * as baseGateway from '@/common/events/base.gateway';
@@ -18,7 +19,7 @@ import * as baseGateway from '@/common/events/base.gateway';
   namespace: '/auth',
   cors: { origin: process.env.FRONTEND_URL, credentials: true },
 })
-@UseGuards(WsJwtGuard)
+@UseGuards(WsJwtGuard, RolesGuard)
 export class AuthGateway extends baseGateway.BaseGateway {
   constructor(
     private readonly authService: AuthService,

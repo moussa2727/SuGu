@@ -137,12 +137,22 @@ export class ReviewsController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('CLIENT')
   @Patch(':id')
+  @ApiHeader({
+    name: 'idempotency-key',
+    description: "Clé d'idempotence (UUID) pour éviter les doublons",
+    required: true,
+  })
   update(
     @Param('id') id: string,
     @Body() dto: UpdateReviewDto,
     @CurrentUser() user: CurrentUserPayload,
+    @IdempotencyKey() idempotencyKey: string,
   ) {
-    return this.reviewsService.update(id, dto, user);
+    return this.idempotencyService.execute(
+      `update-review:${id}:${JSON.stringify(dto)}`,
+      idempotencyKey,
+      () => this.reviewsService.update(id, dto, user),
+    );
   }
 
   // ── PATCH /reviews/:id/moderate ───────────────────────────────────────────────
@@ -158,7 +168,7 @@ export class ReviewsController {
     @IdempotencyKey() idempotencyKey: string,
   ) {
     return this.idempotencyService.execute(
-      `moderate-review:${id}`,
+      `moderate-review:${id}:${dto.isVisible}`,
       idempotencyKey,
       () => this.reviewsService.moderate(id, dto, user),
     );
@@ -169,8 +179,22 @@ export class ReviewsController {
   @UseGuards(JwtAuthGuard)
   @HttpCode(HttpStatus.NO_CONTENT)
   @Delete(':id')
-  remove(@Param('id') id: string, @CurrentUser() user: CurrentUserPayload) {
-    return this.reviewsService.remove(id, user);
+  @ApiHeader({
+    name: 'idempotency-key',
+    description:
+      "Clé d'idempotence (UUID) pour éviter les suppressions multiples",
+    required: true,
+  })
+  remove(
+    @Param('id') id: string,
+    @CurrentUser() user: CurrentUserPayload,
+    @IdempotencyKey() idempotencyKey: string,
+  ) {
+    return this.idempotencyService.execute(
+      `delete-review:${id}`,
+      idempotencyKey,
+      () => this.reviewsService.remove(id, user),
+    );
   }
 
   // ── POST /reviews/:id/like ────────────────────────────────────────────────────
@@ -178,7 +202,20 @@ export class ReviewsController {
   @UseGuards(JwtAuthGuard)
   @HttpCode(HttpStatus.OK)
   @Post(':id/like')
-  toggleLike(@Param('id') id: string, @CurrentUser() user: CurrentUserPayload) {
-    return this.reviewsService.toggleLike(id, user);
+  @ApiHeader({
+    name: 'idempotency-key',
+    description: "Clé d'idempotence (UUID) pour éviter les doublons",
+    required: true,
+  })
+  toggleLike(
+    @Param('id') id: string,
+    @CurrentUser() user: CurrentUserPayload,
+    @IdempotencyKey() idempotencyKey: string,
+  ) {
+    return this.idempotencyService.execute(
+      `like-review:${id}:${user.id}`,
+      idempotencyKey,
+      () => this.reviewsService.toggleLike(id, user),
+    );
   }
 }

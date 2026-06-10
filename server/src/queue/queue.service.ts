@@ -635,20 +635,31 @@ export class QueueService {
       failedReason: jobData.failedReason,
     };
   }
-
   async pauseQueue(queueName: string): Promise<void> {
     const queue = this.getQueue(queueName);
+
+    const isPaused = await queue.isPaused();
+    if (isPaused) {
+      this.logger.debug(`Queue ${queueName} is already paused, skipping`);
+      return;
+    }
+
     await queue.pause();
     this.logger.log(`Queue ${queueName} mise en pause`);
-    // Invalider le cache des queues
     await this.invalidateQueueCache();
   }
 
   async resumeQueue(queueName: string): Promise<void> {
     const queue = this.getQueue(queueName);
+
+    const isPaused = await queue.isPaused();
+    if (!isPaused) {
+      this.logger.debug(`Queue ${queueName} is already running, skipping`);
+      return;
+    }
+
     await queue.resume();
     this.logger.log(`Queue ${queueName} reprise`);
-    // Invalider le cache des queues
     await this.invalidateQueueCache();
   }
 
@@ -657,19 +668,25 @@ export class QueueService {
     status: 'completed' | 'failed' | 'delayed',
   ): Promise<number> {
     const queue = this.getQueue(queueName);
+
     const statusMap = {
       completed: 0,
       failed: 1,
       delayed: 2,
     };
-    const jobs = await queue.clean(0, statusMap[status]);
-    const count = Array.isArray(jobs) ? jobs.length : 0;
+
+    const jobs = await queue.getJobs([status]);
+    if (jobs.length === 0) {
+      this.logger.debug(`No ${status} jobs to clean in ${queueName}`);
+      return 0;
+    }
+
+    const cleaned = await queue.clean(0, statusMap[status]);
+    const count = Array.isArray(cleaned) ? cleaned.length : 0;
     this.logger.log(`${count} jobs ${status} nettoyés de ${queueName}`);
-    // Invalider le cache des queues
     await this.invalidateQueueCache();
     return count;
   }
-
   /**
    * Invalide tous les caches liés aux queues
    */

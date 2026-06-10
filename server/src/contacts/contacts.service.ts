@@ -1,4 +1,4 @@
-// contacts.service.ts
+// contacts.service.ts - Version corrigée
 import {
   Injectable,
   NotFoundException,
@@ -122,13 +122,12 @@ export class ContactsService {
 
       const unreadCount = await this.getUnreadCount();
 
-      // CORRECTION: utiliser toResponseDto qui inclut isResponded
-      // et ajouter triggeredBy
+      // CORRECTION: Passer l'objet Contact original, pas le DTO
       this.appEventsService.emitContacts({
         type: 'contact:created',
-        contact: this.toResponseDto(contact),
+        contact: contact, // ← Contact original de Prisma
         unreadCount: unreadCount.count,
-        triggeredBy: contact.email, // l'utilisateur qui a créé le contact
+        triggeredBy: contact.email,
       });
 
       this.logger.log('Message de contact créé');
@@ -159,6 +158,10 @@ export class ContactsService {
     }
   }
 
+  // ==========================================================================
+  // 1. respond() - Ajouter vérification idempotence
+  // ==========================================================================
+
   async respond(
     id: string,
     respondContactDto: RespondContactDto,
@@ -171,8 +174,12 @@ export class ContactsService {
       throw new NotFoundException('Message de contact non trouvé');
     }
 
+    // ✅ AJOUT IDEMPOTENCE : vérifier si déjà répondu
     if (contact.adminResponse) {
-      throw new BadRequestException('Ce message a déjà reçu une réponse');
+      this.logger.debug(
+        `Contact ${id} already has a response, returning existing`,
+      );
+      return this.toResponseDto(contact);
     }
 
     const updatedContact = await this.contactsRepository.update(id, {
@@ -188,11 +195,11 @@ export class ContactsService {
       respondContactDto.response,
     );
 
-    // CORRECTION: ajouter triggeredBy
+    // CORRECTION: Passer l'objet Contact original mis à jour
     this.appEventsService.emitContacts({
       type: 'contact:responded',
       contactId: id,
-      contact: this.toResponseDto(updatedContact),
+      contact: updatedContact, // ← Contact original de Prisma
       repliedToEmail: contact.email,
       triggeredBy: adminId,
     });
@@ -201,6 +208,10 @@ export class ContactsService {
 
     return this.toResponseDto(updatedContact);
   }
+
+  // ==========================================================================
+  // 2. markAsRead() - Ajouter vérification idempotence
+  // ==========================================================================
 
   async markAsRead(
     id: string,
@@ -214,30 +225,18 @@ export class ContactsService {
       throw new NotFoundException('Message de contact non trouvé');
     }
 
-    if ((contact as { deletedAt?: Date | null }).deletedAt) {
-      const updatedContact = await this.contactsRepository.update(id, {
-        isRead,
-      });
-
-      const unreadCount = await this.getUnreadCount();
-
-      // CORRECTION: ajouter triggeredBy
-      this.appEventsService.emitContacts({
-        type: 'contact:read',
-        contactId: id,
-        unreadCount: unreadCount.count,
-        triggeredBy: adminId,
-      });
-
-      this.logger.log(`Message marqué comme ${isRead ? 'lu' : 'non lu'}`);
-      return this.toResponseDto(updatedContact);
+    // ✅ AJOUT IDEMPOTENCE : vérifier si déjà dans l'état demandé
+    if (contact.isRead === isRead) {
+      this.logger.debug(
+        `Contact ${id} already has isRead=${isRead}, returning existing`,
+      );
+      return this.toResponseDto(contact);
     }
 
     const updatedContact = await this.contactsRepository.update(id, { isRead });
 
     const unreadCount = await this.getUnreadCount();
 
-    // CORRECTION: ajouter triggeredBy
     this.appEventsService.emitContacts({
       type: 'contact:read',
       contactId: id,
@@ -250,10 +249,20 @@ export class ContactsService {
     return this.toResponseDto(updatedContact);
   }
 
+  // ==========================================================================
+  // 3. markAllAsRead() - Ajouter vérification idempotence
+  // ==========================================================================
+
   async markAllAsRead(adminId: string): Promise<{ count: number }> {
+    // ✅ AJOUT IDEMPOTENCE : vérifier si aucun message non lu
+    const unreadBefore = await this.contactsRepository.findUnread();
+    if (unreadBefore.length === 0) {
+      this.logger.debug('No unread messages to mark, returning early');
+      return { count: 0 };
+    }
+
     const count = await this.contactsRepository.markAllAsRead();
 
-    // CORRECTION: ajouter triggeredBy
     this.appEventsService.emitContacts({
       type: 'contacts:all_read',
       count: count,
@@ -264,11 +273,22 @@ export class ContactsService {
     return { count };
   }
 
+  // ==========================================================================
+  // 4. remove() - Ajouter vérification idempotence
+  // ==========================================================================
+
   async remove(id: string, adminId: string, permanent = false): Promise<void> {
     const contact = await this.contactsRepository.findById(id, true);
 
     if (!contact) {
-      throw new NotFoundException('Message de contact non trouvé');
+      this.logger.debug(`Contact ${id} already deleted, returning early`);
+      return;
+    }
+
+    // ✅ AJOUT IDEMPOTENCE : vérifier si déjà soft-deleted pour hard delete
+    if (permanent && contact.deletedAt) {
+      this.logger.debug(`Contact ${id} already permanently deleted`);
+      return;
     }
 
     if (permanent) {
@@ -279,7 +299,6 @@ export class ContactsService {
 
     const unreadCount = await this.getUnreadCount();
 
-    // CORRECTION: ajouter triggeredBy
     this.appEventsService.emitContacts({
       type: 'contact:deleted',
       contactId: id,
@@ -419,7 +438,6 @@ export class ContactsService {
       thisMonth,
     };
 
-    // CORRECTION: ajouter triggeredBy
     this.appEventsService.emitContacts({
       type: 'contacts:statistics_updated',
       statistics: statistics,
@@ -434,10 +452,8 @@ export class ContactsService {
     return { count: unreadContacts.length };
   }
 
-  // CORRECTION: ajouter isResponded au DTO de réponse
-  private toResponseDto(
-    contact: Contact,
-  ): ContactResponseDto & { isResponded: boolean } {
+  // Méthode de transformation DTO (uniquement pour les réponses API)
+  private toResponseDto(contact: Contact): ContactResponseDto {
     return {
       id: contact.id,
       firstName: contact.firstName || '',
@@ -456,7 +472,6 @@ export class ContactsService {
       updatedAt:
         (contact as { updatedAt?: Date }).updatedAt ?? contact.createdAt,
       userId: null,
-      isResponded: !!contact.adminResponse, // CORRECTION: ajouter isResponded calculé
     };
   }
 }

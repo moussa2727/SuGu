@@ -33,6 +33,7 @@ import { JwtWsStrategy } from './strategies/jwt-ws.strategy';
 
 // Guards
 import { JwtAuthGuard, RolesGuard } from '@/common/guards';
+import { IdempotencyService } from '@/common/services/idempotency.service';
 
 @Module({
   imports: [
@@ -67,6 +68,7 @@ import { JwtAuthGuard, RolesGuard } from '@/common/guards';
     // Guards
     JwtAuthGuard,
     RolesGuard,
+    IdempotencyService,
   ],
   exports: [AuthService, PassportModule, JwtAuthGuard, RolesGuard],
 })

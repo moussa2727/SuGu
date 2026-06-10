@@ -1,5 +1,6 @@
+// favorite.dto.ts - Version avec cookies
 // ============================================================================
-// FAVORITES DTOs
+// FAVORITES DTOs - Version Cookie
 // ============================================================================
 
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
@@ -9,6 +10,8 @@ import {
   IsOptional,
   IsArray,
   IsNumber,
+  IsBoolean,
+  IsDateString,
 } from 'class-validator';
 import { Type } from 'class-transformer';
 
@@ -108,8 +111,7 @@ export class FavoritesListResponseDto {
 
 export class SyncFavoritesResultDto {
   @ApiProperty({ description: 'Nombre de favoris fusionnés' })
-  @IsNumber() // Optionnel : si tu utilises class-validator
-  merged!: number; // <--- C'est cette ligne qui manque
+  merged!: number;
 
   @ApiProperty()
   added!: number;
@@ -122,6 +124,48 @@ export class SyncFavoritesResultDto {
 }
 
 export class FavoriteCountDto {
+  @ApiProperty()
+  count!: number;
+}
+
+// ==================== WEBHOOK / REALTIME EVENTS ====================
+
+export class FavoriteRealtimeEventDto {
+  @ApiProperty()
+  type!: 'added' | 'removed' | 'synced' | 'merged';
+
+  @ApiProperty()
+  userId?: string;
+
+  @ApiProperty()
+  sessionId?: string;
+
+  @ApiProperty()
+  productId?: string;
+
+  @ApiProperty()
+  product?: FavoriteProductDto;
+
+  @ApiProperty()
+  count?: number;
+
+  @ApiProperty()
+  timestamp!: Date;
+
+  @ApiPropertyOptional()
+  oldCount?: number;
+
+  @ApiPropertyOptional()
+  newCount?: number;
+}
+
+export class FavoriteStatusChangeDto {
+  @ApiProperty()
+  productId!: string;
+
+  @ApiProperty()
+  isFavorite!: boolean;
+
   @ApiProperty()
   count!: number;
 }

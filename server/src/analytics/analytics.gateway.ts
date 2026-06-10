@@ -1,14 +1,4 @@
-// ============================================================================
-// ANALYTICS GATEWAY — étend BaseGateway
-// ============================================================================
-//
-// Suppression de JwtService : BaseGateway gère handleConnection, joinUserRooms
-// et l'authentification via WsJwtGuard — plus besoin de décoder le token ici.
-//
-// Les méthodes emitDashboardUpdate / emitCommissionUpdate / emitStockAlert
-// restent publiques pour être appelées depuis AnalyticsService si besoin.
-//
-// ============================================================================
+// analytics.gateway.ts - Version complète corrigée
 
 import {
   WebSocketGateway,
@@ -23,7 +13,10 @@ import { RolesGuard } from '@/common/guards/roles.guard';
 import { Roles } from '@/common/decorators/roles.decorator';
 import { UserRole } from '@prisma/client';
 import { FixedInterval } from './analytics.period.helper';
-import { AppEventsService } from '@/common/events/app-events.service';
+import {
+  AppEventsService,
+  AnalyticsRealtimeEvent,
+} from '@/common/events/app-events.service';
 import { BaseGateway } from '@/common/events/base.gateway';
 import type { AuthenticatedSocket } from '@/common/events/base.gateway';
 
@@ -47,40 +40,86 @@ export class AnalyticsGateway extends BaseGateway {
     super({ namespace: '/analytics', verboseLogging: false }, appEvents);
   }
 
-  // ── Méthodes d'émission temps réel ────────────────────────────────────────
-  // Appelées depuis AnalyticsService (ou OrdersService) pour pousser des
-  // mises à jour de dashboard sans attendre une requête WS du client.
+  // ── AppEvents handler ──────────────────────────────────────────────────────
 
-  emitDashboardUpdate(managerId: string | null, data: Partial<unknown>): void {
-    if (managerId) {
-      this.emitToManager(managerId, 'dashboard:updated', { data, managerId });
-    } else {
-      this.emitToAdmins('dashboard:updated', { data });
+  protected override onAnalyticsEvent(event: AnalyticsRealtimeEvent): void {
+    switch (event.type) {
+      case 'dashboard:updated':
+        if (event.managerId) {
+          this.emitToManager(event.managerId, 'dashboard:updated', {
+            data: event.data,
+            managerId: event.managerId,
+            timestamp: event.timestamp,
+          });
+        } else {
+          this.emitToAdmins('dashboard:updated', {
+            data: event.data,
+            timestamp: event.timestamp,
+          });
+        }
+        this.logger.log(
+          `dashboard:updated → ${event.managerId ? `manager:${event.managerId}` : 'admins'}`,
+        );
+        break;
+
+      case 'commission:updated':
+        this.emitToManager(event.managerId, 'commission:updated', {
+          data: event.data,
+          managerId: event.managerId,
+          timestamp: event.timestamp,
+        });
+        this.emitToAdmins('commission:updated', {
+          data: event.data,
+          managerId: event.managerId,
+          timestamp: event.timestamp,
+        });
+        this.logger.log(`commission:updated → manager:${event.managerId}`);
+        break;
+
+      case 'stock:alert_triggered':
+        this.emitToManager(event.managerId, 'stock:alert', {
+          data: event.data,
+          managerId: event.managerId,
+          timestamp: event.timestamp,
+        });
+        this.emitToAdmins('stock:alert', {
+          data: event.data,
+          managerId: event.managerId,
+          timestamp: event.timestamp,
+        });
+        this.logger.log(`stock:alert → manager:${event.managerId}`);
+        break;
     }
-    this.logger.log(
-      `dashboard:updated → ${managerId ? `manager:${managerId}` : 'admins'}`,
-    );
   }
 
-  emitCommissionUpdate(managerId: string, commissionData: unknown): void {
-    this.emitToManager(managerId, 'commission:updated', {
-      data: commissionData,
-      managerId,
+  // ── Méthodes d'émission temps réel ────────────────────────────────────────
+
+  emitDashboardUpdate(
+    managerId: string | null,
+    data: Partial<unknown>,
+    triggeredBy: string,
+  ): void {
+    this.appEvents.emitAnalytics({
+      type: 'dashboard:updated',
+      data,
+      managerId: managerId ?? null,
+      triggeredBy,
+      timestamp: new Date(),
     });
-    this.emitToAdmins('commission:updated', {
-      data: commissionData,
-      managerId,
-    });
-    this.logger.log(`commission:updated → manager:${managerId}`);
   }
 
-  emitStockAlert(managerId: string, alertData: unknown): void {
-    this.emitToManager(managerId, 'stock:alert', {
-      data: alertData,
+  emitCommissionUpdate(
+    managerId: string,
+    commissionData: unknown,
+    triggeredBy: string,
+  ): void {
+    this.appEvents.emitAnalytics({
+      type: 'commission:updated',
+      data: commissionData,
       managerId,
+      triggeredBy,
+      timestamp: new Date(),
     });
-    this.emitToAdmins('stock:alert', { data: alertData, managerId });
-    this.logger.log(`stock:alert → manager:${managerId}`);
   }
 
   // ── Message handlers ───────────────────────────────────────────────────────
@@ -151,21 +190,13 @@ export class AnalyticsGateway extends BaseGateway {
     @MessageBody() data: { managerId?: string; period?: string },
     @ConnectedSocket() client: AuthenticatedSocket,
   ) {
-    try {
-      const user = this.getRequiredUser(client);
-      const managerId =
-        user.role === UserRole.MANAGER ? user.managerProfileId : data.managerId;
+    const user = this.getRequiredUser(client);
+    const managerId =
+      user.role === UserRole.MANAGER ? user.managerProfileId : data.managerId;
 
-      if (!managerId) throw new Error('Manager ID requis');
+    if (!managerId) throw new Error('Manager ID requis');
 
-      const commissions = await this.analyticsService.getAllCommissions(
-        managerId,
-        user as any,
-      );
-      return { success: true, data: commissions };
-    } catch (error) {
-      return { success: false, error: (error as Error).message };
-    }
+    return this.analyticsService.getAllCommissions(managerId, user as any);
   }
 
   @SubscribeMessage('getCommissions')
@@ -174,14 +205,9 @@ export class AnalyticsGateway extends BaseGateway {
     @MessageBody() payload: { managerId?: string; status?: string },
     @ConnectedSocket() client: AuthenticatedSocket,
   ) {
-    const user = this.getRequiredUser(client);
-
-    if (user.role === UserRole.MANAGER) {
-      return this.analyticsService.getAllCommissions(user.id, user as any);
-    }
-    return this.analyticsService.getAllCommissions(
-      payload?.managerId,
-      user as any,
+    return this.handleGetManagerCommissions(
+      { managerId: payload?.managerId, period: payload?.status },
+      client,
     );
   }
 

@@ -9,6 +9,8 @@ import {
   Headers,
   UseGuards,
   BadRequestException,
+  HttpCode,
+  HttpStatus,
 } from '@nestjs/common';
 import {
   ApiTags,
@@ -36,16 +38,11 @@ export class CartController {
   // ==========================================================================
   // SECTION 1: ROUTES PUBLIQUES (PANIER ANONYME)
   // ==========================================================================
-  // Ces routes sont accessibles sans authentification JWT.
-  // Nécessitent un header x-session-id pour identifier le panier de session.
-  // ==========================================================================
 
   @Public()
   @Get('anonymous')
   @ApiOperation({
     summary: 'Récupérer le panier anonyme par sessionId',
-    description:
-      'Accessible sans authentification. Utilise x-session-id pour identifier le panier de session.',
   })
   @ApiHeader({
     name: 'x-session-id',
@@ -54,13 +51,10 @@ export class CartController {
   })
   @ApiResponse({
     status: 200,
-    description: 'Panier anonyme récupéré avec succès',
+    description: 'Panier anonyme récupéré',
     type: CartResponseDto,
   })
-  @ApiResponse({
-    status: 400,
-    description: 'Session ID manquant',
-  })
+  @ApiResponse({ status: 400, description: 'Session ID manquant' })
   async getAnonymousCart(
     @Headers('x-session-id') sessionId: string,
   ): Promise<CartResponseDto> {
@@ -72,11 +66,7 @@ export class CartController {
 
   @Public()
   @Post('anonymous/add')
-  @ApiOperation({
-    summary: 'Ajouter un produit au panier anonyme',
-    description:
-      'Accessible sans authentification. Utilise x-session-id pour identifier le panier de session.',
-  })
+  @ApiOperation({ summary: 'Ajouter un produit au panier anonyme' })
   @ApiHeader({
     name: 'x-session-id',
     description: 'Identifiant unique de session (UUID généré côté client)',
@@ -89,15 +79,9 @@ export class CartController {
   })
   @ApiResponse({
     status: 200,
-    description: 'Produit ajouté au panier anonyme',
+    description: 'Produit ajouté',
     type: CartResponseDto,
   })
-  @ApiResponse({
-    status: 400,
-    description:
-      'Stock insuffisant, produit non disponible, ou sessionId manquant',
-  })
-  @ApiResponse({ status: 404, description: 'Produit non trouvé' })
   async addToAnonymousCart(
     @Headers('x-session-id') sessionId: string,
     @Body() dto: AddToCartDto,
@@ -107,7 +91,7 @@ export class CartController {
       throw new BadRequestException('x-session-id header requis');
     }
     return this.idempotencyService.execute(
-      'add-to-anonymous-cart',
+      `add-to-anonymous-cart:${sessionId}:${dto.productId}:${dto.quantity}`,
       idempotencyKey,
       () => this.cartService.addToAnonymousCart(sessionId, dto),
     );
@@ -123,32 +107,43 @@ export class CartController {
     description: 'Identifiant unique de session',
     required: true,
   })
+  @ApiHeader({
+    name: 'idempotency-key',
+    description: "Clé d'idempotence (UUID) pour éviter les doublons",
+    required: true,
+  })
   @ApiResponse({
     status: 200,
     description: 'Quantité mise à jour',
     type: CartResponseDto,
   })
-  @ApiResponse({ status: 400, description: 'Stock insuffisant' })
-  @ApiResponse({ status: 404, description: 'Article non trouvé' })
   async updateAnonymousCartItem(
     @Param('id') itemId: string,
     @Headers('x-session-id') sessionId: string,
     @Body() dto: UpdateCartItemDto,
+    @IdempotencyKey() idempotencyKey: string,
   ): Promise<CartResponseDto> {
     if (!sessionId) {
       throw new BadRequestException('x-session-id header requis');
     }
-    return this.cartService.updateAnonymousCartItem(sessionId, itemId, dto);
+    return this.idempotencyService.execute(
+      `update-anonymous-cart-item:${sessionId}:${itemId}:${dto.quantity}`,
+      idempotencyKey,
+      () => this.cartService.updateAnonymousCartItem(sessionId, itemId, dto),
+    );
   }
 
   @Public()
   @Delete('anonymous/item/:id')
-  @ApiOperation({
-    summary: 'Supprimer un article du panier anonyme',
-  })
+  @ApiOperation({ summary: 'Supprimer un article du panier anonyme' })
   @ApiHeader({
     name: 'x-session-id',
     description: 'Identifiant unique de session',
+    required: true,
+  })
+  @ApiHeader({
+    name: 'idempotency-key',
+    description: "Clé d'idempotence (UUID) pour éviter les doublons",
     required: true,
   })
   @ApiResponse({
@@ -156,25 +151,32 @@ export class CartController {
     description: 'Article supprimé',
     type: CartResponseDto,
   })
-  @ApiResponse({ status: 404, description: 'Article non trouvé' })
   async removeFromAnonymousCart(
     @Param('id') itemId: string,
     @Headers('x-session-id') sessionId: string,
+    @IdempotencyKey() idempotencyKey: string,
   ): Promise<CartResponseDto> {
     if (!sessionId) {
       throw new BadRequestException('x-session-id header requis');
     }
-    return this.cartService.removeFromAnonymousCart(sessionId, itemId);
+    return this.idempotencyService.execute(
+      `remove-anonymous-cart-item:${sessionId}:${itemId}`,
+      idempotencyKey,
+      () => this.cartService.removeFromAnonymousCart(sessionId, itemId),
+    );
   }
 
   @Public()
   @Delete('anonymous/clear')
-  @ApiOperation({
-    summary: 'Vider le panier anonyme',
-  })
+  @ApiOperation({ summary: 'Vider le panier anonyme' })
   @ApiHeader({
     name: 'x-session-id',
     description: 'Identifiant unique de session',
+    required: true,
+  })
+  @ApiHeader({
+    name: 'idempotency-key',
+    description: "Clé d'idempotence (UUID) pour éviter les doublons",
     required: true,
   })
   @ApiResponse({
@@ -184,18 +186,20 @@ export class CartController {
   })
   async clearAnonymousCart(
     @Headers('x-session-id') sessionId: string,
+    @IdempotencyKey() idempotencyKey: string,
   ): Promise<CartResponseDto> {
     if (!sessionId) {
       throw new BadRequestException('x-session-id header requis');
     }
-    return this.cartService.clearAnonymousCart(sessionId);
+    return this.idempotencyService.execute(
+      `clear-anonymous-cart:${sessionId}`,
+      idempotencyKey,
+      () => this.cartService.clearAnonymousCart(sessionId),
+    );
   }
 
   // ==========================================================================
   // SECTION 2: ROUTES AUTHENTIFIÉES (CLIENT)
-  // ==========================================================================
-  // Ces routes nécessitent une authentification JWT valide.
-  // L'utilisateur est identifié via son token (CurrentUser).
   // ==========================================================================
 
   @Get()
@@ -204,7 +208,7 @@ export class CartController {
   @ApiOperation({ summary: "Récupérer le panier de l'utilisateur authentifié" })
   @ApiResponse({
     status: 200,
-    description: 'Panier récupéré avec succès',
+    description: 'Panier récupéré',
     type: CartResponseDto,
   })
   async getCart(@CurrentUser() user: { id: string }): Promise<CartResponseDto> {
@@ -222,63 +226,82 @@ export class CartController {
   @ApiOperation({ summary: 'Ajouter un produit au panier authentifié' })
   @ApiResponse({
     status: 200,
-    description: 'Produit ajouté au panier',
+    description: 'Produit ajouté',
     type: CartResponseDto,
   })
-  @ApiResponse({
-    status: 400,
-    description: 'Stock insuffisant ou produit non disponible',
-  })
-  @ApiResponse({ status: 404, description: 'Produit non trouvé' })
   async addToCart(
     @Body() dto: AddToCartDto,
     @CurrentUser() user: { id: string },
     @IdempotencyKey() idempotencyKey: string,
   ): Promise<CartResponseDto> {
-    return this.idempotencyService.execute('add-to-cart', idempotencyKey, () =>
-      this.cartService.addToCart(user.id, dto),
+    return this.idempotencyService.execute(
+      `add-to-cart:${user.id}:${dto.productId}:${dto.quantity}`,
+      idempotencyKey,
+      () => this.cartService.addToCart(user.id, dto),
     );
   }
 
   @Patch('item/:id')
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()
+  @ApiHeader({
+    name: 'idempotency-key',
+    description: "Clé d'idempotence (UUID) pour éviter les doublons",
+    required: true,
+  })
   @ApiOperation({ summary: "Mettre à jour la quantité d'un article" })
   @ApiResponse({
     status: 200,
     description: 'Quantité mise à jour',
     type: CartResponseDto,
   })
-  @ApiResponse({ status: 400, description: 'Stock insuffisant' })
-  @ApiResponse({ status: 404, description: 'Article non trouvé' })
   async updateCartItem(
     @Param('id') itemId: string,
     @Body() dto: UpdateCartItemDto,
     @CurrentUser() user: { id: string },
+    @IdempotencyKey() idempotencyKey: string,
   ): Promise<CartResponseDto> {
-    return this.cartService.updateCartItem(user.id, itemId, dto);
+    return this.idempotencyService.execute(
+      `update-cart-item:${user.id}:${itemId}:${dto.quantity}`,
+      idempotencyKey,
+      () => this.cartService.updateCartItem(user.id, itemId, dto),
+    );
   }
 
   @Delete('item/:id')
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()
+  @ApiHeader({
+    name: 'idempotency-key',
+    description: "Clé d'idempotence (UUID) pour éviter les doublons",
+    required: true,
+  })
   @ApiOperation({ summary: 'Supprimer un article du panier' })
   @ApiResponse({
     status: 200,
     description: 'Article supprimé',
     type: CartResponseDto,
   })
-  @ApiResponse({ status: 404, description: 'Article non trouvé' })
   async removeFromCart(
     @Param('id') itemId: string,
     @CurrentUser() user: { id: string },
+    @IdempotencyKey() idempotencyKey: string,
   ): Promise<CartResponseDto> {
-    return this.cartService.removeFromCart(user.id, itemId);
+    return this.idempotencyService.execute(
+      `remove-cart-item:${user.id}:${itemId}`,
+      idempotencyKey,
+      () => this.cartService.removeFromCart(user.id, itemId),
+    );
   }
 
   @Delete('clear')
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()
+  @ApiHeader({
+    name: 'idempotency-key',
+    description: "Clé d'idempotence (UUID) pour éviter les doublons",
+    required: true,
+  })
   @ApiOperation({ summary: 'Vider le panier' })
   @ApiResponse({
     status: 200,
@@ -287,8 +310,13 @@ export class CartController {
   })
   async clearCart(
     @CurrentUser() user: { id: string },
+    @IdempotencyKey() idempotencyKey: string,
   ): Promise<CartResponseDto> {
-    return this.cartService.clearCart(user.id);
+    return this.idempotencyService.execute(
+      `clear-cart:${user.id}`,
+      idempotencyKey,
+      () => this.cartService.clearCart(user.id),
+    );
   }
 
   @Post('checkout')
@@ -301,22 +329,20 @@ export class CartController {
     required: true,
   })
   @ApiOperation({ summary: 'Convertir le panier en commande' })
-  @ApiResponse({ status: 201, description: 'Commande créée avec succès' })
-  @ApiResponse({ status: 400, description: 'Panier vide ou stock insuffisant' })
+  @ApiResponse({ status: 201, description: 'Commande créée' })
   async convertToOrder(
     @CurrentUser() user: { id: string },
     @IdempotencyKey() idempotencyKey: string,
   ): Promise<{ orderId: string; orderNumber: string }> {
-    return this.idempotencyService.execute('checkout', idempotencyKey, () =>
-      this.cartService.convertToOrder(user.id),
+    return this.idempotencyService.execute(
+      `checkout:${user.id}`,
+      idempotencyKey,
+      () => this.cartService.convertToOrder(user.id),
     );
   }
 
   // ==========================================================================
   // SECTION 3: ROUTE DE FUSION (POST-LOGIN)
-  // ==========================================================================
-  // Cette route est appelée automatiquement après une connexion réussie
-  // pour fusionner le panier anonyme (sessionId) avec le panier authentifié.
   // ==========================================================================
 
   @Post('merge')
@@ -333,15 +359,9 @@ export class CartController {
     required: true,
   })
   @ApiOperation({
-    summary:
-      'Fusionner le panier anonyme avec le panier authentifié (post-login)',
-    description:
-      'Appelé automatiquement après connexion. Fusionne le panier de session avec le panier utilisateur.',
+    summary: 'Fusionner le panier anonyme avec le panier authentifié',
   })
-  @ApiResponse({
-    status: 200,
-    description: 'Fusion réussie',
-  })
+  @ApiResponse({ status: 200, description: 'Fusion réussie' })
   async mergeCarts(
     @Headers('x-session-id') sessionId: string,
     @CurrentUser() user: { id: string },
@@ -352,8 +372,10 @@ export class CartController {
         'x-session-id header requis pour la fusion',
       );
     }
-    return this.idempotencyService.execute('merge-carts', idempotencyKey, () =>
-      this.cartService.mergeCarts(sessionId, user.id),
+    return this.idempotencyService.execute(
+      `merge-carts:${user.id}:${sessionId}`,
+      idempotencyKey,
+      () => this.cartService.mergeCarts(sessionId, user.id),
     );
   }
 
@@ -364,19 +386,27 @@ export class CartController {
   @Post('revalidate')
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()
+  @ApiHeader({
+    name: 'idempotency-key',
+    description: "Clé d'idempotence (UUID) pour éviter les doublons",
+    required: true,
+  })
   @ApiOperation({
     summary: 'Revalider tous les articles du panier avant checkout',
-    description:
-      'Met à jour les flags isUnavailable, priceChanged, stockChanged pour chaque article.',
   })
   @ApiResponse({
     status: 200,
-    description: 'Articles revalidés avec succès',
+    description: 'Articles revalidés',
     type: CartResponseDto,
   })
   async revalidateCart(
     @CurrentUser() user: { id: string },
+    @IdempotencyKey() idempotencyKey: string,
   ): Promise<CartResponseDto> {
-    return this.cartService.revalidateCartItems(user.id);
+    return this.idempotencyService.execute(
+      `revalidate-cart:${user.id}`,
+      idempotencyKey,
+      () => this.cartService.revalidateCartItems(user.id),
+    );
   }
 }

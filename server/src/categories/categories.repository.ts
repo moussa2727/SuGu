@@ -225,7 +225,7 @@ export class CategoriesRepository {
   async reorderCategories(
     orders: { id: string; sortOrder: number }[],
   ): Promise<void> {
-    await this.prisma.$transaction(
+    await Promise.all(
       orders.map((order) =>
         this.prisma.category.update({
           where: { id: order.id },

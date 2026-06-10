@@ -12,40 +12,23 @@ import {
 import { UseGuards } from '@nestjs/common';
 import { CategoriesService } from './categories.service';
 import { CreateCategoryDto, UpdateCategoryDto } from './dto';
-import { UserRole } from '@prisma/client';
+import { Category, UserRole } from '@prisma/client';
 import {
   AppEventsService,
   CategoriesRealtimeEvent,
 } from '@/common/events/app-events.service';
+
 import * as baseGateway from '@/common/events/base.gateway';
 import { WsJwtGuard } from '@/common/guards/ws-jwt.guard';
 import { RolesGuard } from '@/common/guards/roles.guard';
 import { Roles } from '@/common/decorators/roles.decorator';
-
-// Définir un type de retour simple pour éviter les problèmes d'export
-interface CategoryResponse {
-  id: string;
-  name: string;
-  slug: string;
-  description: string | null;
-  photoUrl: string | null;
-  parentId: string | null;
-  sortOrder: number;
-  isActive: boolean;
-  createdAt: Date;
-  updatedAt: Date;
-  parent?: CategoryResponse | null;
-  children?: CategoryResponse[];
-  managerCount?: number;
-  productCount?: number;
-}
 
 @WebSocketGateway({
   namespace: '/categories',
   cors: { origin: process.env.FRONTEND_URL, credentials: true },
   transports: ['websocket', 'polling'],
 })
-@UseGuards(WsJwtGuard)
+@UseGuards(WsJwtGuard, RolesGuard)
 export class CategoriesGateway extends baseGateway.BaseGateway {
   constructor(
     private readonly categoriesService: CategoriesService,
@@ -190,7 +173,7 @@ export class CategoriesGateway extends baseGateway.BaseGateway {
   @SubscribeMessage('getCategories')
   async handleGetCategories(
     @ConnectedSocket() client: baseGateway.AuthenticatedSocket,
-  ): Promise<CategoryResponse[]> {
+  ): Promise<Category[]> {
     const user = this.getUserFromSocket(client);
     const isPrivileged =
       user && (user.role === UserRole.ADMIN || user.role === UserRole.MANAGER);
@@ -204,13 +187,13 @@ export class CategoriesGateway extends baseGateway.BaseGateway {
       timestamp: new Date().toISOString(),
     });
 
-    return categories as CategoryResponse[];
+    return categories;
   }
 
   @SubscribeMessage('getTree')
   async handleGetTree(
     @ConnectedSocket() client: baseGateway.AuthenticatedSocket,
-  ): Promise<CategoryResponse[]> {
+  ): Promise<Category[]> {
     const user = this.getUserFromSocket(client);
     const isPrivileged =
       user && (user.role === UserRole.ADMIN || user.role === UserRole.MANAGER);
@@ -224,7 +207,7 @@ export class CategoriesGateway extends baseGateway.BaseGateway {
       timestamp: new Date().toISOString(),
     });
 
-    return tree as CategoryResponse[];
+    return tree;
   }
 
   @SubscribeMessage('createCategory')
@@ -235,7 +218,7 @@ export class CategoriesGateway extends baseGateway.BaseGateway {
     @ConnectedSocket() client: baseGateway.AuthenticatedSocket,
   ): Promise<{
     success: boolean;
-    category?: CategoryResponse;
+    category?: Category;
     error?: string;
   }> {
     try {
@@ -248,7 +231,7 @@ export class CategoriesGateway extends baseGateway.BaseGateway {
         );
       }
 
-      return { success: true, category: category as CategoryResponse };
+      return { success: true, category: category };
     } catch (error) {
       const errorMessage =
         error instanceof Error ? error.message : String(error);
@@ -265,7 +248,7 @@ export class CategoriesGateway extends baseGateway.BaseGateway {
     @ConnectedSocket() client: baseGateway.AuthenticatedSocket,
   ): Promise<{
     success: boolean;
-    category?: CategoryResponse;
+    category?: Category;
     error?: string;
   }> {
     try {
@@ -281,7 +264,7 @@ export class CategoriesGateway extends baseGateway.BaseGateway {
         );
       }
 
-      return { success: true, category: category as CategoryResponse };
+      return { success: true, category: category };
     } catch (error) {
       const errorMessage =
         error instanceof Error ? error.message : String(error);

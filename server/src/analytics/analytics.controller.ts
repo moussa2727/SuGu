@@ -1,4 +1,5 @@
-// analytics.controller.ts
+// analytics.controller.ts - Version corrigée
+
 import {
   Controller,
   Get,
@@ -102,7 +103,6 @@ export class AnalyticsController {
   }
 
   // ==================== MANAGER DASHBOARD (MANAGER + ADMIN) ====================
-  // analytics.controller.ts - getManagerDashboard (version corrigée)
 
   @Get('manager/dashboard/:managerId')
   @Roles(UserRole.MANAGER, UserRole.ADMIN)
@@ -183,8 +183,7 @@ export class AnalyticsController {
   }
 
   // ==================== MANAGER COMMISSIONS (MANAGER + ADMIN) ====================
-
-  // analytics.controller.ts
+  // CORRECTION: Utiliser getAllCommissions au lieu de getManagerCommissions
 
   @Get('manager/commissions/:managerId')
   @Roles(UserRole.MANAGER, UserRole.ADMIN)
@@ -211,10 +210,10 @@ export class AnalyticsController {
       targetManagerId = user.managerProfileId;
     }
 
-    return this.analyticsService.getManagerCommissions(
-      targetManagerId,
-      period || 'month',
-    );
+    // CORRECTION: Appeler getAllCommissions avec le managerId et l'utilisateur
+    // Le paramètre period n'est pas utilisé dans getAllCommissions actuellement,
+    // mais on peut l'ignorer ou l'ajouter à la méthode si nécessaire
+    return this.analyticsService.getAllCommissions(targetManagerId, user);
   }
 
   // ==================== ALL COMMISSIONS (ADMIN ONLY) ====================

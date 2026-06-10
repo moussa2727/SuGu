@@ -63,8 +63,10 @@ export interface ProductFilterParams {
   managerId?: string;
   isActive?: boolean;
   lowStock?: boolean;
+  isOutOfStock?: boolean;
   minPrice?: number;
   maxPrice?: number;
+  minRating?: number;
   sortBy?: string;
   order?: 'asc' | 'desc';
 }
@@ -137,8 +139,10 @@ export class ProductsRepository {
       managerId,
       isActive,
       lowStock,
+      isOutOfStock,
       minPrice,
       maxPrice,
+      minRating,
       sortBy = 'createdAt',
       order = 'desc',
     } = params;
@@ -166,6 +170,8 @@ export class ProductsRepository {
     if (categoryId) where.categoryId = categoryId;
     if (isActive !== undefined) where.isActive = isActive;
     if (lowStock) where.stockQuantity = { lte: 5 };
+    if (isOutOfStock !== undefined) where.isOutOfStock = isOutOfStock;
+    if (minRating !== undefined) where.averageRating = { gte: minRating };
     if (minPrice !== undefined || maxPrice !== undefined) {
       where.price = {};
       if (minPrice !== undefined) where.price.gte = minPrice;

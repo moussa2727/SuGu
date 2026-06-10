@@ -204,22 +204,24 @@ export class UsersController {
   // ==========================================================================
 
   // In users.controller.ts
-@Post('admin/users')
-@Roles(UserRole.ADMIN)
-@ApiOperation({ summary: 'Créer un utilisateur (ADMIN)' })
-@ApiResponse({ status: 201, type: UserResponseDto })
-@ApiResponse({ status: 409, description: 'Email ou téléphone déjà utilisé' })
-async createUser(@Body() createUserDto: CreateUserDto): Promise<UserResponseDto> {
-  try {
-    return await this.usersService.createUser(createUserDto);
-  } catch (error) {
-    if (error instanceof ConflictException) {
-      throw error; // Already has proper 409 status
+  @Post('admin/users')
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({ summary: 'Créer un utilisateur (ADMIN)' })
+  @ApiResponse({ status: 201, type: UserResponseDto })
+  @ApiResponse({ status: 409, description: 'Email ou téléphone déjà utilisé' })
+  async createUser(
+    @Body() createUserDto: CreateUserDto,
+  ): Promise<UserResponseDto> {
+    try {
+      return await this.usersService.createUser(createUserDto);
+    } catch (error) {
+      if (error instanceof ConflictException) {
+        throw error; // Already has proper 409 status
+      }
+      console.log(`Failed to create user: ${error}`);
+      throw new InternalServerErrorException('Erreur lors de la création');
     }
-    console.log(`Failed to create user: ${error}`);
-    throw new InternalServerErrorException('Erreur lors de la création');
   }
-}
 
   @Get('admin/users')
   @Roles(UserRole.ADMIN)
@@ -270,9 +272,7 @@ async createUser(@Body() createUserDto: CreateUserDto): Promise<UserResponseDto>
   @Roles(UserRole.ADMIN)
   @ApiOperation({ summary: 'Récupérer un utilisateur par ID (ADMIN)' })
   @ApiResponse({ status: 200, type: UserResponseDto })
-  async findUserById(
-    @Param('id') id: string,
-  ): Promise<UserResponseDto> {
+  async findUserById(@Param('id') id: string): Promise<UserResponseDto> {
     const user = await this.usersService.findById(id);
     if (!user) {
       throw new NotFoundException(`Utilisateur avec l'ID ${id} non trouvé`);

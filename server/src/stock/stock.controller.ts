@@ -18,6 +18,7 @@ import {
   ApiTags,
   ApiOperation,
   ApiBearerAuth,
+  ApiHeader,
 } from '@nestjs/swagger';
 import { StockService } from './stock.service';
 import {
@@ -31,6 +32,8 @@ import { JwtAuthGuard } from '@/common/guards/jwt-auth.guard';
 import { RolesGuard } from '@/common/guards/roles.guard';
 import { Roles } from '@/common/decorators/roles.decorator';
 import { UserRole } from '@prisma/client';
+import { IdempotencyKey } from '@/common/decorators/idempotency.decorator';
+import { IdempotencyService } from '@/common/services/idempotency.service';
 
 interface AuthenticatedRequest {
   user?: {
@@ -45,40 +48,60 @@ interface AuthenticatedRequest {
 @UseGuards(JwtAuthGuard)
 @ApiBearerAuth()
 export class StockController {
-  constructor(private readonly stockService: StockService) {}
+  constructor(
+    private readonly stockService: StockService,
+    private readonly idempotencyService: IdempotencyService,
+  ) {}
 
   // ==================== MOUVEMENTS DE STOCK ====================
-  //  MANAGER seulement - ADMIN n'a PAS accès
 
   @Post('add/:productId')
   @ApiOperation({ summary: 'Ajouter du stock (ADD/RESTOCK)' })
-  @Roles(UserRole.MANAGER) //  SEULEMENT MANAGER
+  @Roles(UserRole.MANAGER)
   @UseGuards(RolesGuard)
+  @ApiHeader({
+    name: 'idempotency-key',
+    description: "Clé d'idempotence (UUID) pour éviter les doublons",
+    required: true,
+  })
   async addStock(
     @Param('productId') productId: string,
     @Body() movementDto: StockMovementDto,
     @Request() req: AuthenticatedRequest,
+    @IdempotencyKey() idempotencyKey: string,
   ) {
     const managerProfileId = req.user?.managerProfileId;
     if (!managerProfileId) throw new Error('managerProfileId requis');
-    return this.stockService.addStock(productId, movementDto, managerProfileId);
+    return this.idempotencyService.execute(
+      `stock-add:${productId}:${movementDto.quantity}`,
+      idempotencyKey,
+      () =>
+        this.stockService.addStock(productId, movementDto, managerProfileId),
+    );
   }
 
   @Post('remove/:productId')
   @ApiOperation({ summary: 'Retirer du stock (REMOVE/ADJUST)' })
   @Roles(UserRole.MANAGER)
   @UseGuards(RolesGuard)
+  @ApiHeader({
+    name: 'idempotency-key',
+    description: "Clé d'idempotence (UUID) pour éviter les doublons",
+    required: true,
+  })
   async removeStock(
     @Param('productId') productId: string,
     @Body() movementDto: StockMovementDto,
     @Request() req: AuthenticatedRequest,
+    @IdempotencyKey() idempotencyKey: string,
   ) {
     const managerProfileId = req.user?.managerProfileId;
     if (!managerProfileId) throw new Error('managerProfileId requis');
-    return this.stockService.removeStock(
-      productId,
-      movementDto,
-      managerProfileId,
+    return this.idempotencyService.execute(
+      `stock-remove:${productId}:${movementDto.quantity}`,
+      idempotencyKey,
+      () =>
+        this.stockService.removeStock(productId, movementDto, managerProfileId),
     );
   }
 
@@ -86,23 +109,33 @@ export class StockController {
   @ApiOperation({ summary: 'Ajuster le stock à une nouvelle quantité' })
   @Roles(UserRole.MANAGER)
   @UseGuards(RolesGuard)
+  @ApiHeader({
+    name: 'idempotency-key',
+    description: "Clé d'idempotence (UUID) pour éviter les doublons",
+    required: true,
+  })
   async adjustStock(
     @Param('productId') productId: string,
     @Body() adjustmentDto: StockAdjustmentDto,
     @Request() req: AuthenticatedRequest,
+    @IdempotencyKey() idempotencyKey: string,
   ) {
     const managerProfileId = req.user?.managerProfileId;
     if (!managerProfileId) throw new Error('managerProfileId requis');
-    return this.stockService.adjustStock(
-      productId,
-      adjustmentDto.newQuantity,
-      adjustmentDto.reason,
-      managerProfileId,
+    return this.idempotencyService.execute(
+      `stock-adjust:${productId}:${adjustmentDto.newQuantity}`,
+      idempotencyKey,
+      () =>
+        this.stockService.adjustStock(
+          productId,
+          adjustmentDto.newQuantity,
+          adjustmentDto.reason,
+          managerProfileId,
+        ),
     );
   }
 
   // ==================== HISTORIQUE DES MOUVEMENTS ====================
-  //  MANAGER et ADMIN peuvent voir l'historique
 
   @Get('history')
   @ApiOperation({ summary: "Obtenir l'historique des mouvements de stock" })
@@ -115,7 +148,7 @@ export class StockController {
     const managerProfileId =
       req.user?.role === UserRole.MANAGER
         ? req.user?.managerProfileId
-        : undefined; // ADMIN voit tout
+        : undefined;
 
     return this.stockService.getMovementHistory({
       ...query,
@@ -151,7 +184,6 @@ export class StockController {
   }
 
   // ==================== ALERTES STOCK ====================
-  //  MANAGER et ADMIN peuvent voir/résoudre les alertes
 
   @Get('alerts')
   @ApiOperation({ summary: 'Obtenir les alertes de stock' })
@@ -173,33 +205,54 @@ export class StockController {
   @ApiOperation({ summary: 'Résoudre une alerte de stock' })
   @Roles(UserRole.MANAGER, UserRole.ADMIN)
   @UseGuards(RolesGuard)
+  @ApiHeader({
+    name: 'idempotency-key',
+    description: "Clé d'idempotence (UUID) pour éviter les doublons",
+    required: true,
+  })
   async resolveAlert(
     @Param('alertId') alertId: string,
     @Request() req: AuthenticatedRequest,
+    @IdempotencyKey() idempotencyKey: string,
   ) {
     const managerProfileId =
       req.user?.role === UserRole.MANAGER
         ? req.user?.managerProfileId
         : undefined;
 
-    return this.stockService.resolveAlert(alertId, managerProfileId);
+    return this.idempotencyService.execute(
+      `resolve-alert:${alertId}`,
+      idempotencyKey,
+      () => this.stockService.resolveAlert(alertId, managerProfileId),
+    );
   }
 
   @Post('alerts/batch-resolve')
   @ApiOperation({ summary: 'Résoudre automatiquement les alertes' })
   @Roles(UserRole.MANAGER, UserRole.ADMIN)
   @UseGuards(RolesGuard)
-  async batchResolveAlerts(@Request() req: AuthenticatedRequest) {
+  @ApiHeader({
+    name: 'idempotency-key',
+    description: "Clé d'idempotence (UUID) pour éviter les doublons",
+    required: true,
+  })
+  async batchResolveAlerts(
+    @Request() req: AuthenticatedRequest,
+    @IdempotencyKey() idempotencyKey: string,
+  ) {
     const managerProfileId =
       req.user?.role === UserRole.MANAGER
         ? req.user?.managerProfileId
         : undefined;
 
-    return this.stockService.batchResolveAlerts(managerProfileId);
+    return this.idempotencyService.execute(
+      `batch-resolve-alerts:${managerProfileId || 'admin'}`,
+      idempotencyKey,
+      () => this.stockService.batchResolveAlerts(managerProfileId),
+    );
   }
 
   // ==================== RÉAPPROVISIONNEMENT ====================
-  //  MANAGER et ADMIN peuvent voir les suggestions
 
   @Get('suggestions/restocking')
   @ApiOperation({ summary: 'Obtenir les suggestions de réapprovisionnement' })
@@ -215,7 +268,6 @@ export class StockController {
   }
 
   // ==================== INVENTAIRE TOURNANT ====================
-  //  MANAGER et ADMIN peuvent voir
 
   @Get('inventory/rolling')
   @ApiOperation({
@@ -240,7 +292,6 @@ export class StockController {
   }
 
   // ==================== VUE STOCK CRITIQUE ====================
-  //  MANAGER et ADMIN peuvent voir
 
   @Get('critical-view')
   @ApiOperation({ summary: 'Vue matérialisée des produits en stock critique' })
@@ -256,7 +307,6 @@ export class StockController {
   }
 
   // ==================== CONFIGURATION ALERTES ====================
-  //  MANAGER seulement (changer la config)
 
   @Get('alerts/config')
   @ApiOperation({ summary: 'Obtenir la configuration des alertes de stock' })
@@ -273,19 +323,28 @@ export class StockController {
 
   @Put('alerts/config')
   @ApiOperation({ summary: 'Mettre à jour la configuration des alertes' })
-  @Roles(UserRole.MANAGER) //  SEULEMENT MANAGER peut modifier la config
+  @Roles(UserRole.MANAGER)
   @UseGuards(RolesGuard)
+  @ApiHeader({
+    name: 'idempotency-key',
+    description: "Clé d'idempotence (UUID) pour éviter les doublons",
+    required: true,
+  })
   async updateAlertConfig(
     @Body() configDto: StockAlertConfigDto,
     @Request() req: AuthenticatedRequest,
+    @IdempotencyKey() idempotencyKey: string,
   ) {
     const managerProfileId = req.user?.managerProfileId;
     if (!managerProfileId) throw new Error('managerProfileId requis');
-    return this.stockService.updateAlertConfig(managerProfileId, configDto);
+    return this.idempotencyService.execute(
+      `update-alert-config:${managerProfileId}:${JSON.stringify(configDto)}`,
+      idempotencyKey,
+      () => this.stockService.updateAlertConfig(managerProfileId, configDto),
+    );
   }
 
   // ==================== STATISTIQUES ====================
-  //  MANAGER et ADMIN peuvent voir les stats
 
   @Get('stats')
   @ApiOperation({ summary: 'Obtenir les statistiques de stock' })
@@ -301,7 +360,6 @@ export class StockController {
   }
 
   // ==================== DISPONIBILITÉ ====================
-  //  Public (JWT seulement, pas de rôle requis)
 
   @Get('availability/:productId')
   @ApiOperation({ summary: "Vérifier la disponibilité d'un produit" })

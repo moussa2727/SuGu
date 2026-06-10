@@ -86,7 +86,6 @@ export class SessionRepository {
     });
   }
 
-
   async cleanupInactiveSessions(inactivityLimit: Date): Promise<number> {
     const result = await this.prisma.session.updateMany({
       where: {
@@ -104,55 +103,57 @@ export class SessionRepository {
 
   // session.repository.ts - ajouter cette méthode
 
-/**
- * Met à jour l'expiration d'une session (utilisé lors du refresh)
- */
-async updateExpiration(sessionId: string, newExpiresAt: Date): Promise<void> {
-  await this.prisma.session.updateMany({
-    where: { sessionId, isActive: true },
-    data: {
-      expiresAt: newExpiresAt,
-      lastActivity: new Date(),
-    },
-  });
-}
+  /**
+   * Met à jour l'expiration d'une session (utilisé lors du refresh)
+   */
+  async updateExpiration(sessionId: string, newExpiresAt: Date): Promise<void> {
+    await this.prisma.session.updateMany({
+      where: { sessionId, isActive: true },
+      data: {
+        expiresAt: newExpiresAt,
+        lastActivity: new Date(),
+      },
+    });
+  }
 
-/**
- * Nettoie les sessions expirées (synchro avec les refresh tokens)
- */
-async cleanupExpiredSessions(): Promise<number> {
-  // Désactiver les sessions dont le refresh token est expiré ou inactif
-  const expiredSessions = await this.prisma.session.findMany({
-    where: {
-      isActive: true,
-      OR: [
-        { expiresAt: { lt: new Date() } },
-        {
-          sessionId: {
-            notIn: (await this.prisma.refreshToken.findMany({
-              where: { isActive: true, expiresAt: { gt: new Date() } },
-              select: { sessionId: true },
-            })).map(t => t.sessionId)
-          }
-        }
-      ]
-    },
-    select: { id: true }
-  });
+  /**
+   * Nettoie les sessions expirées (synchro avec les refresh tokens)
+   */
+  async cleanupExpiredSessions(): Promise<number> {
+    // Désactiver les sessions dont le refresh token est expiré ou inactif
+    const expiredSessions = await this.prisma.session.findMany({
+      where: {
+        isActive: true,
+        OR: [
+          { expiresAt: { lt: new Date() } },
+          {
+            sessionId: {
+              notIn: (
+                await this.prisma.refreshToken.findMany({
+                  where: { isActive: true, expiresAt: { gt: new Date() } },
+                  select: { sessionId: true },
+                })
+              ).map((t) => t.sessionId),
+            },
+          },
+        ],
+      },
+      select: { id: true },
+    });
 
-  if (expiredSessions.length === 0) return 0;
+    if (expiredSessions.length === 0) return 0;
 
-  const result = await this.prisma.session.updateMany({
-    where: { id: { in: expiredSessions.map(s => s.id) } },
-    data: {
-      isActive: false,
-      deactivatedAt: new Date(),
-      revocationReason: RevocationReason.SESSION_EXPIRED,
-    },
-  });
-  
-  return result.count;
-}
+    const result = await this.prisma.session.updateMany({
+      where: { id: { in: expiredSessions.map((s) => s.id) } },
+      data: {
+        isActive: false,
+        deactivatedAt: new Date(),
+        revocationReason: RevocationReason.SESSION_EXPIRED,
+      },
+    });
+
+    return result.count;
+  }
 
   async countActiveForUser(userId: string): Promise<number> {
     return this.prisma.session.count({

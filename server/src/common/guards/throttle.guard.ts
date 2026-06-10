@@ -8,7 +8,6 @@ import {
   Logger,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import { RedisService } from '@/cache/redis.service';
 import type { CurrentUser } from '@/interfaces/current-user.interface';
 import type { Request } from 'express';
 
@@ -18,23 +17,49 @@ export interface ThrottleOptions {
   ttl: number;
 }
 
+interface ThrottleRecord {
+  count: number;
+  expiresAt: number;
+}
+
 @Injectable()
 export class ThrottleGuard implements CanActivate {
   private readonly logger = new Logger(ThrottleGuard.name);
+  private readonly storage = new Map<string, ThrottleRecord>();
+  private readonly cleanupInterval: NodeJS.Timeout;
 
-  constructor(
-    private readonly redisService: RedisService,
-    private readonly reflector: Reflector,
-  ) {}
+  constructor(private readonly reflector: Reflector) {
+    // Nettoyage automatique des entrées expirées toutes les 5 minutes
+    this.cleanupInterval = setInterval(
+      () => this.cleanupExpired(),
+      5 * 60 * 1000,
+    );
+  }
+
+  private cleanupExpired(): void {
+    const now = Date.now();
+    let deletedCount = 0;
+
+    for (const [key, record] of this.storage.entries()) {
+      if (now > record.expiresAt) {
+        this.storage.delete(key);
+        deletedCount++;
+      }
+    }
+
+    if (deletedCount > 0) {
+      this.logger.debug(
+        `Nettoyage throttle: ${deletedCount} entrées expirées supprimées`,
+      );
+    }
+  }
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
-    // Récupération de la configuration du throttle
     const throttleOptions = this.reflector.get<ThrottleOptions>(
       THROTTLE_KEY,
       context.getHandler(),
     );
 
-    // Pas de throttle si pas de configuration
     if (!throttleOptions) {
       return true;
     }
@@ -49,44 +74,29 @@ export class ThrottleGuard implements CanActivate {
     const endpoint =
       (request.route as { path?: string } | undefined)?.path || request.url;
 
-    // Clé unique par utilisateur ou IP
-    const identifier = user?.id || ip;
+    const identifier = user?.id || ip || 'anonymous';
     const key = `throttle:${endpoint}:${identifier}`;
+    const now = Date.now();
 
     try {
-      const current = await this.redisService.get<{
-        count: number;
-        expiresAt: number;
-      }>(key);
-      const now = Date.now();
+      const current = this.storage.get(key);
 
       if (!current) {
-        // Première requête
-        await this.redisService.set(
-          key,
-          {
-            count: 1,
-            expiresAt: now + throttleOptions.ttl * 1000,
-          },
-          throttleOptions.ttl,
-        );
+        this.storage.set(key, {
+          count: 1,
+          expiresAt: now + throttleOptions.ttl * 1000,
+        });
         return true;
       }
 
-      // Vérification expiration
       if (now > current.expiresAt) {
-        await this.redisService.set(
-          key,
-          {
-            count: 1,
-            expiresAt: now + throttleOptions.ttl * 1000,
-          },
-          throttleOptions.ttl,
-        );
+        this.storage.set(key, {
+          count: 1,
+          expiresAt: now + throttleOptions.ttl * 1000,
+        });
         return true;
       }
 
-      // Incrémentation du compteur
       current.count++;
 
       if (current.count > throttleOptions.limit) {
@@ -106,11 +116,7 @@ export class ThrottleGuard implements CanActivate {
         );
       }
 
-      await this.redisService.set(
-        key,
-        current,
-        Math.ceil((current.expiresAt - now) / 1000),
-      );
+      this.storage.set(key, current);
       return true;
     } catch (error) {
       if (error instanceof HttpException) {

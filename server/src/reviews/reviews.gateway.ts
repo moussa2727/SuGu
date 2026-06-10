@@ -27,7 +27,6 @@ import {
   ReviewQueryDto,
 } from './dto';
 
-
 @UseGuards(WsJwtGuard, RolesGuard)
 @WebSocketGateway({
   namespace: '/reviews',

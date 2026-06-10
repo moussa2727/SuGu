@@ -1,7 +1,4 @@
-// ============================================================================
-// STOCK GATEWAY — étend BaseGateway
-// ============================================================================
-
+// stock.gateway.ts
 import {
   WebSocketGateway,
   SubscribeMessage,
@@ -26,13 +23,21 @@ import { Roles } from '@/common/decorators/roles.decorator';
   cors: { origin: process.env['FRONTEND_URL'], credentials: true },
   transports: ['websocket', 'polling'],
 })
-@UseGuards(WsJwtGuard, RolesGuard)
 export class StockGateway extends baseGateway.BaseGateway {
   constructor(
     private readonly stockService: StockService,
     appEvents: AppEventsService,
   ) {
-    super({ namespace: 'stock', verboseLogging: false }, appEvents);
+    super(
+      {
+        namespace: '/stock',
+        verboseLogging: false,
+        // Les clients voient les mises à jour de stock (ruptures, retours en
+        // stock) sans s'authentifier — les alertes restent privées
+        allowUnauthenticated: true,
+      },
+      appEvents,
+    );
   }
 
   // ── AppEvents handlers ─────────────────────────────────────────────────────
@@ -40,7 +45,7 @@ export class StockGateway extends baseGateway.BaseGateway {
   protected override onStockEvent(evt: StockRealtimeEvent): void {
     switch (evt.type) {
       case 'stock:alert':
-        // CORRECTION: utiliser triggeredBy comme managerId
+        // Alertes réservées aux managers/admins — pas de diffusion publique
         this.emitToManager(evt.triggeredBy, 'stock:alert', {
           alert: evt.alert,
           triggeredBy: evt.triggeredBy,
@@ -50,8 +55,8 @@ export class StockGateway extends baseGateway.BaseGateway {
           triggeredBy: evt.triggeredBy,
         });
         break;
+
       case 'stock:movement':
-        // CORRECTION: utiliser triggeredBy comme managerId
         this.emitToManager(evt.triggeredBy, 'stock:movement', {
           movement: evt.movement,
           productId: evt.productId,
@@ -63,8 +68,10 @@ export class StockGateway extends baseGateway.BaseGateway {
           triggeredBy: evt.triggeredBy,
         });
         break;
+
       case 'stock:update':
-        // CORRECTION: utiliser triggeredBy comme managerId
+        // Mise à jour de stock — les clients peuvent voir si un produit
+        // revient en stock (ex: newStock > 0 après rupture)
         this.emitToManager(evt.triggeredBy, 'stock:update', {
           productId: evt.productId,
           newStock: evt.newStock,
@@ -76,9 +83,23 @@ export class StockGateway extends baseGateway.BaseGateway {
           newStock: evt.newStock,
           triggeredBy: evt.triggeredBy,
         });
+        // Diffusion publique uniquement du changement de disponibilité
+        if (this.server) {
+          const wasOutOfStock = evt.oldStock === 0;
+          const isNowOutOfStock = evt.newStock === 0;
+          if (wasOutOfStock !== isNowOutOfStock) {
+            // Transition rupture ↔ disponible — les clients doivent le savoir
+            this.server.to('public').emit('stock:availability_changed', {
+              productId: evt.productId,
+              available: evt.newStock > 0,
+              timestamp: new Date().toISOString(),
+            });
+          }
+        }
         break;
+
       case 'stock:outage':
-        // CORRECTION: utiliser triggeredBy comme managerId
+        // Rupture complète — notifier les clients concernés (panier, favoris)
         this.emitToManager(evt.triggeredBy, 'stock:outage', {
           productId: evt.productId,
           triggeredBy: evt.triggeredBy,
@@ -87,25 +108,28 @@ export class StockGateway extends baseGateway.BaseGateway {
           productId: evt.productId,
           triggeredBy: evt.triggeredBy,
         });
+        // Clients publics informés qu'un produit est en rupture
+        this.server?.to('public').emit('stock:outage', {
+          productId: evt.productId,
+          timestamp: new Date().toISOString(),
+        });
         break;
     }
   }
 
   protected override onCompanyEvent(evt: CompanyRealtimeEvent): void {
     if (evt.type === 'company:deleted') {
-      // BaseGateway.disconnectManagerSockets utilise server.to(`manager:${id}`).disconnectSockets()
       this.disconnectManagerSockets(evt.companyId, 'Entreprise supprimée');
     }
   }
 
-  // ── Room assignment override ───────────────────────────────────────────────
+  // ── Room assignment ────────────────────────────────────────────────────────
 
   protected override async joinUserRooms(
     socket: baseGateway.AuthenticatedSocket,
     user: baseGateway.AuthenticatedSocket['user'],
   ): Promise<void> {
     await super.joinUserRooms(socket, user);
-
     if (user.role === UserRole.MANAGER && user.managerProfileId) {
       await socket.join(`stock:manager:${user.managerProfileId}`);
     } else if (user.role === UserRole.ADMIN) {
@@ -113,14 +137,17 @@ export class StockGateway extends baseGateway.BaseGateway {
     }
   }
 
-  // ── Subscribe messages ─────────────────────────────────────────────────────
+  // ── Message handlers — publics ─────────────────────────────────────────────
 
   @SubscribeMessage('ping')
   handlePing(@ConnectedSocket() client: baseGateway.AuthenticatedSocket): void {
     client.emit('pong');
   }
 
+  // ── Message handlers — authentifiés requis ────────────────────────────────
+
   @SubscribeMessage('getStockAlerts')
+  @UseGuards(WsJwtGuard, RolesGuard)
   @Roles(UserRole.MANAGER)
   async handleGetStockAlerts(
     @MessageBody()
@@ -128,7 +155,6 @@ export class StockGateway extends baseGateway.BaseGateway {
     @ConnectedSocket() client: baseGateway.AuthenticatedSocket,
   ) {
     const user = this.getRequiredUser(client);
-    // CORRECTION: user.managerProfileId peut être null, mais le service attend string | undefined
     const managerProfileId = user.managerProfileId ?? undefined;
     const alerts = await this.stockService.getStockAlerts(managerProfileId, {
       isResolved: query?.isResolved,
@@ -140,6 +166,7 @@ export class StockGateway extends baseGateway.BaseGateway {
   }
 
   @SubscribeMessage('getAllStockAlerts')
+  @UseGuards(WsJwtGuard, RolesGuard)
   @Roles(UserRole.ADMIN)
   async handleGetAllStockAlerts(
     @MessageBody()
@@ -157,44 +184,44 @@ export class StockGateway extends baseGateway.BaseGateway {
   }
 
   @SubscribeMessage('getStockStats')
+  @UseGuards(WsJwtGuard, RolesGuard)
   @Roles(UserRole.MANAGER)
   async handleGetStockStats(
     @ConnectedSocket() client: baseGateway.AuthenticatedSocket,
   ) {
     const user = this.getRequiredUser(client);
-    // CORRECTION: convertir null en undefined
-    const managerProfileId = user.managerProfileId ?? undefined;
-    const stats = await this.stockService.getStockStats(managerProfileId);
+    const stats = await this.stockService.getStockStats(
+      user.managerProfileId ?? undefined,
+    );
     client.emit('stock:stats', { stats, timestamp: new Date() });
     return stats;
   }
 
   @SubscribeMessage('getRestockingSuggestions')
+  @UseGuards(WsJwtGuard, RolesGuard)
   @Roles(UserRole.MANAGER)
   async handleGetRestockingSuggestions(
     @ConnectedSocket() client: baseGateway.AuthenticatedSocket,
   ) {
     const user = this.getRequiredUser(client);
-    // CORRECTION: convertir null en undefined
-    const managerProfileId = user.managerProfileId ?? undefined;
-    const suggestions =
-      await this.stockService.getRestockingSuggestions(managerProfileId);
+    const suggestions = await this.stockService.getRestockingSuggestions(
+      user.managerProfileId ?? undefined,
+    );
     client.emit('stock:suggestions', { suggestions, timestamp: new Date() });
     return suggestions;
   }
 
   @SubscribeMessage('resolveAlert')
+  @UseGuards(WsJwtGuard, RolesGuard)
   @Roles(UserRole.MANAGER)
   async handleResolveAlert(
     @MessageBody() data: { alertId: string },
     @ConnectedSocket() client: baseGateway.AuthenticatedSocket,
   ) {
     const user = this.getRequiredUser(client);
-    // CORRECTION: convertir null en undefined
-    const managerProfileId = user.managerProfileId ?? undefined;
     const alert = await this.stockService.resolveAlert(
       data.alertId,
-      managerProfileId,
+      user.managerProfileId ?? undefined,
     );
     if (user.managerProfileId) {
       this.emitToManager(user.managerProfileId, 'stock:alert_resolved', {
@@ -206,14 +233,15 @@ export class StockGateway extends baseGateway.BaseGateway {
   }
 
   @SubscribeMessage('batchResolveAlerts')
+  @UseGuards(WsJwtGuard, RolesGuard)
   @Roles(UserRole.MANAGER)
   async handleBatchResolveAlerts(
     @ConnectedSocket() client: baseGateway.AuthenticatedSocket,
   ) {
     const user = this.getRequiredUser(client);
-    // CORRECTION: convertir null en undefined
-    const managerProfileId = user.managerProfileId ?? undefined;
-    const result = await this.stockService.batchResolveAlerts(managerProfileId);
+    const result = await this.stockService.batchResolveAlerts(
+      user.managerProfileId ?? undefined,
+    );
     if (user.managerProfileId) {
       this.emitToManager(user.managerProfileId, 'stock:alerts_batch_resolved', {
         resolved: result.resolved,
@@ -223,6 +251,7 @@ export class StockGateway extends baseGateway.BaseGateway {
   }
 
   @SubscribeMessage('getMovementHistory')
+  @UseGuards(WsJwtGuard, RolesGuard)
   @Roles(UserRole.MANAGER, UserRole.ADMIN)
   async handleGetMovementHistory(
     @MessageBody()
@@ -237,7 +266,6 @@ export class StockGateway extends baseGateway.BaseGateway {
     @ConnectedSocket() client: baseGateway.AuthenticatedSocket,
   ) {
     const user = this.getRequiredUser(client);
-    // CORRECTION: convertir null en undefined
     const managerProfileId =
       user.role === UserRole.MANAGER
         ? (user.managerProfileId ?? undefined)
@@ -256,17 +284,17 @@ export class StockGateway extends baseGateway.BaseGateway {
   }
 
   @SubscribeMessage('getAlertConfig')
+  @UseGuards(WsJwtGuard, RolesGuard)
   @Roles(UserRole.MANAGER)
   async handleGetAlertConfig(
     @ConnectedSocket() client: baseGateway.AuthenticatedSocket,
   ) {
     const user = this.getRequiredUser(client);
-    // CORRECTION: convertir null en undefined
-    const managerProfileId = user.managerProfileId ?? undefined;
-    return this.stockService.getAlertConfig(managerProfileId);
+    return this.stockService.getAlertConfig(user.managerProfileId ?? undefined);
   }
 
   @SubscribeMessage('updateAlertConfig')
+  @UseGuards(WsJwtGuard, RolesGuard)
   @Roles(UserRole.MANAGER)
   async handleUpdateAlertConfig(
     @MessageBody()
@@ -279,10 +307,7 @@ export class StockGateway extends baseGateway.BaseGateway {
     @ConnectedSocket() client: baseGateway.AuthenticatedSocket,
   ) {
     const user = this.getRequiredUser(client);
-    // CORRECTION: managerProfileId requis pour update, vérifier qu'il existe
-    if (!user.managerProfileId) {
-      throw new Error('Manager profile required');
-    }
+    if (!user.managerProfileId) throw new Error('Manager profile required');
     const config = await this.stockService.updateAlertConfig(
       user.managerProfileId,
       dto,
@@ -294,12 +319,12 @@ export class StockGateway extends baseGateway.BaseGateway {
   }
 
   @SubscribeMessage('getCriticalStockView')
+  @UseGuards(WsJwtGuard, RolesGuard)
   @Roles(UserRole.MANAGER, UserRole.ADMIN)
   async handleGetCriticalStockView(
     @ConnectedSocket() client: baseGateway.AuthenticatedSocket,
   ) {
     const user = this.getRequiredUser(client);
-    // CORRECTION: convertir null en undefined
     const managerProfileId =
       user.role === UserRole.MANAGER
         ? (user.managerProfileId ?? undefined)
@@ -310,16 +335,15 @@ export class StockGateway extends baseGateway.BaseGateway {
   }
 
   @SubscribeMessage('getRollingInventory')
+  @UseGuards(WsJwtGuard, RolesGuard)
   @Roles(UserRole.MANAGER)
   async handleGetRollingInventory(
     @MessageBody() options: { category?: 'A' | 'B' | 'C'; limit?: number },
     @ConnectedSocket() client: baseGateway.AuthenticatedSocket,
   ) {
     const user = this.getRequiredUser(client);
-    // CORRECTION: convertir null en undefined
-    const managerProfileId = user.managerProfileId ?? undefined;
     const inventory = await this.stockService.getRollingInventoryList(
-      managerProfileId,
+      user.managerProfileId ?? undefined,
       { category: options?.category, limit: options?.limit || 20 },
     );
     client.emit('stock:rolling_inventory', {

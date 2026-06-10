@@ -1,5 +1,5 @@
 // ============================================================================
-// PRODUCTS CONTROLLER
+// PRODUCTS CONTROLLER - Version complète avec idempotence
 // ============================================================================
 
 import {
@@ -16,6 +16,8 @@ import {
   UseGuards,
   Request,
   ForbiddenException,
+  HttpCode,
+  HttpStatus,
 } from '@nestjs/common';
 import {
   ApiBearerAuth,
@@ -63,14 +65,20 @@ export class ProductsController {
 
   @Post()
   @Roles(UserRole.MANAGER)
-  @ApiHeader({ name: 'idempotency-key', required: true })
+  @ApiHeader({
+    name: 'idempotency-key',
+    description: "Clé d'idempotence (UUID) pour éviter les doublons",
+    required: true,
+  })
+  @ApiOperation({ summary: 'Créer un produit (manager uniquement)' })
+  @ApiResponse({ status: 201, type: ProductResponseDto })
   async create(
     @Body() createProductDto: CreateProductDto,
     @Request() req: { user: CurrentUser },
     @IdempotencyKey() idempotencyKey: string,
   ): Promise<ProductResponseDto> {
     return this.idempotencyService.execute(
-      `create-product:${req.user.id}`,
+      `create-product:${req.user.id}:${createProductDto.name}`,
       idempotencyKey,
       () =>
         this.productsService.create(
@@ -84,37 +92,65 @@ export class ProductsController {
   @Put(':id')
   @Roles(UserRole.MANAGER)
   @UseGuards(ProductOwnershipGuard)
+  @ApiHeader({
+    name: 'idempotency-key',
+    description: "Clé d'idempotence (UUID) pour éviter les doublons",
+    required: true,
+  })
   @ApiOperation({ summary: 'Mettre à jour un produit (manager uniquement)' })
   @ApiResponse({ status: 200, type: ProductResponseDto })
   async update(
     @Param('id') id: string,
     @Body() updateProductDto: UpdateProductDto,
     @Request() req: { user: CurrentUser },
+    @IdempotencyKey() idempotencyKey: string,
   ): Promise<ProductResponseDto> {
-    return this.productsService.update(
-      id,
-      updateProductDto,
-      req.user.id,
-      req.user.role,
+    return this.idempotencyService.execute(
+      `update-product:${id}:${JSON.stringify(updateProductDto)}`,
+      idempotencyKey,
+      () =>
+        this.productsService.update(
+          id,
+          updateProductDto,
+          req.user.id,
+          req.user.role,
+        ),
     );
   }
 
   @Delete(':id')
   @Roles(UserRole.MANAGER)
   @UseGuards(ProductOwnershipGuard)
+  @ApiHeader({
+    name: 'idempotency-key',
+    description:
+      "Clé d'idempotence (UUID) pour éviter les suppressions multiples",
+    required: true,
+  })
   @ApiOperation({ summary: 'Supprimer un produit (soft delete)' })
   @ApiResponse({ status: 204 })
+  @HttpCode(HttpStatus.NO_CONTENT)
   async remove(
     @Param('id') id: string,
     @Request() req: { user: CurrentUser },
+    @IdempotencyKey() idempotencyKey: string,
   ): Promise<void> {
-    await this.productsService.remove(id, req.user.id, req.user.role);
+    await this.idempotencyService.execute(
+      `soft-delete-product:${id}`,
+      idempotencyKey,
+      () => this.productsService.remove(id, req.user.id, req.user.role),
+    );
   }
 
   // ==================== ADMIN: status / hard delete ====================
 
   @Patch(':id/status')
   @Roles(UserRole.ADMIN)
+  @ApiHeader({
+    name: 'idempotency-key',
+    description: "Clé d'idempotence (UUID) pour éviter les doublons",
+    required: true,
+  })
   @ApiOperation({ summary: 'Activer/Désactiver un produit (admin uniquement)' })
   @ApiResponse({ status: 200, type: ProductResponseDto })
   async toggleStatus(
@@ -122,25 +158,42 @@ export class ProductsController {
     @Body('isActive') isActive: boolean,
     @Body('reason') reason: string,
     @Request() req: { user: CurrentUser },
+    @IdempotencyKey() idempotencyKey: string,
   ): Promise<ProductResponseDto> {
-    return this.productsService.toggleStatus(
-      id,
-      isActive,
-      req.user.id,
-      req.user.role,
-      reason,
+    return this.idempotencyService.execute(
+      `toggle-product-status:${id}:${isActive}`,
+      idempotencyKey,
+      () =>
+        this.productsService.toggleStatus(
+          id,
+          isActive,
+          req.user.id,
+          req.user.role,
+          reason,
+        ),
     );
   }
 
   @Delete(':id/hard')
   @Roles(UserRole.ADMIN)
+  @ApiHeader({
+    name: 'idempotency-key',
+    description: "Clé d'idempotence (UUID) pour éviter les doublons",
+    required: true,
+  })
   @ApiOperation({ summary: 'Supprimer définitivement un produit (admin only)' })
   @ApiResponse({ status: 204 })
+  @HttpCode(HttpStatus.NO_CONTENT)
   async hardRemove(
     @Param('id') id: string,
     @Request() req: { user: CurrentUser },
+    @IdempotencyKey() idempotencyKey: string,
   ): Promise<void> {
-    return this.productsService.hardRemove(id, req.user.id);
+    await this.idempotencyService.execute(
+      `hard-delete-product:${id}`,
+      idempotencyKey,
+      () => this.productsService.hardRemove(id, req.user.id),
+    );
   }
 
   // ==================== PUBLIC: catalogue ====================
@@ -175,6 +228,16 @@ export class ProductsController {
       sortBy,
       order,
     });
+  }
+
+  @Public()
+  @Get('slug/:slug')
+  @ApiOperation({ summary: 'Récupérer un produit par slug (public)' })
+  @ApiResponse({ status: 200, type: ProductResponseDto })
+  async getProductBySlug(
+    @Param('slug') slug: string,
+  ): Promise<ProductResponseDto> {
+    return this.productsService.findBySlug(slug);
   }
 
   @Public()
@@ -260,7 +323,13 @@ export class ProductsController {
 
   @Post(':id/stock/manual')
   @Roles(UserRole.MANAGER)
-  @ApiHeader({ name: 'idempotency-key', required: true })
+  @ApiHeader({
+    name: 'idempotency-key',
+    description: "Clé d'idempotence (UUID) pour éviter les doublons",
+    required: true,
+  })
+  @ApiOperation({ summary: 'Mouvement de stock manuel' })
+  @ApiResponse({ status: 200, type: ProductResponseDto })
   async updateStockManual(
     @Param('id') id: string,
     @Body() data: StockMovementDto,
@@ -284,7 +353,13 @@ export class ProductsController {
 
   @Post(':id/price')
   @Roles(UserRole.MANAGER)
-  @ApiHeader({ name: 'idempotency-key', required: true })
+  @ApiHeader({
+    name: 'idempotency-key',
+    description: "Clé d'idempotence (UUID) pour éviter les doublons",
+    required: true,
+  })
+  @ApiOperation({ summary: 'Mise à jour du prix' })
+  @ApiResponse({ status: 200, type: ProductResponseDto })
   async updatePrice(
     @Param('id') id: string,
     @Body() data: PriceUpdateDto,
@@ -305,11 +380,6 @@ export class ProductsController {
     );
   }
 
-  /**
-   * [P9] FIX: getPriceHistory now has explicit role guard.
-   * Only MANAGER (owner) or ADMIN may read price history.
-   * Previously had no @Roles() decorator → any authenticated user could access.
-   */
   @Get(':id/price/history')
   @Roles(UserRole.MANAGER, UserRole.ADMIN)
   @ApiOperation({
@@ -321,14 +391,15 @@ export class ProductsController {
 
   // ==================== ADMIN: global management ====================
 
-  /**
-   * [P1] FIX: Route was /admin/deactivate-manager-products/:managerId but the
-   * service used the param as a userId. Route now uses :managerProfileId and
-   * the service accepts a managerProfileId directly.
-   */
   @Post('admin/deactivate-manager-products/:managerProfileId')
   @Roles(UserRole.ADMIN)
-  @ApiHeader({ name: 'idempotency-key', required: true })
+  @ApiHeader({
+    name: 'idempotency-key',
+    description: "Clé d'idempotence (UUID) pour éviter les doublons",
+    required: true,
+  })
+  @ApiOperation({ summary: "Désactiver tous les produits d'un manager" })
+  @ApiResponse({ status: 200, type: ManagerDeactivationResultDto })
   async deactivateManagerProducts(
     @Param('managerProfileId') managerProfileId: string,
     @Request() req: { user: CurrentUser },
@@ -364,6 +435,7 @@ export class ProductsController {
   @Post(':id/view')
   @ApiOperation({ summary: 'Enregistrer une vue de produit' })
   @ApiResponse({ status: 204 })
+  @HttpCode(HttpStatus.NO_CONTENT)
   async recordProductView(
     @Param('id') id: string,
     @Headers('x-session-id') sessionId: string,

@@ -1,5 +1,6 @@
+// reviews.service.ts
 // ============================================================================
-// ReviewsService
+// REVIEWS SERVICE - Version avec types Prisma natifs
 // ============================================================================
 
 import {
@@ -11,11 +12,14 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 
-import { AppEventsService } from '@/common/events/app-events.service';
+import {
+  AppEventsService,
+  ReviewWithRelations,
+} from '@/common/events/app-events.service';
 import { PrismaService } from '@/database/prisma.service';
 import { RedisService } from '@/cache/redis.service';
 import { CurrentUser } from '@/interfaces/current-user.interface';
-import { Review } from '@prisma/client';
+import { Review, Prisma, UserRole } from '@prisma/client';
 
 import {
   CreateReviewDto,
@@ -27,7 +31,7 @@ import {
   UpdateReviewDto,
 } from './dto';
 
-const CACHE_TTL = 300; // seconds
+const CACHE_TTL = 300;
 
 @Injectable()
 export class ReviewsService {
@@ -39,12 +43,14 @@ export class ReviewsService {
     private readonly appEvents: AppEventsService,
   ) {}
 
-  // ── Create ───────────────────────────────────────────────────────────────────
+  // ==========================================================================
+  // CREATE
+  // ==========================================================================
+
   async create(
     dto: CreateReviewDto,
     user: CurrentUser,
   ): Promise<ReviewResponseDto> {
-    // 1. Vérifier que l'utilisateur est actif
     const activeUser = await this.prisma.user.findFirst({
       where: { id: user.id, isActive: true, isDeleted: false },
     });
@@ -54,7 +60,6 @@ export class ReviewsService {
       );
     }
 
-    // Vérification idempotente : avis récent identique
     const recentReview = await this.prisma.review.findFirst({
       where: {
         userId: user.id,
@@ -66,25 +71,25 @@ export class ReviewsService {
 
     if (recentReview && recentReview.rating === dto.rating) {
       this.logger.debug(`Returning existing recent review ${recentReview.id}`);
-      return this.mapToResponse(recentReview);
+      const fullReview = await this.prisma.review.findUnique({
+        where: { id: recentReview.id },
+        include: { user: { select: { firstName: true, lastName: true } } },
+      });
+      return this.mapToResponse(fullReview!);
     }
 
-    // 2. Vérifier que le produit existe et est actif
     const product = await this.prisma.product.findFirst({
       where: { id: dto.productId, isActive: true, isDeleted: false },
       select: {
         id: true,
         name: true,
         managerProfileId: true,
-        managerProfile: {
-          select: { id: true },
-        },
+        managerProfile: { select: { id: true } },
       },
     });
 
     if (!product) throw new NotFoundException('Produit non trouvé');
 
-    // 3. Vérifier que l'utilisateur a acheté et reçu le produit
     const hasPurchased = await this.prisma.orderItem.findFirst({
       where: {
         productId: dto.productId,
@@ -103,7 +108,6 @@ export class ReviewsService {
       );
     }
 
-    // 4. Vérifier qu'il n'a pas déjà laissé d'avis
     const existing = await this.prisma.review.findUnique({
       where: {
         userId_productId: { userId: user.id, productId: dto.productId },
@@ -115,7 +119,6 @@ export class ReviewsService {
       );
     }
 
-    // 5. Créer l'avis
     const review = await this.prisma.$transaction(async (tx) => {
       const created = await tx.review.create({
         data: {
@@ -134,7 +137,6 @@ export class ReviewsService {
       return created;
     });
 
-    // 6. Invalider le cache
     await this.invalidateReviewsCache(dto.productId);
 
     const managerProfileId = product.managerProfileId;
@@ -142,34 +144,20 @@ export class ReviewsService {
       this.updateCompanyRatingAsync(managerProfileId, user.id);
     }
 
-    // 8. Créer un objet review simplifié pour l'événement
-    const response = this.mapToResponse(review);
-    const reviewForEvent = {
-      id: response.id,
-      userId: response.userId,
-      productId: response.productId,
-      rating: response.rating,
-      title: response.title ?? null,
-      comment: response.comment ?? null,
-      isVerified: response.isVerified,
-      isVisible: response.isVisible,
-      likeCount: response.likeCount,
-      createdAt: response.createdAt,
-      updatedAt: response.updatedAt,
-    };
-
     this.appEvents.emitReviews({
       type: 'review:created',
-      review: reviewForEvent,
+      review: review,
       productId: dto.productId,
       managerProfileId: managerProfileId || 'unknown',
       triggeredBy: user.id,
     });
 
-    return response;
+    return this.mapToResponse(review);
   }
 
-  // ── FindAll (MANAGER scoped / ADMIN all) ─────────────────────────────────────
+  // ==========================================================================
+  // FIND ALL (MANAGER/ADMIN)
+  // ==========================================================================
 
   async findAll(
     query: ReviewQueryDto,
@@ -197,7 +185,9 @@ export class ReviewsService {
     };
   }
 
-  // ── FindMyReviews (CLIENT) ───────────────────────────────────────────────────
+  // ==========================================================================
+  // FIND MY REVIEWS (CLIENT)
+  // ==========================================================================
 
   async findMyReviews(
     query: ReviewQueryDto,
@@ -233,7 +223,9 @@ export class ReviewsService {
     };
   }
 
-  // ── FindByProduct (public — visible only) ────────────────────────────────────
+  // ==========================================================================
+  // FIND BY PRODUCT (public)
+  // ==========================================================================
 
   async findByProduct(
     productId: string,
@@ -279,7 +271,9 @@ export class ReviewsService {
     return result;
   }
 
-  // ── FindByProductForManager (MANAGER, all visibility) ────────────────────────
+  // ==========================================================================
+  // FIND BY PRODUCT FOR MANAGER
+  // ==========================================================================
 
   async findByProductForManager(
     productId: string,
@@ -328,7 +322,9 @@ export class ReviewsService {
     };
   }
 
-  // ── FindOne ──────────────────────────────────────────────────────────────────
+  // ==========================================================================
+  // FIND ONE
+  // ==========================================================================
 
   async findOne(id: string, user: CurrentUser): Promise<ReviewResponseDto> {
     const where: Record<string, unknown> = { id };
@@ -349,7 +345,9 @@ export class ReviewsService {
     return this.mapToResponse(review);
   }
 
-  // ── HasReviewed ───────────────────────────────────────────────────────────────
+  // ==========================================================================
+  // HAS REVIEWED
+  // ==========================================================================
 
   async hasReviewed(
     productId: string,
@@ -365,7 +363,9 @@ export class ReviewsService {
     return { hasReviewed: !!review };
   }
 
-  // ── GetProductRatingSummary (public) ──────────────────────────────────────────
+  // ==========================================================================
+  // GET PRODUCT RATING SUMMARY
+  // ==========================================================================
 
   async getProductRatingSummary(
     productId: string,
@@ -407,7 +407,10 @@ export class ReviewsService {
     return result;
   }
 
-  // ── Update (CLIENT own) ───────────────────────────────────────────────────────
+  // ==========================================================================
+  // UPDATE
+  // ==========================================================================
+
   async update(
     id: string,
     dto: UpdateReviewDto,
@@ -415,9 +418,21 @@ export class ReviewsService {
   ): Promise<ReviewResponseDto> {
     const review = await this.prisma.review.findFirst({
       where: { id, userId: user.id },
-      select: { productId: true },
+      select: { productId: true, rating: true, title: true, comment: true },
     });
     if (!review) throw new NotFoundException('Review not found.');
+
+    const hasChanges = this.hasReviewChanges(review, dto);
+    if (!hasChanges) {
+      this.logger.debug(
+        `No changes detected for review ${id}, returning existing`,
+      );
+      const existingReview = await this.prisma.review.findFirst({
+        where: { id },
+        include: { user: { select: { firstName: true, lastName: true } } },
+      });
+      return this.mapToResponse(existingReview!);
+    }
 
     const updated = await this.prisma.$transaction(async (tx) => {
       const saved = await tx.review.update({
@@ -431,7 +446,6 @@ export class ReviewsService {
       });
 
       await this.updateProductRatingTx(tx, review.productId, user.id);
-
       return saved;
     });
 
@@ -445,33 +459,20 @@ export class ReviewsService {
 
     this.updateCompanyRatingAsync(managerProfileId, user.id);
 
-    const response = this.mapToResponse(updated);
-    const reviewForEvent = {
-      id: response.id,
-      userId: response.userId,
-      productId: response.productId,
-      rating: response.rating,
-      title: response.title ?? null,
-      comment: response.comment ?? null,
-      isVerified: response.isVerified,
-      isVisible: response.isVisible,
-      likeCount: response.likeCount,
-      createdAt: response.createdAt,
-      updatedAt: response.updatedAt,
-    };
-
     this.appEvents.emitReviews({
       type: 'review:updated',
-      review: reviewForEvent,
+      review: updated,
       productId: review.productId,
       managerProfileId,
       triggeredBy: user.id,
     });
 
-    return response;
+    return this.mapToResponse(updated);
   }
 
-  // ── Moderate (ADMIN) ──────────────────────────────────────────────────────────
+  // ==========================================================================
+  // MODERATE (ADMIN)
+  // ==========================================================================
 
   async moderate(
     id: string,
@@ -496,7 +497,6 @@ export class ReviewsService {
       });
 
       await this.updateProductRatingTx(tx, review.productId, user.id);
-
       return saved;
     });
 
@@ -513,7 +513,9 @@ export class ReviewsService {
     return this.mapToResponse(updated);
   }
 
-  // ── Remove ────────────────────────────────────────────────────────────────────
+  // ==========================================================================
+  // REMOVE
+  // ==========================================================================
 
   async remove(id: string, user: CurrentUser): Promise<void> {
     const where: Record<string, unknown> = { id };
@@ -523,7 +525,11 @@ export class ReviewsService {
       where,
       select: { productId: true },
     });
-    if (!review) throw new NotFoundException('Review not found.');
+
+    if (!review) {
+      this.logger.debug(`Review ${id} already deleted, returning early`);
+      return;
+    }
 
     const product = await this.prisma.product.findUnique({
       where: { id: review.productId },
@@ -539,7 +545,6 @@ export class ReviewsService {
     await this.invalidateReviewsCache(review.productId);
     this.updateCompanyRatingAsync(managerProfileId, user.id);
 
-    // CORRECTION: ajouter triggeredBy
     this.appEvents.emitReviews({
       type: 'review:deleted',
       reviewId: id,
@@ -549,7 +554,9 @@ export class ReviewsService {
     });
   }
 
-  // ── ToggleLike ────────────────────────────────────────────────────────────────
+  // ==========================================================================
+  // TOGGLE LIKE
+  // ==========================================================================
 
   async toggleLike(
     id: string,
@@ -594,14 +601,23 @@ export class ReviewsService {
     }
   }
 
-  // ── Private helpers ───────────────────────────────────────────────────────────
+  // ==========================================================================
+  // PRIVATE HELPERS
+  // ==========================================================================
 
-  /**
-   * Recompute averageRating and reviewCount from visible reviews within a
-   * transaction. Must be called after any review create/update/delete/moderate.
-   */
+  private hasReviewChanges(
+    review: { rating: number; title: string | null; comment: string | null },
+    dto: UpdateReviewDto,
+  ): boolean {
+    if (dto.rating !== undefined && dto.rating !== review.rating) return true;
+    if (dto.title !== undefined && dto.title !== review.title) return true;
+    if (dto.comment !== undefined && dto.comment !== review.comment)
+      return true;
+    return false;
+  }
+
   private async updateProductRatingTx(
-    tx: Parameters<Parameters<PrismaService['$transaction']>[0]>[0],
+    tx: Prisma.TransactionClient,
     productId: string,
     triggeredBy: string,
   ): Promise<void> {
@@ -622,7 +638,6 @@ export class ReviewsService {
       },
     });
 
-    // CORRECTION: ajouter triggeredBy
     this.appEvents.emitReviews({
       type: 'rating:updated',
       productId,
@@ -634,10 +649,6 @@ export class ReviewsService {
     });
   }
 
-  /**
-   * Recompute company rating as unweighted average of its product averages.
-   * Runs outside any transaction to avoid blocking the response.
-   */
   private updateCompanyRatingAsync(
     managerProfileId: string,
     triggeredBy: string,
@@ -657,7 +668,6 @@ export class ReviewsService {
         const avg = agg._avg.averageRating ?? 0;
         const count = agg._count.id;
 
-        // CORRECTION: ajouter triggeredBy
         this.appEvents.emitReviews({
           type: 'company:rating_updated',
           managerProfileId,
@@ -676,6 +686,7 @@ export class ReviewsService {
   private async invalidateReviewsCache(productId: string): Promise<void> {
     const summaryKey = `reviews:summary:${productId}`;
     await this.redis.del(summaryKey);
+    await this.redis.delPattern(`reviews:product:${productId}:*`);
   }
 
   private buildAdminManagerWhere(

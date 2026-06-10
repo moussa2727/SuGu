@@ -1,15 +1,10 @@
 // cart.gateway.ts
-// ============================================================================
-// CART GATEWAY — étend BaseGateway
-// ============================================================================
-
 import {
   WebSocketGateway,
   SubscribeMessage,
   ConnectedSocket,
+  MessageBody,
 } from '@nestjs/websockets';
-import { UseGuards } from '@nestjs/common';
-import { WsJwtGuard } from '@/common/guards/ws-jwt.guard';
 import {
   AppEventsService,
   OrdersRealtimeEvent,
@@ -18,136 +13,151 @@ import * as baseGateway from '@/common/events/base.gateway';
 
 @WebSocketGateway({
   namespace: '/cart',
-  cors: { origin: process.env.FRONTEND_URL, credentials: true },
+  cors: { origin: process.env['FRONTEND_URL'], credentials: true },
   transports: ['websocket', 'polling'],
 })
-@UseGuards(WsJwtGuard)
 export class CartGateway extends baseGateway.BaseGateway {
   constructor(appEvents: AppEventsService) {
     super(
       {
         namespace: '/cart',
         verboseLogging: process.env['NODE_ENV'] === 'development',
+        // Le panier existe pour les visiteurs anonymes aussi
+        allowUnauthenticated: true,
       },
       appEvents,
     );
   }
 
-  // ==========================================================================
-  // IMPLÉMENTATION DE L'ABSTRACTION - GESTION DES ÉVÉNEMENTS MÉTIER
-  // ==========================================================================
+  // ── AppEvents handler ──────────────────────────────────────────────────────
 
   protected override onOrderEvent(event: OrdersRealtimeEvent): void {
     switch (event.type) {
       case 'order:created': {
-        const managerProfileId = event.order.managerProfileId;
-        if (managerProfileId) {
-          this.emitToManager(managerProfileId, 'order:created', {
-            orderId: event.order.id,
-            orderNumber: event.order.orderNumber,
-            totalAmount: event.order.totalAmount,
-            managerProfileId,
-            timestamp: new Date().toISOString(),
-          });
-        }
+        const { clientId, order } = event;
+        const managerProfileId = event.order.id;
 
-        // Notifier également le client qui a passé la commande
-        if (event.clientId) {
-          this.emitToUser(event.clientId, 'order:created', {
-            orderId: event.order.id,
-            orderNumber: event.order.orderNumber,
-            totalAmount: event.order.totalAmount,
-            status: event.order.orderStatus,
+        this.emitWithRouting(
+          'order:created',
+          {
+            orderId: order.id,
+            orderNumber: order.orderNumber,
+            totalAmount: order.totalAmount,
+            status: order.orderStatus,
             timestamp: new Date().toISOString(),
-          });
-        }
+          },
+          {
+            getClientId: () => clientId,
+            getManagerId: () => managerProfileId ?? null,
+            getEntityId: () => order.id,
+            getEntityType: () => 'orders:order',
+            additionalRooms: ['orders:live'],
+            // Ne pas diffuser en public — info privée
+            skipAdmins: false,
+          },
+        );
         break;
       }
 
       case 'order:status_changed': {
-        // Notifier le manager
-        if (event.managerProfileId) {
-          this.emitToManager(event.managerProfileId, 'order:status_changed', {
-            orderId: event.orderId,
-            orderNumber: event.orderNumber,
-            oldStatus: event.oldStatus,
-            newStatus: event.newStatus,
+        const {
+          orderId,
+          orderNumber,
+          oldStatus,
+          newStatus,
+          clientId,
+          managerProfileId,
+          triggeredBy,
+        } = event;
+        this.emitWithRouting(
+          'order:status_changed',
+          {
+            orderId,
+            orderNumber,
+            oldStatus,
+            newStatus,
+            triggeredBy,
             timestamp: new Date().toISOString(),
-          });
-        }
-
-        // Notifier le client
-        if (event.clientId) {
-          this.emitToUser(event.clientId, 'order:status_changed', {
-            orderId: event.orderId,
-            orderNumber: event.orderNumber,
-            oldStatus: event.oldStatus,
-            newStatus: event.newStatus,
-            timestamp: new Date().toISOString(),
-          });
-        }
+          },
+          {
+            getClientId: () => clientId,
+            getManagerId: () => managerProfileId,
+            getEntityId: () => orderId,
+            getEntityType: () => 'orders:order',
+            additionalRooms: ['orders:live'],
+          },
+        );
         break;
       }
 
       case 'order:payment_updated': {
-        // Notifier le manager
-        if (event.managerProfileId) {
-          this.emitToManager(event.managerProfileId, 'order:payment_updated', {
-            orderId: event.orderId,
-            orderNumber: event.orderNumber,
-            paymentStatus: event.paymentStatus,
+        const {
+          orderId,
+          orderNumber,
+          paymentStatus,
+          clientId,
+          managerProfileId,
+          triggeredBy,
+        } = event;
+        this.emitWithRouting(
+          'order:payment_updated',
+          {
+            orderId,
+            orderNumber,
+            paymentStatus,
+            triggeredBy,
             timestamp: new Date().toISOString(),
-          });
-        }
-
-        // Notifier le client
-        if (event.clientId) {
-          this.emitToUser(event.clientId, 'order:payment_updated', {
-            orderId: event.orderId,
-            orderNumber: event.orderNumber,
-            paymentStatus: event.paymentStatus,
-            timestamp: new Date().toISOString(),
-          });
-        }
+          },
+          {
+            getClientId: () => clientId,
+            getManagerId: () => managerProfileId,
+            getEntityId: () => orderId,
+            getEntityType: () => 'orders:order',
+            additionalRooms: ['orders:live'],
+          },
+        );
         break;
       }
 
       case 'order:cancelled': {
-        // Notifier le manager
-        if (event.managerProfileId) {
-          this.emitToManager(event.managerProfileId, 'order:cancelled', {
-            orderId: event.orderId,
-            orderNumber: event.orderNumber,
-            reason: event.reason || 'Annulée',
-            timestamp: new Date().toISOString(),
-          });
-        }
-
-        // Notifier le client
-        if (event.clientId) {
-          this.emitToUser(event.clientId, 'order:cancelled', {
-            orderId: event.orderId,
-            orderNumber: event.orderNumber,
-            reason: event.reason || 'Votre commande a été annulée',
-            timestamp: new Date().toISOString(),
-          });
-        }
+        const {
+          orderId,
+          orderNumber,
+          clientId,
+          managerProfileId,
+          reason,
+          triggeredBy,
+        } = event;
+        this.emitWithRouting(
+          'order:cancelled',
+          {
+            orderId,
+            orderNumber,
+            reason: reason || 'Aucune raison fournie',
+            cancelledAt: new Date().toISOString(),
+            triggeredBy,
+          },
+          {
+            getClientId: () => clientId,
+            getManagerId: () => managerProfileId,
+            getEntityId: () => orderId,
+            getEntityType: () => 'orders:order',
+            additionalRooms: ['orders:live'],
+          },
+        );
         break;
       }
 
       default: {
-        // Exhaustive type check - garantit que tous les types sont gérés
         const _exhaustiveCheck: never = event;
         this.logger.warn(
-          `Unhandled order event type: ${(_exhaustiveCheck as any).type}`,
+          `Unhandled order event: ${(_exhaustiveCheck as any).type}`,
         );
       }
     }
   }
 
-  // ==========================================================================
-  // MÉTHODES D'ÉMISSION (appelées par CartService)
-  // ==========================================================================
+  // ── Emit helpers (appelés par CartService) ─────────────────────────────────
 
   emitCartUpdated(cart: unknown, userId: string): void {
     this.emitToUser(userId, 'cart:updated', {
@@ -205,42 +215,37 @@ export class CartGateway extends baseGateway.BaseGateway {
     });
   }
 
-  // ==========================================================================
-  // MESSAGE HANDLERS
-  // ==========================================================================
+  // ── Message handlers ───────────────────────────────────────────────────────
 
   @SubscribeMessage('ping')
   handlePing(@ConnectedSocket() client: baseGateway.AuthenticatedSocket): void {
     client.emit('pong', { timestamp: new Date().toISOString() });
   }
 
+  /** Lecture publique — pas besoin d'auth pour demander un refresh */
   @SubscribeMessage('cart:refresh')
   async handleRefresh(
     @ConnectedSocket() client: baseGateway.AuthenticatedSocket,
   ): Promise<void> {
     const user = this.getUserFromSocket(client);
-    if (user && user.id) {
-      // Demander au client de recharger son panier via HTTP
+    if (user?.id) {
       client.emit('cart:needs_refresh', {
         timestamp: new Date().toISOString(),
       });
     }
   }
 
-  // ==========================================================================
-  // SURCHARGE DE sendInitialData
-  // ==========================================================================
+  // ── sendInitialData ────────────────────────────────────────────────────────
 
   protected override async sendInitialData(
     socket: baseGateway.AuthenticatedSocket,
     user: baseGateway.AuthenticatedSocket['user'] | null,
   ): Promise<void> {
-    if (!user) return;
-
     socket.emit('connected', {
       namespace: this.config.namespace,
-      userId: user.id,
-      role: user.role,
+      userId: user?.id ?? null,
+      role: user?.role ?? null,
+      authenticated: !!user,
       timestamp: new Date().toISOString(),
     });
   }

@@ -4,7 +4,6 @@ import { ValidationPipe, VersioningType, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { IoAdapter } from '@nestjs/platform-socket.io';
 import { Reflector } from '@nestjs/core';
-import './tracing';
 
 import helmet from 'helmet';
 import compression from 'compression';
@@ -13,6 +12,7 @@ import { json, urlencoded } from 'express';
 
 import { AppModule } from './app.module';
 import { QueueService } from './queue/queue.service';
+import { createCorsOriginValidator } from '@/common/utils/cors.util';
 
 async function bootstrap() {
   const logger = new Logger('Bootstrap');
@@ -99,24 +99,10 @@ async function bootstrap() {
   //
   // WebSocket origins are validated separately in WsJwtGuard.
 
-  const frontendUrl = config.getOrThrow<string>('FRONTEND_URL');
+  const checkCorsOrigin = createCorsOriginValidator();
 
   app.enableCors({
-    origin: (
-      origin: string | undefined,
-      callback: (err: Error | null, allow?: boolean) => void,
-    ) => {
-      // Allow requests with no origin (server-to-server, curl, mobile apps)
-      if (!origin) {
-        callback(null, true);
-        return;
-      }
-      if (origin === frontendUrl) {
-        callback(null, true);
-      } else {
-        callback(new Error(`CORS: origin '${origin}' not allowed`));
-      }
-    },
+    origin: checkCorsOrigin,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     allowedHeaders: [
       'Content-Type',
@@ -184,7 +170,7 @@ async function bootstrap() {
   // Pour BullMQ spécifiquement
   process.on('SIGTERM', async () => {
     const queueService = app.get(QueueService);
-    await queueService.closeAllQueues(); // ← à implémenter
+    await queueService.closeAllQueues();
     await app.close();
   });
   // ──  Listen ───────────────────────────────────────────────────────────
@@ -201,6 +187,7 @@ async function bootstrap() {
   logger.log(`Application running on port ${port}`);
   logger.log(`Environment: ${config.get<string>('NODE_ENV') ?? 'development'}`);
   logger.log(`Application running on URI: http://localhost:${port}`);
+  const frontendUrl = config.getOrThrow<string>('FRONTEND_URL');
   logger.log(`CORS origin frontend uri: ${frontendUrl}`);
   if (!isProd) {
     logger.log(`Development mode enabled`);

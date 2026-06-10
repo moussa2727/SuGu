@@ -67,8 +67,10 @@ export class OrdersController {
     @CurrentUser() user: CurrentUserPayload,
     @IdempotencyKey() idempotencyKey: string,
   ) {
-    return this.idempotencyService.execute('create-order', idempotencyKey, () =>
-      this.ordersService.create(dto, user),
+    return this.idempotencyService.execute(
+      `create-order:${user.id}`,
+      idempotencyKey,
+      () => this.ordersService.create(dto, user),
     );
   }
 
@@ -87,7 +89,7 @@ export class OrdersController {
   // ── GET /orders ───────────────────────────────────────────────────────────────
 
   @Get()
-  @Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.CLIENT) // ✅ Tous les rôles authentifiés peuvent voir leurs commandes
+  @Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.CLIENT)
   findAll(
     @Query() query: OrderQueryDto,
     @CurrentUser() user: CurrentUserPayload,
@@ -98,21 +100,33 @@ export class OrdersController {
   // ── GET /orders/:id ───────────────────────────────────────────────────────────
 
   @Get(':id')
-  @Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.CLIENT) // ✅ Tous les rôles authentifiés peuvent voir une commande spécifique
+  @Roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.CLIENT)
   findOne(@Param('id') id: string, @CurrentUser() user: CurrentUserPayload) {
     return this.ordersService.findOne(id, user);
   }
+
   // ── PATCH /orders/:id ─────────────────────────────────────────────────────────
 
   @UseGuards(RolesGuard)
   @Roles(UserRole.CLIENT)
   @Patch(':id')
+  @ApiHeader({
+    name: 'idempotency-key',
+    description:
+      "Clé d'idempotence (UUID) pour éviter les doublons de mise à jour",
+    required: true,
+  })
   update(
     @Param('id') id: string,
     @Body() dto: UpdateOrderDto,
     @CurrentUser() user: CurrentUserPayload,
+    @IdempotencyKey() idempotencyKey: string,
   ) {
-    return this.ordersService.update(id, dto, user);
+    return this.idempotencyService.execute(
+      `update-order:${id}:${JSON.stringify(dto)}`,
+      idempotencyKey,
+      () => this.ordersService.update(id, dto, user),
+    );
   }
 
   // ── PATCH /orders/:id/status ──────────────────────────────────────────────────
@@ -133,7 +147,7 @@ export class OrdersController {
     @IdempotencyKey() idempotencyKey: string,
   ) {
     return this.idempotencyService.execute(
-      `update-order-status:${id}`,
+      `update-order-status:${id}:${dto.orderStatus}`,
       idempotencyKey,
       () => this.ordersService.updateStatus(id, dto, user),
     );
@@ -156,7 +170,7 @@ export class OrdersController {
     @IdempotencyKey() idempotencyKey: string,
   ) {
     return this.idempotencyService.execute(
-      `update-payment-status:${id}`,
+      `update-payment-status:${id}:${dto.paymentStatus}`,
       idempotencyKey,
       () => this.ordersService.updatePaymentStatus(id, dto),
     );
@@ -165,10 +179,24 @@ export class OrdersController {
   // ── DELETE /orders/:id ────────────────────────────────────────────────────────
 
   @Delete(':id')
-  @Roles(UserRole.ADMIN) // ✅ Seulement les ADMINS peuvent supprimer des commandes
+  @Roles(UserRole.ADMIN)
+  @ApiHeader({
+    name: 'idempotency-key',
+    description:
+      "Clé d'idempotence (UUID) pour éviter les suppressions multiples",
+    required: true,
+  })
   @HttpCode(HttpStatus.NO_CONTENT)
-  remove(@Param('id') id: string, @CurrentUser() user: CurrentUserPayload) {
-    return this.ordersService.remove(id, user);
+  remove(
+    @Param('id') id: string,
+    @CurrentUser() user: CurrentUserPayload,
+    @IdempotencyKey() idempotencyKey: string,
+  ) {
+    return this.idempotencyService.execute(
+      `delete-order:${id}`,
+      idempotencyKey,
+      () => this.ordersService.remove(id, user),
+    );
   }
 
   // ── GET /orders/:id/invoice ───────────────────────────────────────────────────

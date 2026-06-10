@@ -45,7 +45,7 @@ export const failedJobsAlertTemplate = (data: FailedJobsAlertData): string => {
 </head>
 <body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333; max-width: 800px; margin: 0 auto; padding: 20px;">
   <div style="background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); padding: 30px; border-radius: 10px 10px 0 0; text-align: center;">
-    <h1 style="color: white; margin: 0; font-size: 24px;">🚨 Alerte Système</h1>
+    <h1 style="color: white; margin: 0; font-size: 24px;"> Alerte Système</h1>
     <p style="color: #e0e0e0; margin: 10px 0 0 0;">${data.companyName} - Backend</p>
   </div>
   
@@ -54,7 +54,7 @@ export const failedJobsAlertTemplate = (data: FailedJobsAlertData): string => {
     
     <div style="background: #f8d7da; border: 1px solid #f5c6cb; border-radius: 5px; padding: 15px; margin: 20px 0;">
       <p style="margin: 0; font-size: 18px;">
-        <strong>⚠️ Total des échecs :</strong> 
+        <strong>Total des échecs :</strong> 
         <span style="color: #dc3545; font-size: 24px;">${data.totalFailed}</span> job(s)
       </p>
     </div>

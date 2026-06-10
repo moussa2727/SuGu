@@ -110,17 +110,13 @@ export class RefreshTokenRepository {
     return result.count;
   }
 
-
   /**
-   * Rotation sécurisée dans une transaction atomique.
-   * 
-   *  CRITIQUE : Les garde-fous sont vérifiés AVANT toute modification
-   * pour éviter de perdre l'ancien token si la rotation est refusée.
-   * 
-   * Deux garde-fous avant toute rotation :
-   *   1. MAX_REFRESH_TOKEN_ROTATION : nombre de rotations atteint → SESSION_EXPIRED
-   *   2. SESSION_MAX_DURATION_MS    : durée de vie absolue depuis createdAt
-   *      dépassée → SESSION_EXPIRED
+   * Rotation sécurisée dans une transaction atomique AVEC IDEMPOTENCE.
+   *
+   * Si deux requêtes parallèles tentent de roter le même token :
+   * - La première rotation réussit et crée un nouveau token
+   * - La seconde rotation détecte que l'ancien token est déjà inactif
+   *   et retourne le token déjà créé (au lieu d'échouer avec 401)
    */
   async rotateToken(
     oldTokenId: string,
@@ -134,10 +130,36 @@ export class RefreshTokenRepository {
       });
 
       if (!oldToken) {
+        this.logger.warn(`rotateToken: Token ${oldTokenId} non trouvé`);
         throw new UnauthorizedException('Token introuvable');
       }
 
-      // 2.  GARDE-FOU 1 : Vérifier la limite de rotation AVANT toute modification
+      // 2.  IDEMPOTENCE : Vérifier si ce token a déjà été roté
+      if (!oldToken.isActive) {
+        // L'ancien token est déjà inactif → chercher le token de remplacement
+        const replacementToken = await tx.refreshToken.findFirst({
+          where: {
+            userId: oldToken.userId,
+            previousTokenId: oldTokenId,
+            isActive: true,
+          },
+        });
+
+        if (replacementToken) {
+          this.logger.log(
+            `rotateToken: Token déjà roté, retour du token existant ${replacementToken.id}`,
+          );
+          return replacementToken;
+        }
+
+        // Token inactif mais pas de remplacement trouvé → probablement expiré
+        this.logger.warn(
+          `rotateToken: Token ${oldTokenId} inactif sans remplacement`,
+        );
+        throw new UnauthorizedException('Token invalide ou expiré');
+      }
+
+      // 3. GARDE-FOU 1 : Vérifier la limite de rotation
       if (oldToken.rotationCount >= AuthConstants.MAX_REFRESH_TOKEN_ROTATION) {
         await tx.refreshToken.update({
           where: { id: oldTokenId },
@@ -148,11 +170,11 @@ export class RefreshTokenRepository {
           },
         });
         throw new UnauthorizedException(
-          'Nombre maximum de rotations atteint, veuillez vous reconnecter'
+          'Nombre maximum de rotations atteint, veuillez vous reconnecter',
         );
       }
 
-      // 3.  GARDE-FOU 2 : Vérifier la durée de vie absolue AVANT toute modification
+      // 4. GARDE-FOU 2 : Vérifier la durée de vie absolue
       const sessionAgeMs = Date.now() - oldToken.createdAt.getTime();
       if (sessionAgeMs >= AuthConstants.SESSION_MAX_DURATION_MS) {
         await tx.refreshToken.update({
@@ -164,21 +186,84 @@ export class RefreshTokenRepository {
           },
         });
         throw new UnauthorizedException(
-          'Durée maximale de session atteinte, veuillez vous reconnecter'
+          'Durée maximale de session atteinte, veuillez vous reconnecter',
         );
       }
 
-      // 4.  Toutes les vérifications sont passées, on peut maintenant invalider l'ancien
+      // 5. Vérifier si un token avec la même valeur existe déjà (contrainte unique)
+      const existingToken = await tx.refreshToken.findUnique({
+        where: { token: newToken },
+      });
+
+      if (existingToken) {
+        if (
+          existingToken.isActive &&
+          existingToken.userId === oldToken.userId
+        ) {
+          this.logger.log(
+            `rotateToken: Token duplicate trouvé mais actif, retour existant`,
+          );
+          return existingToken;
+        }
+
+        // Supprimer le token dupliqué inactif
+        await tx.refreshToken.delete({
+          where: { id: existingToken.id },
+        });
+        this.logger.log(`rotateToken: Token dupliqué inactif supprimé`);
+      }
+
+      // 6. Limite de sessions actives
+      const activeSessions = await tx.refreshToken.count({
+        where: {
+          userId: oldToken.userId,
+          isActive: true,
+          expiresAt: { gt: new Date() },
+        },
+      });
+
+      if (activeSessions >= AuthConstants.MAX_ACTIVE_SESSIONS_PER_USER) {
+        const oldestSession = await tx.refreshToken.findFirst({
+          where: {
+            userId: oldToken.userId,
+            isActive: true,
+            expiresAt: { gt: new Date() },
+          },
+          orderBy: { createdAt: 'asc' },
+        });
+
+        if (oldestSession) {
+          await tx.refreshToken.update({
+            where: { id: oldestSession.id },
+            data: {
+              isActive: false,
+              deactivatedAt: new Date(),
+              revocationReason: RevocationReason.ADMIN_REVOKE,
+            },
+          });
+        }
+      }
+
+      // 7. Désactiver l'ancien token (rotation normale)
       await tx.refreshToken.update({
         where: { id: oldTokenId },
         data: {
           isActive: false,
-          // Pas de revocationReason pour une rotation normale
+          deactivatedAt: new Date(),
         },
       });
 
-      // 5. Créer le nouveau token
-      return tx.refreshToken.create({
+      // 8. Mettre à jour la session associée
+      await tx.session.updateMany({
+        where: { sessionId: oldToken.sessionId, isActive: true },
+        data: {
+          expiresAt: newExpiresAt,
+          lastActivity: new Date(),
+        },
+      });
+
+      // 9. Créer le nouveau token
+      const newRefreshToken = await tx.refreshToken.create({
         data: {
           userId: oldToken.userId,
           token: newToken,
@@ -192,6 +277,13 @@ export class RefreshTokenRepository {
           previousTokenId: oldTokenId,
         },
       });
+
+      this.logger.log(
+        `rotateToken: Rotation réussie ${oldTokenId} → ${newRefreshToken.id} ` +
+          `(rotation ${oldToken.rotationCount + 1}/${AuthConstants.MAX_REFRESH_TOKEN_ROTATION})`,
+      );
+
+      return newRefreshToken;
     });
   }
 

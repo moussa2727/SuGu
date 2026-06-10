@@ -10,10 +10,10 @@ export const AuthConstants = {
   REMEMBER_ME_EXPIRATION: '14d',
 
   SESSION_INACTIVITY_LIMIT_MS: 60 * 60 * 1000, // 1 heure
-  
+
   //  AJOUT : Durée de vie maximale d'un token révoqué (30 jours)
   REVOKED_TOKEN_MAX_AGE_MS: 30 * 24 * 60 * 60 * 1000, // 30 jours
-  
+
   //  AJOUT : Période de rétention des logs (90 jours)
   LOG_RETENTION_DAYS: 90,
 

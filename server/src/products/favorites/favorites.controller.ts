@@ -1,5 +1,6 @@
+// favorites.controller.ts - Version Cookie corrigée
 // ============================================================================
-// FAVORITES CONTROLLER
+// FAVORITES CONTROLLER - Version Cookie
 // ============================================================================
 
 import {
@@ -10,19 +11,20 @@ import {
   Body,
   Param,
   Query,
-  Headers,
   UseGuards,
   HttpCode,
   HttpStatus,
-  BadRequestException,
+  Res,
+  Req,
 } from '@nestjs/common';
 import {
   ApiTags,
   ApiOperation,
   ApiResponse,
   ApiBearerAuth,
-  ApiHeader,
+  ApiCookieAuth,
 } from '@nestjs/swagger';
+import type { Response, Request } from 'express';
 import { JwtAuthGuard } from '@/common/guards/jwt-auth.guard';
 import { Public } from '@/common/decorators/public.decorator';
 import * as currentUserInterface from '@/interfaces/current-user.interface';
@@ -48,6 +50,7 @@ export class FavoritesController {
   @Get()
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()
+  @ApiCookieAuth()
   @ApiOperation({
     summary: "Récupérer tous les favoris de l'utilisateur connecté",
   })
@@ -129,22 +132,30 @@ export class FavoritesController {
     @CurrentUser() user: currentUserInterface.CurrentUser,
     @Body() dto: SyncFavoritesDto,
   ): Promise<SyncFavoritesResultDto> {
-    // On retourne directement le résultat du service qui contient maintenant les 4 champs
     return this.favoritesService.syncFavorites(user.id, dto.favoriteIds);
   }
-  // ==================== ROUTES ANONYMES (avec sessionId) ====================
+
+  // ==================== ROUTES ANONYMES (avec Cookie) ====================
 
   @Public()
   @Get('anonymous')
-  @ApiHeader({ name: 'x-session-id', required: true })
-  @ApiOperation({ summary: "Récupérer les favoris d'une session anonyme" })
+  @ApiOperation({
+    summary: "Récupérer les favoris d'une session anonyme (cookie)",
+  })
   @ApiResponse({ status: 200, type: FavoritesListResponseDto })
   async getAnonymousFavorites(
-    @Headers('x-session-id') sessionId: string,
+    @Req() req: Request,
     @Query() query: FavoriteQueryDto,
   ): Promise<FavoritesListResponseDto> {
+    const sessionId = req.cookies?.favorite_session;
     if (!sessionId) {
-      throw new BadRequestException('x-session-id header requis');
+      return {
+        data: [],
+        total: 0,
+        page: query.page || 1,
+        limit: query.limit || 50,
+        totalPages: 0,
+      };
     }
     return this.favoritesService.getFavorites(
       undefined,
@@ -157,16 +168,23 @@ export class FavoritesController {
   @Public()
   @Post('anonymous')
   @HttpCode(HttpStatus.CREATED)
-  @ApiHeader({ name: 'x-session-id', required: true })
-  @ApiOperation({ summary: 'Ajouter un produit aux favoris (anonyme)' })
+  @ApiOperation({
+    summary: 'Ajouter un produit aux favoris (anonyme avec cookie)',
+  })
   @ApiResponse({ status: 201, type: FavoriteResponseDto })
   async addAnonymousFavorite(
-    @Headers('x-session-id') sessionId: string,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
     @Body() dto: AddFavoriteDto,
   ): Promise<FavoriteResponseDto> {
+    let sessionId = req.cookies?.favorite_session;
+
     if (!sessionId) {
-      throw new BadRequestException('x-session-id header requis');
+      sessionId = this.favoritesService.generateSessionId();
+      const cookie = this.favoritesService.getCookieOptions();
+      res.cookie(cookie.name, sessionId, cookie.options);
     }
+
     return this.favoritesService.addFavorite(
       dto.productId,
       undefined,
@@ -177,30 +195,28 @@ export class FavoritesController {
   @Public()
   @Delete('anonymous/:productId')
   @HttpCode(HttpStatus.NO_CONTENT)
-  @ApiHeader({ name: 'x-session-id', required: true })
-  @ApiOperation({ summary: 'Supprimer un produit des favoris (anonyme)' })
+  @ApiOperation({
+    summary: 'Supprimer un produit des favoris (anonyme avec cookie)',
+  })
   @ApiResponse({ status: 204, description: 'Favori supprimé' })
   async removeAnonymousFavorite(
-    @Headers('x-session-id') sessionId: string,
+    @Req() req: Request,
     @Param('productId') productId: string,
   ): Promise<void> {
-    if (!sessionId) {
-      throw new BadRequestException('x-session-id header requis');
-    }
+    const sessionId = req.cookies?.favorite_session;
+    if (!sessionId) return;
     await this.favoritesService.removeFavorite(productId, undefined, sessionId);
   }
 
   @Public()
   @Get('anonymous/check/:productId')
-  @ApiHeader({ name: 'x-session-id', required: true })
-  @ApiOperation({
-    summary: 'Vérifier si un produit est dans les favoris (anonyme)',
-  })
+  @ApiOperation({ summary: 'Vérifier un favori (anonyme avec cookie)' })
   @ApiResponse({ status: 200, type: Boolean })
   async checkAnonymousFavorite(
-    @Headers('x-session-id') sessionId: string,
+    @Req() req: Request,
     @Param('productId') productId: string,
   ): Promise<{ isFavorite: boolean }> {
+    const sessionId = req.cookies?.favorite_session;
     if (!sessionId) {
       return { isFavorite: false };
     }
@@ -214,12 +230,14 @@ export class FavoritesController {
 
   @Public()
   @Get('anonymous/count')
-  @ApiHeader({ name: 'x-session-id', required: true })
-  @ApiOperation({ summary: "Compter les favoris d'une session anonyme" })
+  @ApiOperation({
+    summary: "Compter les favoris d'une session anonyme (cookie)",
+  })
   @ApiResponse({ status: 200, type: FavoriteCountDto })
   async countAnonymousFavorites(
-    @Headers('x-session-id') sessionId: string,
+    @Req() req: Request,
   ): Promise<FavoriteCountDto> {
+    const sessionId = req.cookies?.favorite_session;
     if (!sessionId) {
       return { count: 0 };
     }
@@ -231,27 +249,36 @@ export class FavoritesController {
   }
 
   // ==================== ROUTE DE FUSION (post-login) ====================
-  @Post('merge/:sessionId')
+
+  @Post('merge')
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()
   @HttpCode(HttpStatus.OK)
   @ApiResponse({ status: 200, type: SyncFavoritesResultDto })
   async mergeSessionFavorites(
     @CurrentUser() user: currentUserInterface.CurrentUser,
-    @Param('sessionId') sessionId: string,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
   ): Promise<SyncFavoritesResultDto> {
-    // APPEL CORRIGÉ : (userId, sessionId) et retour direct
+    const sessionId = req.cookies?.favorite_session;
+
+    if (!sessionId) {
+      return {
+        merged: 0,
+        added: 0,
+        removed: 0,
+        total: await this.favoritesService.countFavorites(user.id),
+      };
+    }
+
     const result = await this.favoritesService.mergeSessionFavorites(
       user.id,
       sessionId,
     );
 
-    // Ne reconstruisez pas l'objet manuellement sauf si vous mettez tous les champs :
-    return {
-      merged: result.merged,
-      added: result.added,
-      removed: result.removed,
-      total: result.total,
-    };
+    // Supprimer le cookie de session après fusion
+    res.clearCookie('favorite_session', { path: '/' });
+
+    return result;
   }
 }
