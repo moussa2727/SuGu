@@ -1,131 +1,143 @@
-'use client';
+"use client";
 
-import { Minus, Plus, Trash2, AlertTriangle, Loader2 } from 'lucide-react';
-import { Button } from '@/components/ui/button';
-import { cn } from '@/lib/utils';
-import { useCart } from '@/hooks/useCart';
-import type { CartItem as CartItemType } from '@/types/cart';
+import { Button } from "@/src/components/ui/button";
+import { Separator } from "@/src/components/ui/separator";
+import { useCart } from "@/src/hooks/useCart";
+import { Minus, Plus, Trash2 } from "lucide-react";
+import Image from "next/image";
+import { useState } from "react";
 
 interface CartItemProps {
-  item: CartItemType;
-  className?: string;
+  item: {
+    id: string; // Changé de number à string
+    name: string;
+    price: number;
+    image: string;
+    quantity: number;
+  };
+  isLast: boolean;
 }
 
-export function CartItem({ item, className }: CartItemProps) {
-  // ✅ Utilisation directe du hook useCart
-  const { updateCartItem, removeFromCart, isLoading } = useCart();
-  
-  const isUpdating = isLoading;
+export default function CartItem({ item, isLast }: CartItemProps) {
+  const { removeFromCart, updateCartItem, isLoading } = useCart();
+  const [isUpdating, setIsUpdating] = useState(false);
 
-  const handleIncrement = async () => {
-    if (item.quantity < 100) {
-      await updateCartItem(item.id, { quantity: item.quantity + 1 });
-    }
-  };
+  const handleUpdateQuantity = async (newQuantity: number) => {
+    if (isUpdating) return;
 
-  const handleDecrement = async () => {
-    if (item.quantity > 1) {
-      await updateCartItem(item.id, { quantity: item.quantity - 1 });
+    setIsUpdating(true);
+    try {
+      await updateCartItem(item.id, { quantity: newQuantity });
+    } catch (error) {
+      console.error("Erreur lors de la mise à jour de la quantité", error);
+    } finally {
+      setIsUpdating(false);
     }
   };
 
   const handleRemove = async () => {
-    await removeFromCart(item.id);
+    try {
+      await removeFromCart(item.id);
+    } catch (error) {
+      console.error("Erreur lors de la suppression", error);
+    }
+  };
+
+  // Vérifier si l'URL de l'image est valide
+  const isValidImageUrl = (url: string): boolean => {
+    if (!url) return false;
+    const invalidDomains = ["example.com", "example.org", "example.net"];
+    try {
+      const urlObj = new URL(url);
+      return !invalidDomains.includes(urlObj.hostname);
+    } catch {
+      return false;
+    }
+  };
+
+  const getImageUrl = () => {
+    if (!isValidImageUrl(item.image)) {
+      return `/images/placeholder-product.jpg`;
+    }
+    return item.image;
   };
 
   return (
-    <div className={cn('bg-white rounded-xl border border-gray-100 p-4 space-y-4', className)}>
-      {/* Header with status */}
-      <div className='flex items-start justify-between gap-4'>
-        <div className='flex items-start gap-4 flex-1 min-w-0'>
-          {/* Product Image */}
-          <div className='w-20 h-20 bg-gray-50 rounded-lg overflow-hidden shrink-0'>
-            {item.productImage ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                src={item.productImage}
-                alt={item.productName}
-                className='w-full h-full object-cover'
-              />
-            ) : (
-              <div className='w-full h-full flex items-center justify-center'>
-                <span className='text-2xl opacity-30'>📦</span>
-              </div>
-            )}
+    <div>
+      <div className="flex items-start gap-4">
+        <div className="relative w-25 h-25">
+          <Image
+            src={getImageUrl()}
+            alt={item.name}
+            fill
+            sizes="100px"
+            className="rounded-lg object-cover bg-linear-to-br from-blue-50 to-white"
+            onError={(e) => {
+              (e.target as HTMLImageElement).src =
+                "/images/placeholder-product.jpg";
+            }}
+          />
+        </div>
+
+        <div className="flex-1 min-w-0">
+          <div className="flex items-start justify-between">
+            <div className="flex-1 min-w-0 pr-4">
+              <h2 className="font-semibold text-blue-800 line-clamp-2 group-hover:text-red-500 transition-colors">
+                {item.name}
+              </h2>
+              <p className="text-sm text-blue-500 mt-1">
+                {item.price.toLocaleString()} FCFA / unité
+              </p>
+            </div>
+
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={handleRemove}
+              disabled={isLoading}
+              className="text-blue-400 hover:text-red-500 hover:bg-red-50 h-8 w-8 shrink-0 transition-all duration-200"
+            >
+              <Trash2 className="h-4 w-4" />
+            </Button>
           </div>
 
-          {/* Product Info */}
-          <div className='flex-1 min-w-0'>
-            <h3 className='font-medium text-gray-900 truncate'>
-              {item.productName}
-            </h3>
-            <p className='text-sm text-gray-500 mt-1'>
-              {item.unitPrice.toFixed(2)} €
-            </p>
+          <div className="flex items-center justify-between mt-4">
+            <div className="flex items-center border border-blue-100 rounded-lg">
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={() =>
+                  handleUpdateQuantity(Math.max(1, item.quantity - 1))
+                }
+                disabled={item.quantity <= 1 || isUpdating || isLoading}
+                className="h-8 w-8 rounded-r-none text-blue-600 hover:text-red-500 hover:bg-red-50 transition-all duration-200 disabled:opacity-50"
+              >
+                <Minus className="h-3 w-3" />
+              </Button>
+              <span className="px-4 py-2 min-w-12.5 text-center text-sm font-medium text-blue-800">
+                {item.quantity}
+              </span>
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={() => handleUpdateQuantity(item.quantity + 1)}
+                disabled={isUpdating || isLoading}
+                className="h-8 w-8 rounded-l-none text-blue-600 hover:text-red-500 hover:bg-red-50 transition-all duration-200 disabled:opacity-50"
+              >
+                <Plus className="h-3 w-3" />
+              </Button>
+            </div>
 
-            {/* Warnings */}
-            {(item.priceChanged || item.isUnavailable || item.stockChanged) && (
-              <div className='flex items-center gap-1.5 mt-2 text-xs text-orange-600'>
-                <AlertTriangle className='h-3.5 w-3.5' />
-                {item.isUnavailable && <span>Produit indisponible</span>}
-                {item.priceChanged && <span>Prix modifié</span>}
-                {item.stockChanged && <span>Stock insuffisant</span>}
-              </div>
-            )}
+            <div className="text-right">
+              <p className="text-lg font-bold text-red-500">
+                {(item.price * item.quantity).toLocaleString()} FCFA
+              </p>
+            </div>
           </div>
         </div>
-
-        {/* Remove Button */}
-        <Button
-          variant='ghost'
-          size='icon'
-          onClick={handleRemove}
-          disabled={isUpdating}
-          className='text-gray-400 hover:text-red-500 hover:bg-red-50'
-        >
-          {isUpdating ? (
-            <Loader2 className='h-4 w-4 animate-spin' />
-          ) : (
-            <Trash2 className='h-4 w-4' />
-          )}
-        </Button>
       </div>
 
-      {/* Quantity and Subtotal */}
-      <div className='flex items-center justify-between'>
-        <div className='flex items-center gap-1 bg-gray-50 rounded-lg p-1'>
-          <button
-            onClick={handleDecrement}
-            disabled={item.quantity <= 1 || isUpdating}
-            className='w-8 h-8 rounded-md flex items-center justify-center hover:bg-white transition-colors disabled:opacity-50'
-          >
-            <Minus className='h-3.5 w-3.5' />
-          </button>
-          <span className='w-10 text-center text-sm font-medium'>
-            {item.quantity}
-          </span>
-          <button
-            onClick={handleIncrement}
-            disabled={item.quantity >= 100 || isUpdating}
-            className='w-8 h-8 rounded-md flex items-center justify-center hover:bg-white transition-colors disabled:opacity-50'
-          >
-            <Plus className='h-3.5 w-3.5' />
-          </button>
-        </div>
-
-        <div className='text-right'>
-          <p className='font-semibold text-gray-900'>
-            {item.subtotal.toFixed(2)} €
-          </p>
-          {item.priceChanged && (
-            <p className='text-xs text-gray-400 line-through'>
-              {(item.currentPrice * item.quantity).toFixed(2)} €
-            </p>
-          )}
-        </div>
-      </div>
+      {!isLast && <Separator className="mt-4 bg-blue-100" />}
     </div>
   );
 }
-
-export default CartItem;

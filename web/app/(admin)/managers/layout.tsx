@@ -1,16 +1,21 @@
-'use client';
+"use client";
 
 // app/(admin)/managers/layout.tsx
+import * as React from "react";
+import { Suspense, useEffect, useState } from "react";
+import dynamic from "next/dynamic";
+import { AuthRedirectGuard } from "@/src/components/auth/AuthRedirectGuard";
+import { ManagerLoader } from "@/src/components/shared/managers/manager-loader";
+import { ManagerSidebar } from "@/src/components/shared/managers/manager-sidebar";
+import { cn } from "@/src/lib/utils";
 
-import * as React from 'react';
-import { Suspense, useEffect, useState } from 'react';
-import { AuthRedirectGuard } from '@/components/auth/AuthRedirectGuard';
-import { ManagerSidebar } from '@/components/shared/managers/manager-sidebar';
-import { cn } from '@/lib/utils';
-import { useAuthStore } from '@/stores/auth.store';
-import { ManagerLoader } from '@/components/shared/managers/manager-loader';
-import WebSocketStatus from '@/components/websocket/WebSocketStatus';
-import { useWsStore } from '@/stores/ws.store';
+const WebSocketStatus = dynamic(
+  () =>
+    import("@/src/components/websocket/WebSocketStatus").then(
+      (mod) => mod.WebSocketStatus,
+    ),
+  { ssr: false },
+);
 
 export default function ManagersLayout({
   children,
@@ -19,54 +24,43 @@ export default function ManagersLayout({
 }) {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [isMounted, setIsMounted] = useState(false);
-  const { initialized } = useWsStore();
-  const accessToken = useAuthStore((s) => s.accessToken);
 
   useEffect(() => {
     setIsMounted(true);
   }, []);
 
-  useEffect(() => {
-    if (!initialized || !accessToken) return;
-    
-    if (process.env.NODE_ENV === 'development') {
-      console.log('[Manager Layout] WebSocket initialized, accessToken present');
-    }
-  }, [initialized, accessToken]);
-
   return (
-    <AuthRedirectGuard allowedRoles={['MANAGER']}>
-      <div className='relative min-h-screen w-full'>
+    <AuthRedirectGuard allowedRoles={["MANAGER"]} redirectTo="/connexion">
+      <div className="relative min-h-screen w-full">
         <div className="fixed top-4 right-4 z-50">
-                       <WebSocketStatus compact />
-         
+          <WebSocketStatus compact />
         </div>
-        
+
         <ManagerSidebar
           collapsed={sidebarCollapsed}
           onToggle={() => setSidebarCollapsed(!sidebarCollapsed)}
-          basePath='/managers'
+          basePath="/managers"
         />
 
         <main
           className={cn(
-            'transition-all duration-300 ease-in-out min-h-screen',
-            'ml-0',
-            sidebarCollapsed ? 'lg:ml-13' : 'lg:ml-52',
+            "transition-all duration-300 ease-in-out min-h-screen",
+            "ml-0",
+            sidebarCollapsed ? "lg:ml-13" : "lg:ml-52",
           )}
         >
           <Suspense
             fallback={
-              <div className='flex items-center justify-center min-h-[calc(100vh-73px)]'>
+              <div className="flex items-center justify-center min-h-[calc(100vh-73px)]">
                 <ManagerLoader />
               </div>
             }
           >
             <div
               className={cn(
-                'p-6 md:p-8 lg:p-10 transition-all duration-500',
+                "p-6 md:p-8 lg:p-10 transition-all duration-500",
                 isMounted &&
-                  'animate-in fade-in slide-in-from-bottom-4 duration-500',
+                  "animate-in fade-in slide-in-from-bottom-4 duration-500",
               )}
             >
               {children}

@@ -1,8 +1,8 @@
-import type { Metadata } from 'next';
+import type { Metadata } from "next";
 
 export const metadata: Metadata = {
-  title: 'SuGu - Analytics Manager',
-  description: 'Tableau de bord et statistiques de votre entreprise',
+  title: "SuGu - Analytics Manager",
+  description: "Tableau de bord et statistiques de votre entreprise",
   robots: {
     index: false,
     follow: false,
@@ -12,7 +12,7 @@ export const metadata: Metadata = {
     },
   },
   icons: {
-    icon: '/favicon.png',
+    icon: "/favicon.png",
   },
 };
 

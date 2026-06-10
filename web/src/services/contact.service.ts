@@ -2,8 +2,7 @@
 // SERVICE - CONTACTS
 // ============================================================================
 // services/contact.service.ts
-
-import { apiClient } from '@/lib/api-client';
+import { apiClient } from "@/src/lib/api-client";
 import type {
   Contact,
   ContactListResponse,
@@ -13,7 +12,7 @@ import type {
   RespondContactData,
   ContactQueryParams,
   MarkAllAsReadResponse,
-} from '@/types/contact';
+} from "@/src/types/contact";
 
 class ContactService {
   private static instance: ContactService;
@@ -32,8 +31,7 @@ class ContactService {
    * @public
    */
   async createContact(data: CreateContactData): Promise<Contact> {
-    const response = await apiClient.post<Contact>('/contacts', data);
-    return response.data;
+    return apiClient.post<Contact>("/contacts", data);
   }
 
   // ==================== ADMIN ROUTES ====================
@@ -44,8 +42,9 @@ class ContactService {
    * Récupérer tous les messages de contact (paginated)
    * @admin
    */
-  async getAllContacts(params?: ContactQueryParams): Promise<ContactListResponse> {
-    // Convertir ContactQueryParams en Record<string, unknown> pour apiClient
+  async getAllContacts(
+    params?: ContactQueryParams,
+  ): Promise<ContactListResponse> {
     const queryParams: Record<string, unknown> = {};
     if (params) {
       Object.entries(params).forEach(([key, value]) => {
@@ -54,11 +53,10 @@ class ContactService {
         }
       });
     }
-    
-    const response = await apiClient.get<ContactListResponse>('/admin/contacts/all', { 
-      params: queryParams 
+
+    return apiClient.get<ContactListResponse>("/admin/contacts/all", {
+      params: queryParams,
     });
-    return response.data;
   }
 
   /**
@@ -66,8 +64,7 @@ class ContactService {
    * @admin
    */
   async getContactStatistics(): Promise<ContactStatistics> {
-    const response = await apiClient.get<ContactStatistics>('/admin/contacts/statistics');
-    return response.data;
+    return apiClient.get<ContactStatistics>("/admin/contacts/statistics");
   }
 
   /**
@@ -75,8 +72,7 @@ class ContactService {
    * @admin
    */
   async getUnreadCount(): Promise<UnreadCountResponse> {
-    const response = await apiClient.get<UnreadCountResponse>('/admin/contacts/unread-count');
-    return response.data;
+    return apiClient.get<UnreadCountResponse>("/admin/contacts/unread-count");
   }
 
   /**
@@ -84,17 +80,18 @@ class ContactService {
    * @admin
    */
   async getContactById(id: string): Promise<Contact> {
-    const response = await apiClient.get<Contact>(`/admin/contacts/${id}`);
-    return response.data;
+    return apiClient.get<Contact>(`/admin/contacts/${id}`);
   }
 
   /**
    * Répondre à un message
    * @admin
    */
-  async respondToContact(id: string, data: RespondContactData): Promise<Contact> {
-    const response = await apiClient.patch<Contact>(`/admin/contacts/${id}/respond`, data);
-    return response.data;
+  async respondToContact(
+    id: string,
+    data: RespondContactData,
+  ): Promise<Contact> {
+    return apiClient.patch<Contact>(`/admin/contacts/${id}/respond`, data);
   }
 
   /**
@@ -102,8 +99,7 @@ class ContactService {
    * @admin
    */
   async markContactAsRead(id: string, isRead: boolean): Promise<Contact> {
-    const response = await apiClient.patch<Contact>(`/admin/contacts/${id}/read`, { isRead });
-    return response.data;
+    return apiClient.patch<Contact>(`/admin/contacts/${id}/read`, { isRead });
   }
 
   /**
@@ -111,8 +107,9 @@ class ContactService {
    * @admin
    */
   async markAllContactsAsRead(): Promise<MarkAllAsReadResponse> {
-    const response = await apiClient.post<MarkAllAsReadResponse>('/admin/contacts/mark-all-read');
-    return response.data;
+    return apiClient.post<MarkAllAsReadResponse>(
+      "/admin/contacts/mark-all-read",
+    );
   }
 
   /**
@@ -121,8 +118,8 @@ class ContactService {
    * @param permanent - true = suppression définitive, false = soft delete
    */
   async deleteContact(id: string, permanent: boolean = false): Promise<void> {
-    await apiClient.delete(`/admin/contacts/${id}/delete`, { 
-      params: { permanent } 
+    await apiClient.delete(`/admin/contacts/${id}/delete`, {
+      params: { permanent },
     });
   }
 }

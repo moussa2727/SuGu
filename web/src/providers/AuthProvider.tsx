@@ -1,41 +1,29 @@
 // providers/AuthProvider.tsx
+// ============================================================================
+// Responsabilité unique : restaurer la session auth au montage.
+// L'initialisation WebSocket est entièrement déléguée à WsProvider.
+// ============================================================================
+"use client";
 
-'use client';
+import { useEffect, useState, type ReactNode } from "react";
+import { useAuthStore } from "@/src/stores/auth.store";
 
-import { useEffect, useState } from 'react';
-import { useAuthStore } from '@/stores/auth.store';
-import { useWsStore } from '@/stores/ws.store';
-import { authService } from '@/services/auth.service';
-import { onTokenRefreshed } from '@/websocket/core/ws-auth-bridge';
-
-export function AuthProvider() {
-  const { user, isAuthenticated, accessToken, setAccessToken, reset } = useAuthStore();
-  const { initialize, initialized } = useWsStore();
+export function AuthProvider({ children }: { children: ReactNode }) {
+  const { user, accessToken, isAuthenticated, refreshUser, reset } =
+    useAuthStore();
   const [isRestoring, setIsRestoring] = useState(true);
 
   useEffect(() => {
     const restoreSession = async () => {
-      if (!isAuthenticated || !user) {
+      // Déjà authentifié (hydration du store persisté)
+      if (isAuthenticated && user && accessToken) {
         setIsRestoring(false);
         return;
       }
 
-      if (accessToken) {
-        setIsRestoring(false);
-        return;
-      }
-
+      // Tenter de restaurer via le cookie refresh_token
       try {
-        const response = await authService.refreshToken();
-        // ✅ Correction: response est directement { access_token: string }
-        const token = response.access_token;
-        
-        setAccessToken(token);
-        onTokenRefreshed(token);
-
-        if (!initialized) {
-          initialize(user.role as 'CLIENT' | 'MANAGER' | 'ADMIN', token);
-        }
+        await refreshUser();
       } catch {
         reset();
       } finally {
@@ -47,5 +35,5 @@ export function AuthProvider() {
   }, []);
 
   if (isRestoring) return null;
-  return null;
+  return <>{children}</>;
 }

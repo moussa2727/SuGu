@@ -12,8 +12,7 @@
 //   UserQueryDto          : page?, limit? (max 100), role?, isActive?, search?, sortBy?, sortOrder?
 //   BulkUserOperationDto  : userIds* (uuid[]), reason?
 // ============================================================================
-
-import { z } from 'zod';
+import { z } from "zod";
 
 const passwordRegex =
   /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[@$!%*?&])[A-Za-z\d@$!%*?&]{8,}$/;
@@ -27,22 +26,22 @@ const phoneRegex = /^\+?[\d\s.\-()]{7,20}$/;
 export const createUserSchema = z.object({
   firstName: z
     .string()
-    .min(2, 'Le prénom doit contenir au moins 2 caractères')
-    .max(50, 'Le prénom ne peut pas dépasser 50 caractères'),
+    .min(2, "Le prénom doit contenir au moins 2 caractères")
+    .max(50, "Le prénom ne peut pas dépasser 50 caractères"),
   lastName: z
     .string()
-    .min(2, 'Le nom doit contenir au moins 2 caractères')
-    .max(50, 'Le nom ne peut pas dépasser 50 caractères'),
-  email: z.string().email('Email invalide'),
-  phone: z.string().regex(phoneRegex, 'Format de téléphone invalide'),
+    .min(2, "Le nom doit contenir au moins 2 caractères")
+    .max(50, "Le nom ne peut pas dépasser 50 caractères"),
+  email: z.string().email("Email invalide"),
+  phone: z.string().regex(phoneRegex, "Format de téléphone invalide"),
   password: z
     .string()
-    .min(8, 'Le mot de passe doit contenir au moins 8 caractères')
+    .min(8, "Le mot de passe doit contenir au moins 8 caractères")
     .regex(
       passwordRegex,
-      'Le mot de passe doit contenir une majuscule, une minuscule, un chiffre et un caractère spécial',
+      "Le mot de passe doit contenir une majuscule, une minuscule, un chiffre et un caractère spécial",
     ),
-  role: z.enum(['CLIENT', 'MANAGER', 'ADMIN']).optional(),
+  role: z.enum(["CLIENT", "MANAGER", "ADMIN"]).optional(),
 });
 
 // ---------------------------------------------------------------------------
@@ -51,25 +50,28 @@ export const createUserSchema = z.object({
 export const updateUserSchema = z.object({
   firstName: z
     .string()
-    .min(2, 'Le prénom doit contenir au moins 2 caractères')
-    .max(50, 'Le prénom ne peut pas dépasser 50 caractères')
+    .min(2, "Le prénom doit contenir au moins 2 caractères")
+    .max(50, "Le prénom ne peut pas dépasser 50 caractères")
     .optional(),
   lastName: z
     .string()
-    .min(2, 'Le nom doit contenir au moins 2 caractères')
-    .max(50, 'Le nom ne peut pas dépasser 50 caractères')
+    .min(2, "Le nom doit contenir au moins 2 caractères")
+    .max(50, "Le nom ne peut pas dépasser 50 caractères")
     .optional(),
-  email: z.string().email('Email invalide').optional(),
-  phone: z.string().regex(phoneRegex, 'Format de téléphone invalide').optional(),
+  email: z.string().email("Email invalide").optional(),
+  phone: z
+    .string()
+    .regex(phoneRegex, "Format de téléphone invalide")
+    .optional(),
   password: z
     .string()
-    .min(8, 'Le mot de passe doit contenir au moins 8 caractères')
+    .min(8, "Le mot de passe doit contenir au moins 8 caractères")
     .regex(
       passwordRegex,
-      'Le mot de passe doit contenir une majuscule, une minuscule, un chiffre et un caractère spécial',
+      "Le mot de passe doit contenir une majuscule, une minuscule, un chiffre et un caractère spécial",
     )
     .optional(),
-  role: z.enum(['CLIENT', 'MANAGER', 'ADMIN']).optional(),
+  role: z.enum(["CLIENT", "MANAGER", "ADMIN"]).optional(),
 });
 
 // ---------------------------------------------------------------------------
@@ -80,21 +82,24 @@ export const updateUserSchema = z.object({
 export const updateProfileSchema = z.object({
   firstName: z
     .string()
-    .min(2, 'Le prénom doit contenir au moins 2 caractères')
-    .max(50, 'Le prénom ne peut pas dépasser 50 caractères')
+    .min(2, "Le prénom doit contenir au moins 2 caractères")
+    .max(50, "Le prénom ne peut pas dépasser 50 caractères")
     .optional(),
   lastName: z
     .string()
-    .min(2, 'Le nom doit contenir au moins 2 caractères')
-    .max(50, 'Le nom ne peut pas dépasser 50 caractères')
+    .min(2, "Le nom doit contenir au moins 2 caractères")
+    .max(50, "Le nom ne peut pas dépasser 50 caractères")
     .optional(),
-  phone: z.string().regex(phoneRegex, 'Format de téléphone invalide').optional(),
+  phone: z
+    .string()
+    .regex(phoneRegex, "Format de téléphone invalide")
+    .optional(),
   password: z
     .string()
-    .min(8, 'Le mot de passe doit contenir au moins 8 caractères')
+    .min(8, "Le mot de passe doit contenir au moins 8 caractères")
     .regex(
       passwordRegex,
-      'Le mot de passe doit contenir une majuscule, une minuscule, un chiffre et un caractère spécial',
+      "Le mot de passe doit contenir une majuscule, une minuscule, un chiffre et un caractère spécial",
     )
     .optional(),
 });
@@ -114,7 +119,7 @@ export const updateUserStatusSchema = z.object({
 // reason requis côté backend si rétrogradation MANAGER → CLIENT
 // ---------------------------------------------------------------------------
 export const updateRoleSchema = z.object({
-  role: z.enum(['CLIENT', 'MANAGER', 'ADMIN']),
+  role: z.enum(["CLIENT", "MANAGER", "ADMIN"]),
   reason: z.string().optional(),
 });
 
@@ -124,8 +129,8 @@ export const updateRoleSchema = z.object({
 // ---------------------------------------------------------------------------
 export const suspendUserSchema = z.object({
   /** ISO 8601 datetime string */
-  until: z.string().datetime('Format de date invalide'),
-  reason: z.string().min(1, 'La raison est requise'),
+  until: z.string().datetime("Format de date invalide"),
+  reason: z.string().min(1, "La raison est requise"),
 });
 
 // ---------------------------------------------------------------------------
@@ -134,21 +139,30 @@ export const suspendUserSchema = z.object({
 export const userQueryParamsSchema = z.object({
   page: z.coerce.number().int().positive().optional().default(1),
   limit: z.coerce.number().int().positive().max(100).optional().default(10),
-  role: z.enum(['CLIENT', 'MANAGER', 'ADMIN']).optional(),
+  role: z.enum(["CLIENT", "MANAGER", "ADMIN"]).optional(),
   isActive: z.coerce.boolean().optional(),
   search: z.string().optional(),
   sortBy: z
-    .enum(['createdAt', 'email', 'firstName', 'lastName', 'loginCount', 'updatedAt'])
+    .enum([
+      "createdAt",
+      "email",
+      "firstName",
+      "lastName",
+      "loginCount",
+      "updatedAt",
+    ])
     .optional()
-    .default('createdAt'),
-  sortOrder: z.enum(['asc', 'desc']).optional().default('desc'),
+    .default("createdAt"),
+  sortOrder: z.enum(["asc", "desc"]).optional().default("desc"),
 });
 
 // ---------------------------------------------------------------------------
 // POST /admin/users/bulk/activate|deactivate — reflète BulkUserOperationDto
 // ---------------------------------------------------------------------------
 export const bulkUserOperationSchema = z.object({
-  userIds: z.array(z.string().uuid('ID utilisateur invalide')).min(1, 'Au moins un ID est requis'),
+  userIds: z
+    .array(z.string().uuid("ID utilisateur invalide"))
+    .min(1, "Au moins un ID est requis"),
   reason: z.string().optional(),
 });
 

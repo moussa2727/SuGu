@@ -1,9 +1,28 @@
 // hooks/useUsers.ts
-
-import { useUserStore } from '@/stores/user.store';
+import { useEffect, useRef } from "react";
+import { useUserStore } from "@/src/stores/user.store";
+import { useAuth } from "./useAuth";
+import { useUsersWs } from "./useWs";
 
 export const useUsers = () => {
+  const { user } = useAuth();
   const store = useUserStore();
+  const { isConnected } = useUsersWs();
+
+  // FIX : stabiliser la référence de store.fetchUsers pour éviter une boucle infinie.
+  // store est recréé à chaque render dans Zustand si utilisé directement dans les deps.
+  const fetchUsersRef = useRef(store.fetchUsers);
+  const fetchUserByIdRef = useRef(store.fetchUserById);
+  fetchUsersRef.current = store.fetchUsers;
+  fetchUserByIdRef.current = store.fetchUserById;
+
+  useEffect(() => {
+    if (user?.role === "ADMIN" && isConnected) {
+      fetchUsersRef.current();
+    }
+  }, [user?.role, user?.id, isConnected]);
+
+  // WS : WsProvider → user.store
 
   return {
     // State
@@ -18,7 +37,7 @@ export const useUsers = () => {
     sessions: store.sessions,
     userActivity: store.userActivity,
 
-    // Actions directes (sans wrapper)
+    // Actions
     fetchUsers: store.fetchUsers,
     fetchUserById: store.fetchUserById,
     createUser: store.createUser,
@@ -28,6 +47,7 @@ export const useUsers = () => {
     updateUserRole: store.updateUserRole,
     suspendUser: store.suspendUser,
     unsuspendUser: store.unsuspendUser,
+    updateMyProfile: store.updateMyProfile,
     updateAdminProfile: store.updateAdminProfile,
     fetchStats: store.fetchStats,
     searchUsers: store.searchUsers,
@@ -37,7 +57,6 @@ export const useUsers = () => {
     fetchUserActivity: store.fetchUserActivity,
     bulkActivate: store.bulkActivate,
     bulkDeactivate: store.bulkDeactivate,
-    logoutAll: store.logoutAll,
     setSelectedUser: store.setSelectedUser,
     clearError: store.clearError,
     reset: store.reset,

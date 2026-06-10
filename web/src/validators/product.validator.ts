@@ -1,7 +1,6 @@
 // validators/product.validator.ts (Corrigé)
 // ============================================================================
-
-import { z } from 'zod';
+import { z } from "zod";
 
 const slugRegex = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
@@ -12,22 +11,23 @@ export const discountSchema = z.object({
 });
 
 export const createProductSchema = z.object({
-  name: z.string()
-    .min(2, 'Le nom doit contenir au moins 2 caractères')
-    .max(200, 'Le nom ne peut pas dépasser 200 caractères'),
-  slug: z.string()
-    .regex(slugRegex, 'Le slug doit être en kebab-case (ex: mon-produit)')
+  name: z
+    .string()
+    .min(2, "Le nom doit contenir au moins 2 caractères")
+    .max(200, "Le nom ne peut pas dépasser 200 caractères"),
+  slug: z
+    .string()
+    .regex(slugRegex, "Le slug doit être en kebab-case (ex: mon-produit)")
     .optional(),
   reference: z.string().max(100).optional(),
   description: z.string().optional(),
-  price: z.number()
-    .min(0.01, 'Le prix doit être supérieur à 0'),
-  photoUrl: z.string().url('URL de photo invalide'),
+  price: z.number().min(0.01, "Le prix doit être supérieur à 0"),
+  photoUrl: z.string().url("URL de photo invalide"),
   photoPublicId: z.string().optional(),
   stockQuantity: z.number().int().min(0).optional().default(0),
   lowStockThreshold: z.number().int().min(0).optional().default(5),
   discount: discountSchema.optional(),
-  categoryId: z.string().uuid('ID de catégorie invalide'),
+  categoryId: z.string().uuid("ID de catégorie invalide"),
   tagIds: z.array(z.string().uuid()).optional(),
   managerProfileId: z.string().uuid().optional(),
   photoMetadata: z.record(z.string(), z.unknown()).optional(),
@@ -58,23 +58,25 @@ export const productQueryParamsSchema = z.object({
   managerId: z.string().uuid().optional(),
   isActive: z.coerce.boolean().optional(),
   lowStock: z.coerce.boolean().optional(),
+  isOutOfStock: z.coerce.boolean().optional(),
   minPrice: z.coerce.number().min(0).optional(),
   maxPrice: z.coerce.number().min(0).optional(),
-  sortBy: z.string().optional().default('createdAt'),
-  order: z.enum(['asc', 'desc']).optional().default('desc'),
+  minRating: z.coerce.number().min(0).max(5).optional(),
+  sortBy: z.string().optional().default("createdAt"),
+  order: z.enum(["asc", "desc"]).optional().default("desc"),
 });
 
 export const stockMovementSchema = z.object({
-  quantity: z.number().int().min(1, 'La quantité doit être au moins 1'),
-  type: z.enum(['ADD', 'REMOVE'], {
-    message: 'Le type doit être ADD ou REMOVE',
+  quantity: z.number().int().min(1, "La quantité doit être au moins 1"),
+  type: z.enum(["ADD", "REMOVE"], {
+    message: "Le type doit être ADD ou REMOVE",
   }),
   reason: z.string().optional(),
   reference: z.string().optional(),
 });
 
 export const priceUpdateSchema = z.object({
-  price: z.number().min(0.01, 'Le prix doit être supérieur à 0'),
+  price: z.number().min(0.01, "Le prix doit être supérieur à 0"),
   discountPrice: z.number().min(0).nullable().optional(),
   reason: z.string().optional(),
 });

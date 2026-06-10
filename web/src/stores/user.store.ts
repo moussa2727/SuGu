@@ -1,8 +1,9 @@
 // stores/user.store.ts
-
-import { create } from 'zustand';
-import { userService, type UpdateAdminProfileData } from '@/services/user.service';
-import { useAuthStore } from '@/stores/auth.store';
+import {
+  userService,
+  type UpdateAdminProfileData,
+} from "@/src/services/user.service";
+import { useAuthStore } from "@/src/stores/auth.store";
 import type {
   User,
   UserStats,
@@ -15,8 +16,8 @@ import type {
   UserActivity,
   UserSearchResult,
   BulkOperationResponse,
-  LogoutAllResponse,
-} from '@/types/auth';
+} from "@/src/types/auth";
+import { create } from "zustand";
 
 interface UserStoreState {
   users: User[];
@@ -35,23 +36,46 @@ interface UserStoreState {
   createUser: (data: CreateUserData) => Promise<User | null>;
   updateUser: (id: string, data: AdminUpdateUserData) => Promise<User | null>;
   deleteUser: (id: string) => Promise<boolean>;
-  updateUserStatus: (id: string, data: UpdateUserStatusData) => Promise<User | null>;
+  updateUserStatus: (
+    id: string,
+    data: UpdateUserStatusData,
+  ) => Promise<User | null>;
   updateUserRole: (id: string, data: UpdateRoleData) => Promise<User | null>;
-  suspendUser: (id: string, until: string, reason: string) => Promise<User | null>;
+  suspendUser: (
+    id: string,
+    until: string,
+    reason: string,
+  ) => Promise<User | null>;
   unsuspendUser: (id: string) => Promise<User | null>;
+  updateMyProfile: (
+    data: Partial<UpdateAdminProfileData>,
+  ) => Promise<User | null>;
   updateAdminProfile: (data: UpdateAdminProfileData) => Promise<User | null>;
   fetchStats: () => Promise<void>;
   searchUsers: (query: string, limit?: number) => Promise<UserSearchResult[]>;
   exportUsers: () => Promise<Blob | null>;
   fetchUserSessions: (id: string) => Promise<void>;
   revokeAllUserSessions: (id: string) => Promise<boolean>;
-  fetchUserActivity: (id: string, page?: number, limit?: number) => Promise<void>;
-  bulkActivate: (userIds: string[], reason?: string) => Promise<BulkOperationResponse | null>;
-  bulkDeactivate: (userIds: string[], reason?: string) => Promise<BulkOperationResponse | null>;
-  logoutAll: () => Promise<LogoutAllResponse | null>;
+  fetchUserActivity: (
+    id: string,
+    page?: number,
+    limit?: number,
+  ) => Promise<void>;
+  bulkActivate: (
+    userIds: string[],
+    reason?: string,
+  ) => Promise<BulkOperationResponse | null>;
+  bulkDeactivate: (
+    userIds: string[],
+    reason?: string,
+  ) => Promise<BulkOperationResponse | null>;
   setSelectedUser: (user: User | null) => void;
   clearError: () => void;
   reset: () => void;
+
+  /** WebSocket (WsProvider) */
+  handleUsersListRefresh: () => void;
+  handleUserProfileRefresh: (userId: string) => void;
 }
 
 const initialState = {
@@ -74,7 +98,11 @@ export const useUserStore = create<UserStoreState>((set, get) => ({
     set({ isLoading: true, error: null });
     try {
       const { page = 1, limit = 10 } = params;
-      const response = await userService.getAllUsers({ ...params, page, limit });
+      const response = await userService.getAllUsers({
+        ...params,
+        page,
+        limit,
+      });
       set({
         users: response.data,
         total: response.total,
@@ -85,7 +113,10 @@ export const useUserStore = create<UserStoreState>((set, get) => ({
     } catch (error) {
       set({
         isLoading: false,
-        error: error instanceof Error ? error.message : 'Erreur lors du chargement des utilisateurs',
+        error:
+          error instanceof Error
+            ? error.message
+            : "Erreur lors du chargement des utilisateurs",
       });
     }
   },
@@ -99,7 +130,8 @@ export const useUserStore = create<UserStoreState>((set, get) => ({
     } catch (error) {
       set({
         isLoading: false,
-        error: error instanceof Error ? error.message : 'Utilisateur non trouvé',
+        error:
+          error instanceof Error ? error.message : "Utilisateur non trouvé",
       });
       return null;
     }
@@ -113,8 +145,11 @@ export const useUserStore = create<UserStoreState>((set, get) => ({
       set({ users: [user, ...users], total: total + 1, isLoading: false });
       return user;
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Erreur lors de la création';
-      set({ isLoading: false, error: message });
+      set({
+        isLoading: false,
+        error:
+          error instanceof Error ? error.message : "Erreur lors de la création",
+      });
       return null;
     }
   },
@@ -133,7 +168,10 @@ export const useUserStore = create<UserStoreState>((set, get) => ({
     } catch (error) {
       set({
         isLoading: false,
-        error: error instanceof Error ? error.message : 'Erreur lors de la mise à jour',
+        error:
+          error instanceof Error
+            ? error.message
+            : "Erreur lors de la mise à jour",
       });
       return null;
     }
@@ -154,7 +192,10 @@ export const useUserStore = create<UserStoreState>((set, get) => ({
     } catch (error) {
       set({
         isLoading: false,
-        error: error instanceof Error ? error.message : 'Erreur lors de la suppression',
+        error:
+          error instanceof Error
+            ? error.message
+            : "Erreur lors de la suppression",
       });
       return false;
     }
@@ -170,17 +211,18 @@ export const useUserStore = create<UserStoreState>((set, get) => ({
         selectedUser: selectedUser?.id === id ? updatedUser : selectedUser,
         isLoading: false,
       });
-
       const authUser = useAuthStore.getState().user;
       if (authUser?.id === id) {
         useAuthStore.getState().updateUser(updatedUser);
       }
-
       return updatedUser;
     } catch (error) {
       set({
         isLoading: false,
-        error: error instanceof Error ? error.message : 'Erreur lors du changement de statut',
+        error:
+          error instanceof Error
+            ? error.message
+            : "Erreur lors du changement de statut",
       });
       return null;
     }
@@ -196,17 +238,18 @@ export const useUserStore = create<UserStoreState>((set, get) => ({
         selectedUser: selectedUser?.id === id ? updatedUser : selectedUser,
         isLoading: false,
       });
-
       const authUser = useAuthStore.getState().user;
       if (authUser?.id === id) {
         useAuthStore.getState().updateUser(updatedUser);
       }
-
       return updatedUser;
     } catch (error) {
       set({
         isLoading: false,
-        error: error instanceof Error ? error.message : 'Erreur lors du changement de rôle',
+        error:
+          error instanceof Error
+            ? error.message
+            : "Erreur lors du changement de rôle",
       });
       return null;
     }
@@ -226,7 +269,10 @@ export const useUserStore = create<UserStoreState>((set, get) => ({
     } catch (error) {
       set({
         isLoading: false,
-        error: error instanceof Error ? error.message : 'Erreur lors de la suspension',
+        error:
+          error instanceof Error
+            ? error.message
+            : "Erreur lors de la suspension",
       });
       return null;
     }
@@ -246,7 +292,35 @@ export const useUserStore = create<UserStoreState>((set, get) => ({
     } catch (error) {
       set({
         isLoading: false,
-        error: error instanceof Error ? error.message : 'Erreur lors de la levée de suspension',
+        error:
+          error instanceof Error
+            ? error.message
+            : "Erreur lors de la levée de suspension",
+      });
+      return null;
+    }
+  },
+
+  updateMyProfile: async (data) => {
+    set({ isLoading: true, error: null });
+    try {
+      const updatedUser = await userService.updateMyProfile(data);
+      const { users, selectedUser } = get();
+      useAuthStore.getState().updateUser(updatedUser);
+      set({
+        users: users.map((u) => (u.id === updatedUser.id ? updatedUser : u)),
+        selectedUser:
+          selectedUser?.id === updatedUser.id ? updatedUser : selectedUser,
+        isLoading: false,
+      });
+      return updatedUser;
+    } catch (error) {
+      set({
+        isLoading: false,
+        error:
+          error instanceof Error
+            ? error.message
+            : "Erreur lors de la mise à jour",
       });
       return null;
     }
@@ -257,19 +331,21 @@ export const useUserStore = create<UserStoreState>((set, get) => ({
     try {
       const updatedUser = await userService.updateAdminProfile(data);
       const { users, selectedUser } = get();
-
       useAuthStore.getState().updateUser(updatedUser);
-
       set({
         users: users.map((u) => (u.id === updatedUser.id ? updatedUser : u)),
-        selectedUser: selectedUser?.id === updatedUser.id ? updatedUser : selectedUser,
+        selectedUser:
+          selectedUser?.id === updatedUser.id ? updatedUser : selectedUser,
         isLoading: false,
       });
       return updatedUser;
     } catch (error) {
       set({
         isLoading: false,
-        error: error instanceof Error ? error.message : 'Erreur lors de la mise à jour',
+        error:
+          error instanceof Error
+            ? error.message
+            : "Erreur lors de la mise à jour",
       });
       return null;
     }
@@ -283,7 +359,10 @@ export const useUserStore = create<UserStoreState>((set, get) => ({
     } catch (error) {
       set({
         isLoading: false,
-        error: error instanceof Error ? error.message : 'Erreur lors du chargement des statistiques',
+        error:
+          error instanceof Error
+            ? error.message
+            : "Erreur lors du chargement des statistiques",
       });
     }
   },
@@ -293,7 +372,10 @@ export const useUserStore = create<UserStoreState>((set, get) => ({
       return await userService.searchUsers(query, limit);
     } catch (error) {
       set({
-        error: error instanceof Error ? error.message : 'Erreur lors de la recherche',
+        error:
+          error instanceof Error
+            ? error.message
+            : "Erreur lors de la recherche",
       });
       return [];
     }
@@ -308,7 +390,8 @@ export const useUserStore = create<UserStoreState>((set, get) => ({
     } catch (error) {
       set({
         isLoading: false,
-        error: error instanceof Error ? error.message : "Erreur lors de l'export",
+        error:
+          error instanceof Error ? error.message : "Erreur lors de l'export",
       });
       return null;
     }
@@ -322,7 +405,10 @@ export const useUserStore = create<UserStoreState>((set, get) => ({
     } catch (error) {
       set({
         isLoading: false,
-        error: error instanceof Error ? error.message : 'Erreur lors du chargement des sessions',
+        error:
+          error instanceof Error
+            ? error.message
+            : "Erreur lors du chargement des sessions",
       });
     }
   },
@@ -336,7 +422,10 @@ export const useUserStore = create<UserStoreState>((set, get) => ({
     } catch (error) {
       set({
         isLoading: false,
-        error: error instanceof Error ? error.message : 'Erreur lors de la révocation des sessions',
+        error:
+          error instanceof Error
+            ? error.message
+            : "Erreur lors de la révocation des sessions",
       });
       return false;
     }
@@ -350,7 +439,10 @@ export const useUserStore = create<UserStoreState>((set, get) => ({
     } catch (error) {
       set({
         isLoading: false,
-        error: error instanceof Error ? error.message : "Erreur lors du chargement de l'activité",
+        error:
+          error instanceof Error
+            ? error.message
+            : "Erreur lors du chargement de l'activité",
       });
     }
   },
@@ -366,7 +458,10 @@ export const useUserStore = create<UserStoreState>((set, get) => ({
     } catch (error) {
       set({
         isLoading: false,
-        error: error instanceof Error ? error.message : "Erreur lors de l'activation massive",
+        error:
+          error instanceof Error
+            ? error.message
+            : "Erreur lors de l'activation massive",
       });
       return null;
     }
@@ -383,36 +478,33 @@ export const useUserStore = create<UserStoreState>((set, get) => ({
     } catch (error) {
       set({
         isLoading: false,
-        error: error instanceof Error ? error.message : 'Erreur lors de la désactivation massive',
+        error:
+          error instanceof Error
+            ? error.message
+            : "Erreur lors de la désactivation massive",
       });
       return null;
     }
   },
 
-  logoutAll: async () => {
-    set({ isLoading: true, error: null });
-    try {
-      const result = await userService.logoutAll();
-      set({ isLoading: false });
-      return result;
-    } catch (error) {
-      set({
-        isLoading: false,
-        error: error instanceof Error ? error.message : 'Erreur lors de la déconnexion massive',
-      });
-      return null;
+  setSelectedUser: (user) => set({ selectedUser: user }),
+  clearError: () => set({ error: null }),
+
+  handleUsersListRefresh: () => {
+    void get().fetchUsers();
+    void get().fetchStats();
+  },
+
+  handleUserProfileRefresh: (userId) => {
+    const authUser = useAuthStore.getState().user;
+    if (authUser?.id === userId) {
+      void useAuthStore.getState().refreshUser();
+    }
+    void get().fetchUserById(userId);
+    if (authUser?.role === "ADMIN") {
+      void get().fetchUsers();
     }
   },
 
-  setSelectedUser: (user) => {
-    set({ selectedUser: user });
-  },
-
-  clearError: () => {
-    set({ error: null });
-  },
-
-  reset: () => {
-    set(initialState);
-  },
+  reset: () => set(initialState),
 }));

@@ -1,7 +1,6 @@
 // services/company.service.ts (Corrigé)
 // ============================================================================
-
-import { apiClient } from '@/lib/api-client';
+import { apiClient } from "@/src/lib/api-client";
 import type {
   Company,
   CompanyListResponse,
@@ -10,7 +9,7 @@ import type {
   UpdateCompanyData,
   UpdateCompanyStatusData,
   CompanyQueryParams,
-} from '@/types/company';
+} from "@/src/types/company";
 
 class CompanyService {
   private static instance: CompanyService;
@@ -22,25 +21,46 @@ class CompanyService {
     return CompanyService.instance;
   }
 
-  private async uploadFile<T>(url: string, file: File): Promise<T> {
-    const baseURL = process.env.NEXT_PUBLIC_API_URL;
-    if (!baseURL) throw new Error('NEXT_PUBLIC_API_URL is not defined');
+  private getIdempotencyKey(): string {
+    if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
+      return crypto.randomUUID();
+    }
 
-    const fullUrl = baseURL.endsWith('/')
+    return `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+  }
+
+  private getIdempotencyHeaders(): HeadersInit {
+    return {
+      "idempotency-key": this.getIdempotencyKey(),
+    };
+  }
+
+  private async uploadFile<T>(
+    url: string,
+    file: File,
+    headers: HeadersInit = {},
+  ): Promise<T> {
+    const baseURL = process.env.NEXT_PUBLIC_API_URL;
+    if (!baseURL) throw new Error("NEXT_PUBLIC_API_URL is not defined");
+
+    const fullUrl = baseURL.endsWith("/")
       ? `${baseURL.slice(0, -1)}${url}`
       : `${baseURL}${url}`;
 
     const formData = new FormData();
-    formData.append('file', file);
+    formData.append("file", file);
 
     const response = await fetch(fullUrl, {
-      method: 'POST',
-      credentials: 'include',
+      method: "POST",
+      credentials: "include",
+      headers,
       body: formData,
     });
 
     if (!response.ok) {
-      const error = await response.json().catch(() => ({})) as { message?: string };
+      const error = (await response.json().catch(() => ({}))) as {
+        message?: string;
+      };
       throw new Error(error.message || `HTTP ${response.status}`);
     }
 
@@ -51,40 +71,55 @@ class CompanyService {
 
   // POST /companies
   async createMyCompany(data: CreateCompanyData): Promise<Company> {
-    const response = await apiClient.post<Company>('/companies', data);
-    return response.data;
+    return apiClient.post<Company>(
+      "/companies",
+      data,
+      undefined,
+      this.getIdempotencyHeaders(),
+    );
   }
 
   // GET /companies/my-company
   async getMyCompany(): Promise<Company> {
-    const response = await apiClient.get<Company>('/companies/my-company');
-    return response.data;
+    return apiClient.get<Company>("/companies/my-company");
   }
 
   // GET /companies/my-company/stats
   async getMyCompanyStats(): Promise<CompanyStats> {
-    const response = await apiClient.get<CompanyStats>('/companies/my-company/stats');
-    return response.data;
+    return apiClient.get<CompanyStats>("/companies/my-company/stats");
   }
 
   // PATCH /companies/my-company
   async updateMyCompany(data: UpdateCompanyData): Promise<Company> {
-    const response = await apiClient.patch<Company>('/companies/my-company', data);
-    return response.data;
+    return apiClient.patch<Company>(
+      "/companies/my-company",
+      data,
+      undefined,
+      this.getIdempotencyHeaders(),
+    );
   }
 
   // PATCH /companies/my-company/deactivate
-  async deactivateMyCompany(reason?: string): Promise<{ message: string; productsDeactivated: number }> {
-    const response = await apiClient.patch<{ message: string; productsDeactivated: number }>(
-      '/companies/my-company/deactivate',
-      { reason }
+  async deactivateMyCompany(
+    reason?: string,
+  ): Promise<{ message: string; productsDeactivated: number }> {
+    return apiClient.patch<{ message: string; productsDeactivated: number }>(
+      "/companies/my-company/deactivate",
+      { reason },
+      undefined,
+      this.getIdempotencyHeaders(),
     );
-    return response.data;
   }
 
   // POST /companies/my-company/logo
-  async uploadMyLogo(file: File): Promise<{ logoUrl: string; publicId: string }> {
-    return this.uploadFile<{ logoUrl: string; publicId: string }>('/companies/my-company/logo', file);
+  async uploadMyLogo(
+    file: File,
+  ): Promise<{ logoUrl: string; publicId: string }> {
+    return this.uploadFile<{ logoUrl: string; publicId: string }>(
+      "/companies/my-company/logo",
+      file,
+      this.getIdempotencyHeaders(),
+    );
   }
 
   // ==================== PUBLIC ROUTES ====================
@@ -92,8 +127,7 @@ class CompanyService {
   // GET /companies/slug/:slug
   async findCompanyBySlug(slug: string): Promise<Company | null> {
     try {
-      const response = await apiClient.get<Company>(`/companies/slug/${slug}`);
-      return response.data;
+      return apiClient.get<Company>(`/companies/slug/${slug}`);
     } catch {
       return null;
     }
@@ -102,7 +136,9 @@ class CompanyService {
   // ==================== ADMIN ROUTES ====================
 
   // GET /companies
-  async getAllCompanies(params: CompanyQueryParams = {}): Promise<CompanyListResponse> {
+  async getAllCompanies(
+    params: CompanyQueryParams = {},
+  ): Promise<CompanyListResponse> {
     const queryParams: Record<string, unknown> = {};
     Object.entries(params).forEach(([key, value]) => {
       if (value !== undefined && value !== null) {
@@ -110,63 +146,88 @@ class CompanyService {
       }
     });
 
-    const response = await apiClient.get<CompanyListResponse>('/companies', {
+    return apiClient.get<CompanyListResponse>("/companies", {
       params: queryParams,
     });
-    return response.data;
   }
 
   // GET /companies/:id
   async getCompanyById(id: string): Promise<Company> {
-    const response = await apiClient.get<Company>(`/companies/${id}`);
-    return response.data;
+    return apiClient.get<Company>(`/companies/${id}`);
   }
 
   // GET /companies/:id/stats
   async getCompanyStats(id: string): Promise<CompanyStats> {
-    const response = await apiClient.get<CompanyStats>(`/companies/${id}/stats`);
-    return response.data;
+    return apiClient.get<CompanyStats>(`/companies/${id}/stats`);
   }
 
   // PATCH /companies/:id
   async updateCompany(id: string, data: UpdateCompanyData): Promise<Company> {
-    const response = await apiClient.patch<Company>(`/companies/${id}`, data);
-    return response.data;
+    return apiClient.patch<Company>(
+      `/companies/${id}`,
+      data,
+      undefined,
+      this.getIdempotencyHeaders(),
+    );
   }
 
   // PATCH /companies/:id/status
-  async updateCompanyStatus(id: string, data: UpdateCompanyStatusData): Promise<Company> {
-    const response = await apiClient.patch<Company>(`/companies/${id}/status`, data);
-    return response.data;
+  async updateCompanyStatus(
+    id: string,
+    data: UpdateCompanyStatusData,
+  ): Promise<Company> {
+    return apiClient.patch<Company>(
+      `/companies/${id}/status`,
+      data,
+      undefined,
+      this.getIdempotencyHeaders(),
+    );
   }
 
   // PATCH /companies/:id/activate
-  async activateCompany(id: string): Promise<{ message: string; productsReactivated: number }> {
-    const response = await apiClient.patch<{ message: string; productsReactivated: number }>(
+  async activateCompany(
+    id: string,
+  ): Promise<{ message: string; productsReactivated: number }> {
+    return apiClient.patch<{ message: string; productsReactivated: number }>(
       `/companies/${id}/activate`,
-      {}
+      {},
+      undefined,
+      this.getIdempotencyHeaders(),
     );
-    return response.data;
   }
 
   // PATCH /companies/:id/deactivate
-  async deactivateCompany(id: string, reason?: string): Promise<{ message: string; productsDeactivated: number }> {
-    const response = await apiClient.patch<{ message: string; productsDeactivated: number }>(
+  async deactivateCompany(
+    id: string,
+    reason?: string,
+  ): Promise<{ message: string; productsDeactivated: number }> {
+    return apiClient.patch<{ message: string; productsDeactivated: number }>(
       `/companies/${id}/deactivate`,
-      { reason }
+      { reason },
+      undefined,
+      this.getIdempotencyHeaders(),
     );
-    return response.data;
   }
 
   // DELETE /companies/:id
   async deleteCompany(id: string): Promise<{ message: string }> {
-    const response = await apiClient.delete<{ message: string }>(`/companies/${id}`);
-    return response.data;
+    return apiClient.delete<{ message: string }>(
+      `/companies/${id}`,
+      undefined,
+      this.getIdempotencyHeaders(),
+    );
   }
 
   // POST /companies/:id/logo
-  async uploadCompanyLogo(id: string, file: File): Promise<{ logoUrl: string; publicId: string }> {
-    return this.uploadFile<{ logoUrl: string; publicId: string }>(`/companies/${id}/logo`, file);
+  async uploadCompanyLogo(
+    id: string,
+    file: File,
+  ): Promise<{ logoUrl: string; publicId: string }> {
+    return this.uploadFile<{ logoUrl: string; publicId: string }>(
+      `/companies/${id}/logo`,
+      file,
+      this.getIdempotencyHeaders(),
+    );
   }
 }
 

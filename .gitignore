@@ -1,1 +1,15 @@
 node_modules
+.env
+.env.local
+.env.development
+.env.test
+.env.production
+
+.web/.next
+.web/.node_modules
+
+.server/.backups/*
+.server/.logs/*
+.server/dist/*
+
+.server/.node_modules

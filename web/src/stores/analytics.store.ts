@@ -2,9 +2,7 @@
 // STORE - ANALYTICS
 // ============================================================================
 // stores/analytics.store.ts
-
-import { create } from 'zustand';
-import { analyticsService } from '@/services/analytics.service';
+import { analyticsService } from "@/src/services/analytics.service";
 import type {
   DashboardStats,
   SalesReportItem,
@@ -12,11 +10,11 @@ import type {
   ManagerStats,
   ManagerDashboardStats,
   Commission,
-  CommissionListResponse,
   RevenueCalculation,
   ManagerDashboardComparison,
   ManagerComparisonParams,
-} from '@/types/analytics';
+} from "@/src/types/analytics";
+import { create } from "zustand";
 
 interface AnalyticsStoreState {
   // State
@@ -29,38 +27,58 @@ interface AnalyticsStoreState {
   commissionsSummary: { totalCommissions: number; totalAmount: number };
   comparisonData: ManagerDashboardComparison | null;
   revenueCalculation: RevenueCalculation | null;
-  
+
   // UI State
   isLoading: boolean;
   error: string | null;
-  
+
   // Pagination / Filters
   salesDays: number;
   topProductsLimit: number;
-  
+
   // Actions - Global Dashboard (ADMIN)
   fetchDashboardStats: () => Promise<void>;
   fetchSalesReport: (days?: number) => Promise<void>;
   fetchTopProducts: (limit?: number) => Promise<void>;
   fetchManagerStats: () => Promise<void>;
-  
+
   // Actions - Manager Dashboard
-  fetchManagerDashboard: (managerId: string, from?: string, to?: string) => Promise<void>;
-  fetchManagerRevenueCalculation: (managerId: string, from?: string, to?: string) => Promise<void>;
+  fetchManagerDashboard: (
+    managerId: string,
+    from?: string,
+    to?: string,
+  ) => Promise<void>;
+  fetchManagerRevenueCalculation: (
+    managerId: string,
+    from?: string,
+    to?: string,
+  ) => Promise<void>;
   fetchManagerComparison: (params: ManagerComparisonParams) => Promise<void>;
-  
+
   // Actions - Commissions
-  fetchManagerCommissions: (managerId: string, period?: string) => Promise<void>;
+  fetchManagerCommissions: (
+    managerId: string,
+    period?: string,
+  ) => Promise<void>;
   fetchAllCommissions: (managerId?: string) => Promise<void>;
-  
+
   // Actions - Export
-  exportManagerData: (managerId: string, format: 'PDF' | 'CSV', from?: string, to?: string) => Promise<string | null>;
-  
+  exportManagerData: (
+    managerId: string,
+    format: "PDF" | "CSV",
+    from?: string,
+    to?: string,
+  ) => Promise<string | null>;
+
   // Utils
   clearError: () => void;
   reset: () => void;
   setSalesDays: (days: number) => void;
   setTopProductsLimit: (limit: number) => void;
+
+  /** WebSocket (WsProvider) */
+  handleDashboardRefresh: () => void;
+  handleCommissionRefresh: (managerId: string) => void;
 }
 
 const initialState = {
@@ -90,7 +108,10 @@ export const useAnalyticsStore = create<AnalyticsStoreState>((set, get) => ({
       const stats = await analyticsService.getDashboardStats();
       set({ dashboardStats: stats, isLoading: false });
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
     }
   },
 
@@ -101,7 +122,10 @@ export const useAnalyticsStore = create<AnalyticsStoreState>((set, get) => ({
       const report = await analyticsService.getSalesReport(daysToUse);
       set({ salesReport: report, salesDays: daysToUse, isLoading: false });
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
     }
   },
 
@@ -110,9 +134,16 @@ export const useAnalyticsStore = create<AnalyticsStoreState>((set, get) => ({
     set({ isLoading: true, error: null });
     try {
       const products = await analyticsService.getTopProducts(limitToUse);
-      set({ topProducts: products, topProductsLimit: limitToUse, isLoading: false });
+      set({
+        topProducts: products,
+        topProductsLimit: limitToUse,
+        isLoading: false,
+      });
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
     }
   },
 
@@ -122,7 +153,10 @@ export const useAnalyticsStore = create<AnalyticsStoreState>((set, get) => ({
       const stats = await analyticsService.getManagerStats();
       set({ managerStats: stats, isLoading: false });
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
     }
   },
 
@@ -131,30 +165,48 @@ export const useAnalyticsStore = create<AnalyticsStoreState>((set, get) => ({
   fetchManagerDashboard: async (managerId, from, to) => {
     set({ isLoading: true, error: null });
     try {
-      const dashboard = await analyticsService.getManagerDashboard(managerId, from, to);
+      const dashboard = await analyticsService.getManagerDashboard(
+        managerId,
+        from,
+        to,
+      );
       set({ managerDashboard: dashboard, isLoading: false });
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
     }
   },
 
   fetchManagerRevenueCalculation: async (managerId, from, to) => {
     set({ isLoading: true, error: null });
     try {
-      const revenue = await analyticsService.getManagerRevenueCalculation(managerId, from, to);
+      const revenue = await analyticsService.getManagerRevenueCalculation(
+        managerId,
+        from,
+        to,
+      );
       set({ revenueCalculation: revenue, isLoading: false });
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
     }
   },
 
   fetchManagerComparison: async (params) => {
     set({ isLoading: true, error: null });
     try {
-      const comparison = await analyticsService.getManagerDashboardComparison(params);
+      const comparison =
+        await analyticsService.getManagerDashboardComparison(params);
       set({ comparisonData: comparison, isLoading: false });
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
     }
   },
 
@@ -163,14 +215,20 @@ export const useAnalyticsStore = create<AnalyticsStoreState>((set, get) => ({
   fetchManagerCommissions: async (managerId, period) => {
     set({ isLoading: true, error: null });
     try {
-      const response = await analyticsService.getManagerCommissions(managerId, period);
+      const response = await analyticsService.getManagerCommissions(
+        managerId,
+        period,
+      );
       set({
         commissions: response.commissions,
         commissionsSummary: response.summary,
         isLoading: false,
       });
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
     }
   },
 
@@ -184,7 +242,10 @@ export const useAnalyticsStore = create<AnalyticsStoreState>((set, get) => ({
         isLoading: false,
       });
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
     }
   },
 
@@ -193,11 +254,19 @@ export const useAnalyticsStore = create<AnalyticsStoreState>((set, get) => ({
   exportManagerData: async (managerId, format, from, to) => {
     set({ isLoading: true, error: null });
     try {
-      const result = await analyticsService.exportManagerData(managerId, format, from, to);
+      const result = await analyticsService.exportManagerData(
+        managerId,
+        format,
+        from,
+        to,
+      );
       set({ isLoading: false });
       return result.jobId;
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
       return null;
     }
   },
@@ -218,5 +287,18 @@ export const useAnalyticsStore = create<AnalyticsStoreState>((set, get) => ({
 
   reset: () => {
     set(initialState);
+  },
+
+  handleDashboardRefresh: () => {
+    void get().fetchDashboardStats();
+    void get().fetchSalesReport();
+    void get().fetchTopProducts();
+  },
+
+  handleCommissionRefresh: (managerId) => {
+    void get().fetchManagerCommissions(managerId);
+    if (get().commissions.length) {
+      void get().fetchAllCommissions();
+    }
   },
 }));

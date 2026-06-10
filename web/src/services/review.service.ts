@@ -1,7 +1,6 @@
 // services/review.service.ts (Corrigé)
 // ============================================================================
-
-import { apiClient } from '@/lib/api-client';
+import { apiClient } from "@/src/lib/api-client";
 import type {
   Review,
   ReviewListResponse,
@@ -12,7 +11,7 @@ import type {
   ProductRatingSummary,
   ToggleLikeResult,
   HasReviewedResult,
-} from '@/types/review';
+} from "@/src/types/review";
 
 class ReviewService {
   private static instance: ReviewService;
@@ -25,38 +24,29 @@ class ReviewService {
   }
 
   private generateUUID(): string {
-    if (typeof crypto !== 'undefined' && crypto.randomUUID) {
+    if (typeof crypto !== "undefined" && crypto.randomUUID) {
       return crypto.randomUUID();
     }
-    return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+    return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
       const r = (Math.random() * 16) | 0;
-      const v = c === 'x' ? r : (r & 0x3) | 0x8;
+      const v = c === "x" ? r : (r & 0x3) | 0x8;
       return v.toString(16);
     });
+  }
+
+  private createIdempotencyHeaders(): { "idempotency-key": string } {
+    return { "idempotency-key": this.generateUUID() };
   }
 
   // ==================== CREATE ====================
 
   async createReview(data: CreateReviewData): Promise<Review> {
-    const idempotencyKey = this.generateUUID();
-    // ✅ Utiliser fetch directement pour les headers personnalisés
-    const baseURL = process.env.NEXT_PUBLIC_API_URL;
-    const response = await fetch(`${baseURL}/reviews`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'idempotency-key': idempotencyKey,
-      },
-      credentials: 'include',
-      body: JSON.stringify(data),
-    });
-
-    if (!response.ok) {
-      const error = await response.json().catch(() => ({}));
-      throw new Error(error.message || `HTTP ${response.status}`);
-    }
-
-    return response.json();
+    return apiClient.post<Review>(
+      "/reviews",
+      data,
+      undefined,
+      this.createIdempotencyHeaders(),
+    );
   }
 
   // ==================== READ ====================
@@ -70,12 +60,13 @@ class ReviewService {
         }
       });
     }
-    
-    const response = await apiClient.get<ReviewListResponse>('/reviews', { params: queryParams });
-    return response.data;
+
+    return apiClient.get<ReviewListResponse>("/reviews", queryParams);
   }
 
-  async getMyReviews(params?: Omit<ReviewQueryParams, 'userId'>): Promise<ReviewListResponse> {
+  async getMyReviews(
+    params?: Omit<ReviewQueryParams, "userId">,
+  ): Promise<ReviewListResponse> {
     const queryParams: Record<string, unknown> = {};
     if (params) {
       Object.entries(params).forEach(([key, value]) => {
@@ -84,12 +75,44 @@ class ReviewService {
         }
       });
     }
-    
-    const response = await apiClient.get<ReviewListResponse>('/reviews/my', { params: queryParams });
-    return response.data;
+
+    return apiClient.get<ReviewListResponse>("/reviews/my", queryParams);
   }
 
-  async getProductReviews(productId: string, params?: Omit<ReviewQueryParams, 'productId'>): Promise<ReviewListResponse> {
+  async getProductReviews(
+    productId: string,
+    params?: Omit<ReviewQueryParams, "productId">,
+  ): Promise<ReviewListResponse> {
+    const queryParams: Record<
+      string,
+      string | number | boolean | undefined | null
+    > = {};
+
+    if (params) {
+      if (params.page !== undefined) queryParams.page = params.page;
+      if (params.limit !== undefined) queryParams.limit = params.limit;
+      if (params.sortBy) queryParams.sortBy = params.sortBy;
+      if (params.sortOrder) queryParams.sortOrder = params.sortOrder;
+      if (params.minRating !== undefined)
+        queryParams.minRating = params.minRating;
+      if (params.maxRating !== undefined)
+        queryParams.maxRating = params.maxRating;
+      if (params.isVerified !== undefined)
+        queryParams.isVerified = params.isVerified;
+      if (params.isVisible !== undefined)
+        queryParams.isVisible = params.isVisible;
+    }
+
+    return apiClient.get<ReviewListResponse>(
+      `/reviews/product/${productId}`,
+      queryParams,
+    );
+  }
+
+  async getProductReviewsForManager(
+    productId: string,
+    params?: ReviewQueryParams,
+  ): Promise<ReviewListResponse> {
     const queryParams: Record<string, unknown> = {};
     if (params) {
       Object.entries(params).forEach(([key, value]) => {
@@ -98,80 +121,70 @@ class ReviewService {
         }
       });
     }
-    
-    const response = await apiClient.get<ReviewListResponse>(`/reviews/product/${productId}`, { params: queryParams });
-    return response.data;
-  }
 
-  async getProductReviewsForManager(productId: string, params?: ReviewQueryParams): Promise<ReviewListResponse> {
-    const queryParams: Record<string, unknown> = {};
-    if (params) {
-      Object.entries(params).forEach(([key, value]) => {
-        if (value !== undefined && value !== null) {
-          queryParams[key] = value;
-        }
-      });
-    }
-    
-    const response = await apiClient.get<ReviewListResponse>(`/reviews/product/${productId}/manager`, { params: queryParams });
-    return response.data;
+    return apiClient.get<ReviewListResponse>(
+      `/reviews/product/${productId}/manager`,
+      queryParams,
+    );
   }
 
   async getReviewById(id: string): Promise<Review> {
-    const response = await apiClient.get<Review>(`/reviews/${id}`);
-    return response.data;
+    return apiClient.get<Review>(`/reviews/${id}`);
   }
 
-  async getProductRatingSummary(productId: string): Promise<ProductRatingSummary> {
-    const response = await apiClient.get<ProductRatingSummary>(`/reviews/product/${productId}/summary`);
-    return response.data;
+  async getProductRatingSummary(
+    productId: string,
+  ): Promise<ProductRatingSummary> {
+    return apiClient.get<ProductRatingSummary>(
+      `/reviews/product/${productId}/summary`,
+    );
   }
 
   async hasReviewed(productId: string): Promise<HasReviewedResult> {
-    const response = await apiClient.get<HasReviewedResult>(`/reviews/${productId}/has-reviewed`);
-    return response.data;
+    return apiClient.get<HasReviewedResult>(
+      `/reviews/${productId}/has-reviewed`,
+    );
   }
 
   // ==================== UPDATE ====================
 
   async updateReview(id: string, data: UpdateReviewData): Promise<Review> {
-    const response = await apiClient.patch<Review>(`/reviews/${id}`, data);
-    return response.data;
+    return apiClient.patch<Review>(
+      `/reviews/${id}`,
+      data,
+      undefined,
+      this.createIdempotencyHeaders(),
+    );
   }
 
   async moderateReview(id: string, data: ModerateReviewData): Promise<Review> {
-    const idempotencyKey = this.generateUUID();
-    // ✅ Utiliser fetch directement pour les headers personnalisés
-    const baseURL = process.env.NEXT_PUBLIC_API_URL;
-    const response = await fetch(`${baseURL}/reviews/${id}/moderate`, {
-      method: 'PATCH',
-      headers: {
-        'Content-Type': 'application/json',
-        'idempotency-key': idempotencyKey,
-      },
-      credentials: 'include',
-      body: JSON.stringify(data),
-    });
-
-    if (!response.ok) {
-      const error = await response.json().catch(() => ({}));
-      throw new Error(error.message || `HTTP ${response.status}`);
-    }
-
-    return response.json();
+    return apiClient.patch<Review>(
+      `/reviews/${id}/moderate`,
+      data,
+      undefined,
+      this.createIdempotencyHeaders(),
+    );
   }
 
   // ==================== DELETE ====================
 
   async deleteReview(id: string): Promise<void> {
-    await apiClient.delete(`/reviews/${id}`);
+    await apiClient.delete(
+      `/reviews/${id}`,
+      undefined,
+      this.createIdempotencyHeaders(),
+    );
   }
 
   // ==================== LIKES ====================
 
   async toggleLike(id: string): Promise<ToggleLikeResult> {
-    const response = await apiClient.post<ToggleLikeResult>(`/reviews/${id}/like`);
-    return response.data;
+    return apiClient.post<ToggleLikeResult>(
+      `/reviews/${id}/like`,
+      undefined,
+      undefined,
+      this.createIdempotencyHeaders(),
+    );
   }
 }
 

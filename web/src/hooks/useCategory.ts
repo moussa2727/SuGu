@@ -1,13 +1,10 @@
-  
-// ============================================================================
-// HOOKS - CATEGORIES
-// ============================================================================
 // hooks/useCategory.ts
-
-import { useCategoryStore } from '@/stores/category.store';
-import { useCallback } from 'react';
-import type { CreateCategoryData, UpdateCategoryData, ReorderCategoryData } from '@/types/category';
-
+import { useCallback } from "react";
+import { useCategoryStore } from "@/src/stores/category.store";
+import type {
+  CreateCategoryData,
+  UpdateCategoryData,
+} from "@/src/types/category";
 export const useCategory = () => {
   const {
     categories,
@@ -25,35 +22,44 @@ export const useCategory = () => {
     fetchFullCategoryTree,
     createCategory,
     updateCategory,
-    reorderCategories,
-    reorderCategory,
+    reorderCategoriesBulk,
     deleteCategory,
     setSelectedCategory,
     clearError,
     reset,
   } = useCategoryStore();
 
-  const handleCreateCategory = useCallback(async (data: CreateCategoryData) => {
-    return await createCategory(data);
-  }, [createCategory]);
+  // Plus d'auto-chargement ici - c'est le provider qui s'en occupe
+  // Les WebSocket events sont toujours actifs pour les mises à jour
 
-  const handleUpdateCategory = useCallback(async (id: string, data: UpdateCategoryData) => {
-    return await updateCategory(id, data);
-  }, [updateCategory]);
+  // WS : WsProvider → category.store
 
-  const handleReorderCategories = useCallback(async (orders: ReorderCategoryData[]) => {
-    return await reorderCategories(orders);
-  }, [reorderCategories]);
+  const handleCreateCategory = useCallback(
+    async (data: CreateCategoryData) => {
+      return await createCategory(data);
+    },
+    [createCategory],
+  );
 
-  const handleDeleteCategory = useCallback(async (id: string) => {
-    return await deleteCategory(id);
-  }, [deleteCategory]);
+  const handleUpdateCategory = useCallback(
+    async (id: string, data: UpdateCategoryData) => {
+      return await updateCategory(id, data);
+    },
+    [updateCategory],
+  );
+
+  const handleDeleteCategory = useCallback(
+    async (id: string) => {
+      return await deleteCategory(id);
+    },
+    [deleteCategory],
+  );
 
   return {
-    // State
-    categories,
-    categoryTree,
-    fullCategoryTree,
+    // State - toujours garantir que ce sont des tableaux
+    categories: Array.isArray(categories) ? categories : [],
+    categoryTree: Array.isArray(categoryTree) ? categoryTree : [],
+    fullCategoryTree: Array.isArray(fullCategoryTree) ? fullCategoryTree : [],
     selectedCategory,
     isLoading,
     error,
@@ -69,8 +75,7 @@ export const useCategory = () => {
     // Admin actions
     createCategory: handleCreateCategory,
     updateCategory: handleUpdateCategory,
-    reorderCategories: handleReorderCategories,
-    reorderCategory,
+    reorderCategoriesBulk,
     deleteCategory: handleDeleteCategory,
     // Utils
     setSelectedCategory,

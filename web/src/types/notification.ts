@@ -3,9 +3,22 @@
 // ============================================================================
 // types/notification.ts
 
-export type NotificationType = 'ORDER_STATUS' | 'DELIVERY' | 'STOCK_ALERT' | 'SYSTEM' | 'PROMOTION';
-export type NotificationChannel = 'EMAIL' | 'IN_APP' | 'PUSH';
-export type NotificationStatus = 'PENDING' | 'SENT' | 'FAILED';
+/** Aligné Prisma NotificationType */
+export type NotificationType =
+  | "DELIVERY"
+  | "ORDER_STATUS"
+  | "STOCK_ALERT"
+  | "SYSTEM"
+  | "MARKETING"
+  | "COMMISSION"
+  | "REVIEW"
+  | "COMPANY_STATUS"
+  | "BROADCAST";
+
+export type NotificationChannel = "EMAIL" | "SMS" | "PUSH" | "IN_APP";
+
+/** Aligné Prisma NotificationStatus */
+export type NotificationStatus = "PENDING" | "SENT" | "FAILED" | "READ";
 
 export interface Notification {
   id: string;

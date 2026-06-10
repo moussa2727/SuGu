@@ -1,16 +1,14 @@
-  
 // ============================================================================
 // STORE - COMPANY
 // ============================================================================
 // stores/company.store.ts
-
-import { create } from 'zustand';
-import { companyService } from '@/services/company.service';
+import { companyService } from "@/src/services/company.service";
 import type {
   Company,
   CompanyStats,
   CompanyQueryParams,
-} from '@/types/company';
+} from "@/src/types/company";
+import { create } from "zustand";
 
 interface CompanyStoreState {
   // State
@@ -27,10 +25,18 @@ interface CompanyStoreState {
   // Manager actions
   fetchMyCompany: () => Promise<Company | null>;
   fetchMyCompanyStats: () => Promise<CompanyStats | null>;
-  createMyCompany: (data: Parameters<typeof companyService.createMyCompany>[0]) => Promise<Company | null>;
-  updateMyCompany: (data: Parameters<typeof companyService.updateMyCompany>[0]) => Promise<Company | null>;
-  deactivateMyCompany: (reason?: string) => Promise<{ message: string; productsDeactivated: number } | null>;
-  uploadMyLogo: (file: File) => Promise<{ logoUrl: string; publicId: string } | null>;
+  createMyCompany: (
+    data: Parameters<typeof companyService.createMyCompany>[0],
+  ) => Promise<Company | null>;
+  updateMyCompany: (
+    data: Parameters<typeof companyService.updateMyCompany>[0],
+  ) => Promise<Company | null>;
+  deactivateMyCompany: (
+    reason?: string,
+  ) => Promise<{ message: string; productsDeactivated: number } | null>;
+  uploadMyLogo: (
+    file: File,
+  ) => Promise<{ logoUrl: string; publicId: string } | null>;
 
   // Public actions
   fetchCompanyBySlug: (slug: string) => Promise<Company | null>;
@@ -39,17 +45,34 @@ interface CompanyStoreState {
   fetchAllCompanies: (params?: CompanyQueryParams) => Promise<void>;
   fetchCompanyById: (id: string) => Promise<Company | null>;
   fetchCompanyStats: (id: string) => Promise<CompanyStats | null>;
-  updateCompany: (id: string, data: Parameters<typeof companyService.updateCompany>[1]) => Promise<Company | null>;
-  updateCompanyStatus: (id: string, data: Parameters<typeof companyService.updateCompanyStatus>[1]) => Promise<Company | null>;
-  activateCompany: (id: string) => Promise<{ message: string; productsReactivated: number } | null>;
-  deactivateCompany: (id: string, reason?: string) => Promise<{ message: string; productsDeactivated: number } | null>;
+  updateCompany: (
+    id: string,
+    data: Parameters<typeof companyService.updateCompany>[1],
+  ) => Promise<Company | null>;
+  updateCompanyStatus: (
+    id: string,
+    data: Parameters<typeof companyService.updateCompanyStatus>[1],
+  ) => Promise<Company | null>;
+  activateCompany: (
+    id: string,
+  ) => Promise<{ message: string; productsReactivated: number } | null>;
+  deactivateCompany: (
+    id: string,
+    reason?: string,
+  ) => Promise<{ message: string; productsDeactivated: number } | null>;
   deleteCompany: (id: string) => Promise<boolean>;
-  uploadCompanyLogo: (id: string, file: File) => Promise<{ logoUrl: string; publicId: string } | null>;
+  uploadCompanyLogo: (
+    id: string,
+    file: File,
+  ) => Promise<{ logoUrl: string; publicId: string } | null>;
 
   // Utils
   setSelectedCompany: (company: Company | null) => void;
   clearError: () => void;
   reset: () => void;
+
+  /** WebSocket (WsProvider) */
+  handleCompanyEvent: (companyId: string) => void;
 }
 
 const initialState = {
@@ -76,7 +99,10 @@ export const useCompanyStore = create<CompanyStoreState>((set, get) => ({
       set({ myCompany: company, isLoading: false });
       return company;
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
       return null;
     }
   },
@@ -88,7 +114,10 @@ export const useCompanyStore = create<CompanyStoreState>((set, get) => ({
       set({ stats, isLoading: false });
       return stats;
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
       return null;
     }
   },
@@ -100,7 +129,10 @@ export const useCompanyStore = create<CompanyStoreState>((set, get) => ({
       set({ myCompany: company, isLoading: false });
       return company;
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
       return null;
     }
   },
@@ -112,7 +144,10 @@ export const useCompanyStore = create<CompanyStoreState>((set, get) => ({
       set({ myCompany: company, isLoading: false });
       return company;
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
       return null;
     }
   },
@@ -122,12 +157,21 @@ export const useCompanyStore = create<CompanyStoreState>((set, get) => ({
     try {
       const result = await companyService.deactivateMyCompany(reason);
       if (get().myCompany) {
-        set({ myCompany: { ...get().myCompany!, companyIsActive: false, isActive: false } });
+        set({
+          myCompany: {
+            ...get().myCompany!,
+            companyIsActive: false,
+            isActive: false,
+          },
+        });
       }
       set({ isLoading: false });
       return result;
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
       return null;
     }
   },
@@ -142,7 +186,10 @@ export const useCompanyStore = create<CompanyStoreState>((set, get) => ({
       set({ isLoading: false });
       return result;
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
       return null;
     }
   },
@@ -156,7 +203,10 @@ export const useCompanyStore = create<CompanyStoreState>((set, get) => ({
       set({ selectedCompany: company, isLoading: false });
       return company;
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
       return null;
     }
   },
@@ -166,8 +216,12 @@ export const useCompanyStore = create<CompanyStoreState>((set, get) => ({
     set({ isLoading: true, error: null });
     try {
       const { page = 1, limit = 10 } = params;
-      const response = await companyService.getAllCompanies({ ...params, page, limit });
-      
+      const response = await companyService.getAllCompanies({
+        ...params,
+        page,
+        limit,
+      });
+
       // La réponse a toujours la structure { data, meta }
       set({
         companies: response.data || [],
@@ -179,9 +233,12 @@ export const useCompanyStore = create<CompanyStoreState>((set, get) => ({
       });
     } catch (error: any) {
       if (error?.response?.status !== 401) {
-        set({ 
-          isLoading: false, 
-          error: error instanceof Error ? error.message : 'Erreur lors du chargement des entreprises' 
+        set({
+          isLoading: false,
+          error:
+            error instanceof Error
+              ? error.message
+              : "Erreur lors du chargement des entreprises",
         });
       } else {
         set({ isLoading: false });
@@ -195,7 +252,10 @@ export const useCompanyStore = create<CompanyStoreState>((set, get) => ({
       set({ selectedCompany: company, isLoading: false });
       return company;
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
       return null;
     }
   },
@@ -207,7 +267,10 @@ export const useCompanyStore = create<CompanyStoreState>((set, get) => ({
       set({ stats, isLoading: false });
       return stats;
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
       return null;
     }
   },
@@ -218,13 +281,16 @@ export const useCompanyStore = create<CompanyStoreState>((set, get) => ({
       const company = await companyService.updateCompany(id, data);
       const { companies, selectedCompany } = get();
       set({
-        companies: companies.map(c => c.id === id ? company : c),
+        companies: companies.map((c) => (c.id === id ? company : c)),
         selectedCompany: selectedCompany?.id === id ? company : selectedCompany,
         isLoading: false,
       });
       return company;
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
       return null;
     }
   },
@@ -235,13 +301,16 @@ export const useCompanyStore = create<CompanyStoreState>((set, get) => ({
       const company = await companyService.updateCompanyStatus(id, data);
       const { companies, selectedCompany } = get();
       set({
-        companies: companies.map(c => c.id === id ? company : c),
+        companies: companies.map((c) => (c.id === id ? company : c)),
         selectedCompany: selectedCompany?.id === id ? company : selectedCompany,
         isLoading: false,
       });
       return company;
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
       return null;
     }
   },
@@ -256,7 +325,10 @@ export const useCompanyStore = create<CompanyStoreState>((set, get) => ({
       set({ isLoading: false });
       return result;
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
       return null;
     }
   },
@@ -270,7 +342,10 @@ export const useCompanyStore = create<CompanyStoreState>((set, get) => ({
       set({ isLoading: false });
       return result;
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
       return null;
     }
   },
@@ -281,14 +356,17 @@ export const useCompanyStore = create<CompanyStoreState>((set, get) => ({
       await companyService.deleteCompany(id);
       const { companies, total, selectedCompany } = get();
       set({
-        companies: companies.filter(c => c.id !== id),
+        companies: companies.filter((c) => c.id !== id),
         total: total - 1,
         selectedCompany: selectedCompany?.id === id ? null : selectedCompany,
         isLoading: false,
       });
       return true;
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
       return false;
     }
   },
@@ -301,7 +379,10 @@ export const useCompanyStore = create<CompanyStoreState>((set, get) => ({
       set({ isLoading: false });
       return result;
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
       return null;
     }
   },
@@ -318,5 +399,22 @@ export const useCompanyStore = create<CompanyStoreState>((set, get) => ({
 
   reset: () => {
     set(initialState);
+  },
+
+  handleCompanyEvent: (companyId) => {
+    const {
+      selectedCompany,
+      myCompany,
+      fetchCompanyById,
+      fetchAllCompanies,
+      fetchMyCompany,
+    } = get();
+    if (selectedCompany?.id === companyId) {
+      void fetchCompanyById(companyId);
+    }
+    if (myCompany?.id === companyId) {
+      void fetchMyCompany();
+    }
+    void fetchAllCompanies();
   },
 }));

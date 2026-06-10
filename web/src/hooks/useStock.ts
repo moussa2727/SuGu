@@ -1,16 +1,18 @@
 // hooks/useStock.ts
-
-import { useStockStore } from '@/stores/stock.store';
-import { useCallback } from 'react';
+import { useCallback, useEffect } from "react";
+import { useStockStore } from "@/src/stores/stock.store";
 import type {
   StockMovementData,
   StockAdjustmentData,
   StockAlertConfigData,
   StockHistoryQuery,
   StockAlertQuery,
-} from '@/types/stock';
+} from "@/src/types/stock";
+import { useAuth } from "./useAuth";
+import { useStockWs } from "./useWs";
 
 export const useStock = () => {
+  const { user } = useAuth();
   const {
     movements,
     alerts,
@@ -39,50 +41,84 @@ export const useStock = () => {
     fetchCriticalStockView,
     fetchStockStats,
     checkAvailability,
-    batchCheckAvailability,
     clearError,
     reset,
   } = useStockStore();
 
-  const handleAddStock = useCallback(async (productId: string, data: StockMovementData) => {
-    return await addStock(productId, data);
-  }, [addStock]);
+  const { isConnected } = useStockWs();
 
-  const handleRemoveStock = useCallback(async (productId: string, data: StockMovementData) => {
-    return await removeStock(productId, data);
-  }, [removeStock]);
+  // Charger les alertes et stats au montage si manager/admin
+  useEffect(() => {
+    if ((user?.role === "MANAGER" || user?.role === "ADMIN") && isConnected) {
+      fetchStockAlerts();
+      fetchStockStats();
+    }
+  }, [user, isConnected, fetchStockAlerts, fetchStockStats]);
 
-  const handleAdjustStock = useCallback(async (productId: string, data: StockAdjustmentData) => {
-    return await adjustStock(productId, data);
-  }, [adjustStock]);
+  // WS : WsProvider → stock.store
 
-  const handleFetchMovementHistory = useCallback(async (query?: StockHistoryQuery) => {
-    await fetchMovementHistory(query);
-  }, [fetchMovementHistory]);
+  const handleAddStock = useCallback(
+    async (productId: string, data: StockMovementData) => {
+      return await addStock(productId, data);
+    },
+    [addStock],
+  );
 
-  const handleFetchProductHistory = useCallback(async (productId: string, query?: Omit<StockHistoryQuery, 'productId'>) => {
-    await fetchProductHistory(productId, query);
-  }, [fetchProductHistory]);
+  const handleRemoveStock = useCallback(
+    async (productId: string, data: StockMovementData) => {
+      return await removeStock(productId, data);
+    },
+    [removeStock],
+  );
 
-  const handleFetchStockAlerts = useCallback(async (query?: StockAlertQuery) => {
-    await fetchStockAlerts(query);
-  }, [fetchStockAlerts]);
+  const handleAdjustStock = useCallback(
+    async (productId: string, data: StockAdjustmentData) => {
+      return await adjustStock(productId, data);
+    },
+    [adjustStock],
+  );
 
-  const handleResolveAlert = useCallback(async (alertId: string) => {
-    return await resolveAlert(alertId);
-  }, [resolveAlert]);
+  const handleFetchMovementHistory = useCallback(
+    async (query?: StockHistoryQuery) => {
+      await fetchMovementHistory(query);
+    },
+    [fetchMovementHistory],
+  );
 
-  const handleUpdateAlertConfig = useCallback(async (data: StockAlertConfigData) => {
-    return await updateAlertConfig(data);
-  }, [updateAlertConfig]);
+  const handleFetchProductHistory = useCallback(
+    async (productId: string, query?: Omit<StockHistoryQuery, "productId">) => {
+      await fetchProductHistory(productId, query);
+    },
+    [fetchProductHistory],
+  );
 
-  const handleCheckAvailability = useCallback(async (productId: string, quantity?: number) => {
-    return await checkAvailability(productId, quantity);
-  }, [checkAvailability]);
+  const handleFetchStockAlerts = useCallback(
+    async (query?: StockAlertQuery) => {
+      await fetchStockAlerts(query);
+    },
+    [fetchStockAlerts],
+  );
 
-  const handleBatchCheckAvailability = useCallback(async (checks: Array<{ productId: string; quantity: number }>) => {
-    return await batchCheckAvailability(checks);
-  }, [batchCheckAvailability]);
+  const handleResolveAlert = useCallback(
+    async (alertId: string) => {
+      return await resolveAlert(alertId);
+    },
+    [resolveAlert],
+  );
+
+  const handleUpdateAlertConfig = useCallback(
+    async (data: StockAlertConfigData) => {
+      return await updateAlertConfig(data);
+    },
+    [updateAlertConfig],
+  );
+
+  const handleCheckAvailability = useCallback(
+    async (productId: string, quantity?: number) => {
+      return await checkAvailability(productId, quantity);
+    },
+    [checkAvailability],
+  );
 
   return {
     // State
@@ -119,7 +155,6 @@ export const useStock = () => {
     fetchStockStats,
     // Disponibilité
     checkAvailability: handleCheckAvailability,
-    batchCheckAvailability: handleBatchCheckAvailability,
     // Utils
     clearError,
     reset,

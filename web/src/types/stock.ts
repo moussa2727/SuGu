@@ -2,7 +2,7 @@
 // TYPES - STOCK (Corrigé)
 // ============================================================================
 
-export type StockMovementType = 'IMPORT' | 'ORDER' | 'ADJUSTMENT' | 'RETURN';
+export type StockMovementType = "IMPORT" | "ORDER" | "ADJUSTMENT" | "RETURN";
 
 export interface StockMovement {
   id: string;
@@ -28,7 +28,7 @@ export interface StockMovement {
 
 export interface StockMovementData {
   quantity: number;
-  type: 'ADD' | 'REMOVE';
+  type: "ADD" | "REMOVE";
   reason?: string;
   reference?: string;
 }
@@ -56,13 +56,13 @@ export interface StockAlertConfig {
   enableAlerts: boolean;
   defaultThreshold: number;
   notifyEmails: string[];
-  alertFrequency: 'DAILY' | 'WEEKLY' | 'MONTHLY';
+  alertFrequency: "DAILY" | "WEEKLY" | "MONTHLY";
 }
 
 export interface StockAlertConfigData {
   defaultThreshold?: number;
   enableAlerts?: boolean;
-  alertFrequency?: 'DAILY' | 'WEEKLY' | 'MONTHLY';
+  alertFrequency?: "DAILY" | "WEEKLY" | "MONTHLY";
   notifyEmails?: string[];
 }
 
@@ -91,7 +91,7 @@ export interface RollingInventoryItem {
   name: string;
   reference: string | null;
   stockQuantity: number;
-  category: 'A' | 'B' | 'C';
+  category: "A" | "B" | "C";
 }
 
 export interface RollingInventoryResponse {

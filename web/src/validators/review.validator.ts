@@ -1,17 +1,18 @@
 // validators/review.validator.ts (Corrigé)
 // ============================================================================
-
-import { z } from 'zod';
+import { z } from "zod";
 
 export const createReviewSchema = z.object({
-  productId: z.string().uuid('ID de produit invalide'),
-  rating: z.number()
-    .int('La note doit être un nombre entier')
-    .min(1, 'La note minimum est 1')
-    .max(5, 'La note maximum est 5'),
-  title: z.string()
-    .min(3, 'Le titre doit contenir au moins 3 caractères')
-    .max(150, 'Le titre ne peut pas dépasser 150 caractères')
+  productId: z.string().uuid("ID de produit invalide"),
+  rating: z
+    .number()
+    .int("La note doit être un nombre entier")
+    .min(1, "La note minimum est 1")
+    .max(5, "La note maximum est 5"),
+  title: z
+    .string()
+    .min(3, "Le titre doit contenir au moins 3 caractères")
+    .max(150, "Le titre ne peut pas dépasser 150 caractères")
     .optional(),
   comment: z.string().optional(),
 });
@@ -36,8 +37,11 @@ export const reviewQuerySchema = z.object({
   maxRating: z.coerce.number().int().min(1).max(5).optional(),
   isVerified: z.coerce.boolean().optional(),
   isVisible: z.coerce.boolean().optional(),
-  sortBy: z.enum(['createdAt', 'rating', 'likeCount']).optional().default('createdAt'),
-  sortOrder: z.enum(['asc', 'desc']).optional().default('desc'),
+  sortBy: z
+    .enum(["createdAt", "rating", "likeCount"])
+    .optional()
+    .default("createdAt"),
+  sortOrder: z.enum(["asc", "desc"]).optional().default("desc"),
 });
 
 export type CreateReviewFormData = z.infer<typeof createReviewSchema>;

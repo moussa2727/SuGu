@@ -2,10 +2,16 @@
 // STORE - CART
 // ============================================================================
 // stores/cart.store.ts
-
-import { create } from 'zustand';
-import { cartService } from '@/services/cart.service';
-import type { CartResponse, AddToCartData, UpdateCartItemData, CheckoutResult } from '@/types/cart';
+import { cartService } from "@/src/services/cart.service";
+import type {
+  CartResponse,
+  AddToCartData,
+  UpdateCartItemData,
+  CheckoutResult,
+} from "@/src/types/cart";
+import { create } from "zustand";
+import { useAuthStore } from "./auth.store";
+import { getOrCreateSessionId } from "../utils/session";
 
 interface CartStoreState {
   // State
@@ -17,7 +23,10 @@ interface CartStoreState {
   // Actions
   fetchCart: () => Promise<CartResponse | null>;
   addToCart: (data: AddToCartData) => Promise<CartResponse | null>;
-  updateCartItem: (itemId: string, data: UpdateCartItemData) => Promise<CartResponse | null>;
+  updateCartItem: (
+    itemId: string,
+    data: UpdateCartItemData,
+  ) => Promise<CartResponse | null>;
   removeFromCart: (itemId: string) => Promise<CartResponse | null>;
   clearCart: () => Promise<CartResponse | null>;
   checkout: () => Promise<CheckoutResult | null>;
@@ -27,11 +36,26 @@ interface CartStoreState {
 
   // Actions anonymes (pour panier non authentifié)
   initAnonymousCart: (sessionId: string) => Promise<void>;
-  addToAnonymousCart: (sessionId: string, data: AddToCartData) => Promise<CartResponse | null>;
-  updateAnonymousCartItem: (sessionId: string, itemId: string, data: UpdateCartItemData) => Promise<CartResponse | null>;
-  removeFromAnonymousCart: (sessionId: string, itemId: string) => Promise<CartResponse | null>;
+  addToAnonymousCart: (
+    sessionId: string,
+    data: AddToCartData,
+  ) => Promise<CartResponse | null>;
+  updateAnonymousCartItem: (
+    sessionId: string,
+    itemId: string,
+    data: UpdateCartItemData,
+  ) => Promise<CartResponse | null>;
+  removeFromAnonymousCart: (
+    sessionId: string,
+    itemId: string,
+  ) => Promise<CartResponse | null>;
   clearAnonymousCart: (sessionId: string) => Promise<CartResponse | null>;
   mergeCarts: (sessionId: string) => Promise<void>;
+
+  /** WebSocket (WsProvider) */
+  handleCartUpdated: (payload: { userId: string; cart?: unknown }) => void;
+  handleCartCleared: (payload: { userId: string }) => void;
+  handleCartRefresh: () => void;
 }
 
 const initialState = {
@@ -46,14 +70,28 @@ export const useCartStore = create<CartStoreState>()((set, get) => ({
 
   // ==================== ACTIONS AUTHENTIFIÉES ====================
 
+  // stores/cart.store.ts - Modifiez fetchCart
   fetchCart: async () => {
     set({ isLoading: true, error: null });
     try {
-      const cart = await cartService.getCart();
+      // Vérifier si l'utilisateur est authentifié
+      const { isAuthenticated } = useAuthStore.getState();
+
+      let cart;
+      if (isAuthenticated) {
+        cart = await cartService.getCart(); // Route authentifiée
+      } else {
+        const sessionId = getOrCreateSessionId();
+        cart = await cartService.getAnonymousCart(sessionId); // Route anonyme
+      }
+
       set({ cart, isLoading: false });
       return cart;
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
       return null;
     }
   },
@@ -62,10 +100,20 @@ export const useCartStore = create<CartStoreState>()((set, get) => ({
     set({ isLoading: true, error: null });
     try {
       const cart = await cartService.addToCart(data);
+      //  IMPORTANT : Mettre à jour l'état immédiatement
       set({ cart, isLoading: false });
+
+      //  Optionnel : Déclencher un événement pour notifier les composants
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("cart-updated", { detail: cart }));
+      }
+
       return cart;
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
       return null;
     }
   },
@@ -77,7 +125,10 @@ export const useCartStore = create<CartStoreState>()((set, get) => ({
       set({ cart, isLoading: false });
       return cart;
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
       return null;
     }
   },
@@ -89,7 +140,10 @@ export const useCartStore = create<CartStoreState>()((set, get) => ({
       set({ cart, isLoading: false });
       return cart;
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
       return null;
     }
   },
@@ -101,7 +155,10 @@ export const useCartStore = create<CartStoreState>()((set, get) => ({
       set({ cart, isLoading: false });
       return cart;
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
       return null;
     }
   },
@@ -113,7 +170,10 @@ export const useCartStore = create<CartStoreState>()((set, get) => ({
       set({ cart: null, isCheckingOut: false });
       return result;
     } catch (error) {
-      set({ isCheckingOut: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isCheckingOut: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
       return null;
     }
   },
@@ -125,7 +185,10 @@ export const useCartStore = create<CartStoreState>()((set, get) => ({
       set({ cart, isLoading: false });
       return cart;
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
       return null;
     }
   },
@@ -138,7 +201,10 @@ export const useCartStore = create<CartStoreState>()((set, get) => ({
       const cart = await cartService.getAnonymousCart(sessionId);
       set({ cart, isLoading: false });
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
     }
   },
 
@@ -149,7 +215,10 @@ export const useCartStore = create<CartStoreState>()((set, get) => ({
       set({ cart, isLoading: false });
       return cart;
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
       return null;
     }
   },
@@ -157,11 +226,18 @@ export const useCartStore = create<CartStoreState>()((set, get) => ({
   updateAnonymousCartItem: async (sessionId, itemId, data) => {
     set({ isLoading: true, error: null });
     try {
-      const cart = await cartService.updateAnonymousCartItem(sessionId, itemId, data);
+      const cart = await cartService.updateAnonymousCartItem(
+        sessionId,
+        itemId,
+        data,
+      );
       set({ cart, isLoading: false });
       return cart;
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
       return null;
     }
   },
@@ -173,7 +249,10 @@ export const useCartStore = create<CartStoreState>()((set, get) => ({
       set({ cart, isLoading: false });
       return cart;
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
       return null;
     }
   },
@@ -185,7 +264,10 @@ export const useCartStore = create<CartStoreState>()((set, get) => ({
       set({ cart, isLoading: false });
       return cart;
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
       return null;
     }
   },
@@ -196,7 +278,10 @@ export const useCartStore = create<CartStoreState>()((set, get) => ({
       const { cart } = await cartService.mergeCarts(sessionId);
       set({ cart, isLoading: false });
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
     }
   },
 
@@ -208,5 +293,24 @@ export const useCartStore = create<CartStoreState>()((set, get) => ({
 
   clearError: () => {
     set({ error: null });
+  },
+
+  handleCartUpdated: (payload) => {
+    console.log("Cart updated via WS:", payload);
+    if (payload.cart) {
+      set({ cart: payload.cart as CartResponse });
+      return;
+    }
+    setTimeout(() => {
+      void get().fetchCart();
+    }, 100);
+  },
+
+  handleCartCleared: () => {
+    set({ cart: null });
+  },
+
+  handleCartRefresh: () => {
+    void get().fetchCart();
   },
 }));

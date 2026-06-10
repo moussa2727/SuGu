@@ -1,6 +1,6 @@
-'use client';
+"use client";
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback } from "react";
 import {
   Users,
   Search,
@@ -14,94 +14,32 @@ import {
   UserCheck,
   Clock,
   Eye,
-} from 'lucide-react';
-import { Button } from '@/components/ui/button';
-import {
-  Card,
-  CardContent,
-} from '@/components/ui/card';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
+} from "lucide-react";
+import ConfirmModal from "@/src/components/shared/confirm-modal";
+import { Button } from "@/src/components/ui/button";
+import { Card, CardContent } from "@/src/components/ui/card";
+import { Input } from "@/src/components/ui/input";
+import { Label } from "@/src/components/ui/label";
 import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from '@/components/ui/select';
-import { useUsers } from '@/hooks/useUsers';
-import { useAuth } from '@/hooks/useAuth';
-import type { User, UserRole, UserQueryParams } from '@/types/auth';
-import { toast } from 'sonner';
-
-// Loader simple
-function UsersLoader() {
-  return (
-    <div className="flex items-center justify-center min-h-100">
-      <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600" />
-    </div>
-  );
-}
-
-// Modal de confirmation
-function ConfirmModal({
-  isOpen,
-  title,
-  message,
-  confirmLabel,
-  cancelLabel,
-  variant = 'danger',
-  onConfirm,
-  onCancel,
-}: {
-  isOpen: boolean;
-  title: string;
-  message: string;
-  confirmLabel: string;
-  cancelLabel: string;
-  variant?: 'danger' | 'warning' | 'info';
-  onConfirm: () => void;
-  onCancel: () => void;
-}) {
-  if (!isOpen) return null;
-
-  const variantClasses = {
-    danger: 'bg-red-600 hover:bg-red-700',
-    warning: 'bg-amber-600 hover:bg-amber-700',
-    info: 'bg-blue-600 hover:bg-blue-700',
-  };
-
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
-      <div className="bg-white rounded-xl shadow-xl max-w-md w-full mx-4 overflow-hidden">
-        <div className="p-6">
-          <h3 className="text-lg font-semibold text-gray-900">{title}</h3>
-          <p className="mt-2 text-sm text-gray-600">{message}</p>
-        </div>
-        <div className="flex justify-end gap-3 px-6 py-4 bg-gray-50">
-          <button onClick={onCancel} className="px-4 py-2 text-sm font-medium text-gray-700 hover:text-gray-900">
-            {cancelLabel}
-          </button>
-          <button onClick={onConfirm} className={`px-4 py-2 text-sm font-medium text-white rounded-lg ${variantClasses[variant]}`}>
-            {confirmLabel}
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-}
+} from "@/src/components/ui/select";
+import { useAuth } from "@/src/hooks/useAuth";
+import { useUsers } from "@/src/hooks/useUsers";
+import type { User, UserRole, UserQueryParams } from "@/src/types/auth";
+import { toast } from "sonner";
 
 export default function AdminUsersPage() {
-  const { user: currentUser, isLoading: authLoading } = useAuth();
-  const isAdmin = currentUser?.role === 'ADMIN';
+  const { user: currentUser } = useAuth();
+  const isAdmin = currentUser?.role === "ADMIN";
 
   const {
     users,
     total,
-    page,
-    limit,
     stats: userStats,
-    isLoading: usersLoading,
     fetchUsers,
     fetchUserById,
     createUser,
@@ -115,10 +53,10 @@ export default function AdminUsersPage() {
     clearError,
   } = useUsers();
 
-  const [searchTerm, setSearchTerm] = useState('');
-  const [debouncedSearch, setDebouncedSearch] = useState('');
-  const [filterRole, setFilterRole] = useState<string>('all');
-  const [filterStatus, setFilterStatus] = useState<string>('all');
+  const [searchTerm, setSearchTerm] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+  const [filterRole, setFilterRole] = useState<string>("all");
+  const [filterStatus, setFilterStatus] = useState<string>("all");
   const [currentPage, setCurrentPage] = useState(1);
   const [selectedUser, setSelectedUser] = useState<User | null>(null);
   const [showViewModal, setShowViewModal] = useState(false);
@@ -128,20 +66,22 @@ export default function AdminUsersPage() {
   const [showStatusModal, setShowStatusModal] = useState(false);
   const [showSuspendModal, setShowSuspendModal] = useState(false);
   const [suspendDuration, setSuspendDuration] = useState(24);
-  const [suspendReason, setSuspendReason] = useState('');
-  const [statusAction, setStatusAction] = useState<'activate' | 'deactivate'>('activate');
+  const [suspendReason, setSuspendReason] = useState("");
+  const [statusAction, setStatusAction] = useState<"activate" | "deactivate">(
+    "activate",
+  );
   const [editFormData, setEditFormData] = useState({
-    firstName: '',
-    lastName: '',
-    phone: '',
+    firstName: "",
+    lastName: "",
+    phone: "",
   });
   const [createFormData, setCreateFormData] = useState({
-    firstName: '',
-    lastName: '',
-    email: '',
-    phone: '',
-    password: '',
-    role: 'CLIENT' as UserRole,
+    firstName: "",
+    lastName: "",
+    email: "",
+    phone: "",
+    password: "",
+    role: "CLIENT" as UserRole,
   });
 
   const LIMIT = 10;
@@ -159,9 +99,9 @@ export default function AdminUsersPage() {
       limit: LIMIT,
     };
     if (debouncedSearch) params.search = debouncedSearch;
-    if (filterRole !== 'all') params.role = filterRole as UserRole;
-    if (filterStatus === 'active') params.isActive = true;
-    if (filterStatus === 'inactive') params.isActive = false;
+    if (filterRole !== "all") params.role = filterRole as UserRole;
+    if (filterStatus === "active") params.isActive = true;
+    if (filterStatus === "inactive") params.isActive = false;
     fetchUsers(params);
   }, [currentPage, debouncedSearch, filterRole, filterStatus, fetchUsers]);
 
@@ -212,26 +152,26 @@ export default function AdminUsersPage() {
     }
   };
 
- const handleCreateUser = async (formData: any) => {
-  setIsSubmitting(true);
-  
-  try {
-    const result = await createUser(formData);
-    
-    if (result) {
-      toast.success('Utilisateur créé avec succès');
-      await fetchUsers();  // Rafraîchir la liste des utilisateurs
-      setIsModalOpen(false);  // Fermer le modal
-      // Réinitialiser le formulaire si nécessaire
-      resetForm();
+  const handleCreateUser = async (formData: any) => {
+    setIsSubmitting(true);
+
+    try {
+      const result = await createUser(formData);
+
+      if (result) {
+        toast.success("Utilisateur créé avec succès");
+        await fetchUsers(); // Rafraîchir la liste des utilisateurs
+        setIsModalOpen(false); // Fermer le modal
+        // Réinitialiser le formulaire si nécessaire
+        resetForm();
+      }
+    } catch (error: any) {
+      const errorMessage = error?.message || "Erreur lors de la création";
+      toast.error(errorMessage);
+    } finally {
+      setIsSubmitting(false);
     }
-  } catch (error: any) {
-    const errorMessage = error?.message || 'Erreur lors de la création';
-    toast.error(errorMessage);
-  } finally {
-    setIsSubmitting(false);
-  }
-};
+  };
 
   const handleDeleteUser = async () => {
     if (!selectedUser) return;
@@ -253,12 +193,14 @@ export default function AdminUsersPage() {
   const handleStatusChange = async () => {
     if (!selectedUser) return;
     if (selectedUser.id === currentUser?.id) {
-      alert("Vous ne pouvez pas modifier le statut de votre propre compte administrateur.");
+      alert(
+        "Vous ne pouvez pas modifier le statut de votre propre compte administrateur.",
+      );
       setShowStatusModal(false);
       setSelectedUser(null);
       return;
     }
-    const isActive = statusAction === 'activate';
+    const isActive = statusAction === "activate";
     await updateUserStatus(selectedUser.id, { isActive });
     setShowStatusModal(false);
     setSelectedUser(null);
@@ -280,7 +222,7 @@ export default function AdminUsersPage() {
     setShowSuspendModal(false);
     setSelectedUser(null);
     setSuspendDuration(24);
-    setSuspendReason('');
+    setSuspendReason("");
     loadUsers();
     fetchStats();
   };
@@ -295,79 +237,74 @@ export default function AdminUsersPage() {
     fetchStats();
   };
 
-  const handleRoleChange = async (userId: string, newRole: UserRole) => {
-    if (userId === currentUser?.id) {
-      alert("Vous ne pouvez pas modifier votre propre rôle.");
-      return;
-    }
-    await updateUserRole(userId, { role: newRole });
-    loadUsers();
-    fetchStats();
-  };
-
   const getRoleBadgeClass = (role: UserRole): string => {
     switch (role) {
-      case 'ADMIN': return 'bg-red-100 text-red-700';
-      case 'MANAGER': return 'bg-yellow-100 text-yellow-700';
-      case 'CLIENT': return 'bg-blue-100 text-blue-700';
-      default: return 'bg-gray-100 text-gray-700';
+      case "ADMIN":
+        return "bg-red-100 text-red-700";
+      case "MANAGER":
+        return "bg-yellow-100 text-yellow-700";
+      case "CLIENT":
+        return "bg-blue-100 text-blue-700";
+      default:
+        return "bg-gray-100 text-gray-700";
     }
   };
 
-  const getStatusBadgeClass = (isActive: boolean, logoutUntil?: string | null): string => {
-    if (!isActive) return 'bg-red-100 text-red-700';
-    if (logoutUntil && new Date(logoutUntil) > new Date()) return 'bg-amber-100 text-amber-700';
-    return 'bg-green-100 text-green-700';
+  const getStatusBadgeClass = (
+    isActive: boolean,
+    logoutUntil?: string | null,
+  ): string => {
+    if (!isActive) return "bg-red-100 text-red-700";
+    if (logoutUntil && new Date(logoutUntil) > new Date())
+      return "bg-amber-100 text-amber-700";
+    return "bg-green-100 text-green-700";
   };
 
-  const getStatusLabel = (isActive: boolean, logoutUntil?: string | null): string => {
-    if (!isActive) return 'Inactif';
-    if (logoutUntil && new Date(logoutUntil) > new Date()) return 'Suspendu';
-    return 'Actif';
+  const getStatusLabel = (
+    isActive: boolean,
+    logoutUntil?: string | null,
+  ): string => {
+    if (!isActive) return "Inactif";
+    if (logoutUntil && new Date(logoutUntil) > new Date()) return "Suspendu";
+    return "Actif";
   };
 
   const formatDate = (dateString: string | null | undefined) => {
-    if (!dateString) return 'N/A';
-    return new Date(dateString).toLocaleDateString('fr-FR', {
-      year: 'numeric',
-      month: 'short',
-      day: 'numeric',
+    if (!dateString) return "N/A";
+    return new Date(dateString).toLocaleDateString("fr-FR", {
+      year: "numeric",
+      month: "short",
+      day: "numeric",
     });
   };
 
   const totalPages = Math.ceil(total / LIMIT);
-  const isLoading = authLoading || (usersLoading && users.length === 0);
-
-  if (isLoading) return <UsersLoader />;
-
-  if (!isAdmin) {
-    return (
-      <div className="flex flex-col items-center justify-center min-h-[60vh] space-y-4">
-        <div className="bg-red-100 p-4 rounded-full">
-          <Shield className="h-16 w-16 text-red-600" />
-        </div>
-        <h2 className="text-2xl font-bold text-gray-900">Accès Réservé</h2>
-        <p className="text-gray-600 text-center max-w-md">
-          Vous n'avez pas l'autorisation d'accéder à cette page.
-        </p>
-      </div>
-    );
-  }
 
   return (
     <div className="space-y-6">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-2xl font-bold text-gray-900">Gestion des Utilisateurs</h1>
-          <p className="text-gray-500 text-sm">Gérez tous les utilisateurs de la plateforme</p>
+          <h1 className="text-2xl font-bold text-gray-900">
+            Gestion des Utilisateurs
+          </h1>
+          <p className="text-gray-500 text-sm">
+            Gérez tous les utilisateurs de la plateforme
+          </p>
         </div>
         <div className="mt-4 sm:mt-0 flex items-center gap-3">
-          <Button variant="outline" onClick={handleRefresh} className="border-blue-200 hover:bg-blue-50">
+          <Button
+            variant="outline"
+            onClick={handleRefresh}
+            className="border-blue-200 hover:bg-blue-50"
+          >
             <RefreshCw className="h-4 w-4 mr-2" />
             Actualiser
           </Button>
-          <Button onClick={() => setShowCreateModal(true)} className="bg-blue-600 hover:bg-blue-700">
+          <Button
+            onClick={() => setShowCreateModal(true)}
+            className="bg-blue-600 hover:bg-blue-700"
+          >
             <Plus className="h-4 w-4 mr-2" />
             Nouvel Utilisateur
           </Button>
@@ -377,11 +314,36 @@ export default function AdminUsersPage() {
       {/* Stats Cards */}
       {userStats && (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
-          <StatCard title="Total" value={userStats.total} icon={Users} color="blue" />
-          <StatCard title="Actifs" value={userStats.active} icon={CheckCircle} color="green" />
-          <StatCard title="Inactifs" value={userStats.inactive} icon={XCircle} color="red" />
-          <StatCard title="Admins" value={userStats.admin} icon={Shield} color="red" />
-          <StatCard title="Managers" value={userStats.manager} icon={UserCheck} color="yellow" />
+          <StatCard
+            title="Total"
+            value={userStats.total}
+            icon={Users}
+            color="blue"
+          />
+          <StatCard
+            title="Actifs"
+            value={userStats.active}
+            icon={CheckCircle}
+            color="green"
+          />
+          <StatCard
+            title="Inactifs"
+            value={userStats.inactive}
+            icon={XCircle}
+            color="red"
+          />
+          <StatCard
+            title="Admins"
+            value={userStats.admin}
+            icon={Shield}
+            color="red"
+          />
+          <StatCard
+            title="Managers"
+            value={userStats.manager}
+            icon={UserCheck}
+            color="yellow"
+          />
         </div>
       )}
 
@@ -394,12 +356,14 @@ export default function AdminUsersPage() {
               <Input
                 placeholder="Rechercher..."
                 value={searchTerm}
-                onChange={e => setSearchTerm(e.target.value)}
+                onChange={(e) => setSearchTerm(e.target.value)}
                 className="pl-10 border-blue-200"
               />
             </div>
             <Select value={filterRole} onValueChange={setFilterRole}>
-              <SelectTrigger><SelectValue placeholder="Filtrer par rôle" /></SelectTrigger>
+              <SelectTrigger>
+                <SelectValue placeholder="Filtrer par rôle" />
+              </SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">Tous les rôles</SelectItem>
                 <SelectItem value="ADMIN">Administrateurs</SelectItem>
@@ -408,7 +372,9 @@ export default function AdminUsersPage() {
               </SelectContent>
             </Select>
             <Select value={filterStatus} onValueChange={setFilterStatus}>
-              <SelectTrigger><SelectValue placeholder="Filtrer par statut" /></SelectTrigger>
+              <SelectTrigger>
+                <SelectValue placeholder="Filtrer par statut" />
+              </SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">Tous les statuts</SelectItem>
                 <SelectItem value="active">Actifs</SelectItem>
@@ -425,19 +391,36 @@ export default function AdminUsersPage() {
           <table className="w-full text-sm">
             <thead className="bg-blue-50 border-b border-blue-100">
               <tr>
-                <th className="px-4 py-3 text-left text-xs font-semibold text-gray-600">Utilisateur</th>
-                <th className="px-4 py-3 text-left text-xs font-semibold text-gray-600">Email</th>
-                <th className="px-4 py-3 text-left text-xs font-semibold text-gray-600">Téléphone</th>
-                <th className="px-4 py-3 text-left text-xs font-semibold text-gray-600">Rôle</th>
-                <th className="px-4 py-3 text-left text-xs font-semibold text-gray-600">Statut</th>
-                <th className="px-4 py-3 text-left text-xs font-semibold text-gray-600">Activité</th>
-                <th className="px-4 py-3 text-center text-xs font-semibold text-gray-600">Actions</th>
+                <th className="px-4 py-3 text-left text-xs font-semibold text-gray-600">
+                  Utilisateur
+                </th>
+                <th className="px-4 py-3 text-left text-xs font-semibold text-gray-600">
+                  Email
+                </th>
+                <th className="px-4 py-3 text-left text-xs font-semibold text-gray-600">
+                  Téléphone
+                </th>
+                <th className="px-4 py-3 text-left text-xs font-semibold text-gray-600">
+                  Rôle
+                </th>
+                <th className="px-4 py-3 text-left text-xs font-semibold text-gray-600">
+                  Statut
+                </th>
+                <th className="px-4 py-3 text-left text-xs font-semibold text-gray-600">
+                  Activité
+                </th>
+                <th className="px-4 py-3 text-center text-xs font-semibold text-gray-600">
+                  Actions
+                </th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
               {!users || users.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="px-4 py-8 text-center text-gray-500">
+                  <td
+                    colSpan={7}
+                    className="px-4 py-8 text-center text-gray-500"
+                  >
                     <Users className="h-10 w-10 mx-auto mb-2 text-gray-300" />
                     <p>Aucun utilisateur trouvé</p>
                   </td>
@@ -451,54 +434,110 @@ export default function AdminUsersPage() {
                         <div className="flex items-center gap-2">
                           <div className="w-8 h-8 rounded-full bg-blue-100 flex items-center justify-center">
                             <span className="text-xs font-medium text-blue-600">
-                              {user.firstName?.charAt(0)}{user.lastName?.charAt(0)}
+                              {user.firstName?.charAt(0)}
+                              {user.lastName?.charAt(0)}
                             </span>
                           </div>
                           <span className="font-medium">{user.fullName}</span>
-                       </div>
+                        </div>
                       </td>
                       <td className="px-4 py-3 text-gray-600">{user.email}</td>
-                      <td className="px-4 py-3 text-gray-600">{user.phone || 'N/A'}</td>
+                      <td className="px-4 py-3 text-gray-600">
+                        {user.phone || "N/A"}
+                      </td>
                       <td className="px-4 py-3">
-                        <span className={`inline-flex items-center px-2 py-1 rounded-full text-xs font-medium ${getRoleBadgeClass(user.role)}`}>
-                          {user.role === 'ADMIN' ? 'Admin' : user.role === 'MANAGER' ? 'Manager' : 'Client'}
+                        <span
+                          className={`inline-flex items-center px-2 py-1 rounded-full text-xs font-medium ${getRoleBadgeClass(user.role)}`}
+                        >
+                          {user.role === "ADMIN"
+                            ? "Admin"
+                            : user.role === "MANAGER"
+                              ? "Manager"
+                              : "Client"}
                         </span>
                       </td>
                       <td className="px-4 py-3">
-                        <span className={`inline-flex items-center px-2 py-1 rounded-full text-xs font-medium ${getStatusBadgeClass(user.isActive, user.logoutUntil)}`}>
+                        <span
+                          className={`inline-flex items-center px-2 py-1 rounded-full text-xs font-medium ${getStatusBadgeClass(user.isActive, user.logoutUntil)}`}
+                        >
                           {getStatusLabel(user.isActive, user.logoutUntil)}
                         </span>
                       </td>
-                      <td className="px-4 py-3 text-gray-500 text-xs">{formatDate(user.lastLogin)}</td>
+                      <td className="px-4 py-3 text-gray-500 text-xs">
+                        {formatDate(user.lastLogin)}
+                      </td>
                       <td className="px-4 py-3">
                         <div className="flex items-center justify-center gap-1">
-                          <button onClick={() => handleViewUser(user.id)} className="p-1.5 rounded-lg text-blue-600 hover:bg-blue-100" title="Voir">
+                          <button
+                            onClick={() => handleViewUser(user.id)}
+                            className="p-1.5 rounded-lg text-blue-600 hover:bg-blue-100"
+                            title="Voir"
+                          >
                             <Eye className="h-4 w-4" />
                           </button>
                           {!isCurrentUser && (
                             <>
-                              <button onClick={() => handleEditUser(user)} className="p-1.5 rounded-lg text-amber-600 hover:bg-amber-100" title="Modifier">
+                              <button
+                                onClick={() => handleEditUser(user)}
+                                className="p-1.5 rounded-lg text-amber-600 hover:bg-amber-100"
+                                title="Modifier"
+                              >
                                 <Edit className="h-4 w-4" />
                               </button>
                               {!user.isActive ? (
-                                <button onClick={() => { setSelectedUser(user); setStatusAction('activate'); setShowStatusModal(true); }} className="p-1.5 rounded-lg text-green-600 hover:bg-green-100" title="Activer">
+                                <button
+                                  onClick={() => {
+                                    setSelectedUser(user);
+                                    setStatusAction("activate");
+                                    setShowStatusModal(true);
+                                  }}
+                                  className="p-1.5 rounded-lg text-green-600 hover:bg-green-100"
+                                  title="Activer"
+                                >
                                   <CheckCircle className="h-4 w-4" />
                                 </button>
-                              ) : user.logoutUntil && new Date(user.logoutUntil) > new Date() ? (
-                                <button onClick={() => handleUnsuspendUser(user)} className="p-1.5 rounded-lg text-green-600 hover:bg-green-100" title="Lever suspension">
+                              ) : user.logoutUntil &&
+                                new Date(user.logoutUntil) > new Date() ? (
+                                <button
+                                  onClick={() => handleUnsuspendUser(user)}
+                                  className="p-1.5 rounded-lg text-green-600 hover:bg-green-100"
+                                  title="Lever suspension"
+                                >
                                   <CheckCircle className="h-4 w-4" />
                                 </button>
                               ) : (
                                 <>
-                                  <button onClick={() => { setSelectedUser(user); setStatusAction('deactivate'); setShowStatusModal(true); }} className="p-1.5 rounded-lg text-red-600 hover:bg-red-100" title="Désactiver">
+                                  <button
+                                    onClick={() => {
+                                      setSelectedUser(user);
+                                      setStatusAction("deactivate");
+                                      setShowStatusModal(true);
+                                    }}
+                                    className="p-1.5 rounded-lg text-red-600 hover:bg-red-100"
+                                    title="Désactiver"
+                                  >
                                     <XCircle className="h-4 w-4" />
                                   </button>
-                                  <button onClick={() => { setSelectedUser(user); setShowSuspendModal(true); }} className="p-1.5 rounded-lg text-amber-600 hover:bg-amber-100" title="Suspendre">
+                                  <button
+                                    onClick={() => {
+                                      setSelectedUser(user);
+                                      setShowSuspendModal(true);
+                                    }}
+                                    className="p-1.5 rounded-lg text-amber-600 hover:bg-amber-100"
+                                    title="Suspendre"
+                                  >
                                     <Clock className="h-4 w-4" />
                                   </button>
                                 </>
                               )}
-                              <button onClick={() => { setSelectedUser(user); setShowDeleteModal(true); }} className="p-1.5 rounded-lg text-red-600 hover:bg-red-100" title="Supprimer">
+                              <button
+                                onClick={() => {
+                                  setSelectedUser(user);
+                                  setShowDeleteModal(true);
+                                }}
+                                className="p-1.5 rounded-lg text-red-600 hover:bg-red-100"
+                                title="Supprimer"
+                              >
                                 <Trash2 className="h-4 w-4" />
                               </button>
                             </>
@@ -517,10 +556,27 @@ export default function AdminUsersPage() {
       {/* Pagination */}
       {totalPages > 1 && (
         <div className="flex items-center justify-between pt-4">
-          <p className="text-sm text-gray-500">Page {currentPage} sur {totalPages} - {total} utilisateur{total !== 1 ? 's' : ''}</p>
+          <p className="text-sm text-gray-500">
+            Page {currentPage} sur {totalPages} - {total} utilisateur
+            {total !== 1 ? "s" : ""}
+          </p>
           <div className="flex items-center gap-2">
-            <Button variant="outline" size="sm" onClick={() => setCurrentPage(p => Math.max(1, p - 1))} disabled={currentPage === 1}>Précédent</Button>
-            <Button variant="outline" size="sm" onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))} disabled={currentPage === totalPages}>Suivant</Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+              disabled={currentPage === 1}
+            >
+              Précédent
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+              disabled={currentPage === totalPages}
+            >
+              Suivant
+            </Button>
           </div>
         </div>
       )}
@@ -530,26 +586,61 @@ export default function AdminUsersPage() {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
           <div className="bg-white rounded-xl shadow-xl max-w-md w-full mx-4">
             <div className="p-4 border-b flex justify-between items-center">
-              <h2 className="text-lg font-semibold">Détails de l'utilisateur</h2>
+              <h2 className="text-lg font-semibold">
+                Détails de l'utilisateur
+              </h2>
               <button onClick={() => setShowViewModal(false)}>✕</button>
             </div>
             <div className="p-4 space-y-3">
               <div className="flex items-center gap-3 pb-3 border-b">
                 <div className="w-12 h-12 rounded-full bg-blue-100 flex items-center justify-center">
-                  <span className="text-lg font-semibold text-blue-600">{selectedUser.firstName?.charAt(0)}{selectedUser.lastName?.charAt(0)}</span>
+                  <span className="text-lg font-semibold text-blue-600">
+                    {selectedUser.firstName?.charAt(0)}
+                    {selectedUser.lastName?.charAt(0)}
+                  </span>
                 </div>
-                <div><h3 className="font-semibold">{selectedUser.fullName}</h3><p className="text-sm text-gray-500">{selectedUser.email}</p></div>
+                <div>
+                  <h3 className="font-semibold">{selectedUser.fullName}</h3>
+                  <p className="text-sm text-gray-500">{selectedUser.email}</p>
+                </div>
               </div>
               <div className="grid grid-cols-2 gap-3 text-sm">
-                <div><p className="text-gray-500">Prénom</p><p className="font-medium">{selectedUser.firstName}</p></div>
-                <div><p className="text-gray-500">Nom</p><p className="font-medium">{selectedUser.lastName}</p></div>
-                <div><p className="text-gray-500">Téléphone</p><p className="font-medium">{selectedUser.phone || 'N/A'}</p></div>
-                <div><p className="text-gray-500">Rôle</p><p className="font-medium">{selectedUser.role}</p></div>
-                <div><p className="text-gray-500">Statut</p><p className="font-medium">{getStatusLabel(selectedUser.isActive, selectedUser.logoutUntil)}</p></div>
-                <div><p className="text-gray-500">Inscription</p><p className="font-medium">{formatDate(selectedUser.createdAt)}</p></div>
+                <div>
+                  <p className="text-gray-500">Prénom</p>
+                  <p className="font-medium">{selectedUser.firstName}</p>
+                </div>
+                <div>
+                  <p className="text-gray-500">Nom</p>
+                  <p className="font-medium">{selectedUser.lastName}</p>
+                </div>
+                <div>
+                  <p className="text-gray-500">Téléphone</p>
+                  <p className="font-medium">{selectedUser.phone || "N/A"}</p>
+                </div>
+                <div>
+                  <p className="text-gray-500">Rôle</p>
+                  <p className="font-medium">{selectedUser.role}</p>
+                </div>
+                <div>
+                  <p className="text-gray-500">Statut</p>
+                  <p className="font-medium">
+                    {getStatusLabel(
+                      selectedUser.isActive,
+                      selectedUser.logoutUntil,
+                    )}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-gray-500">Inscription</p>
+                  <p className="font-medium">
+                    {formatDate(selectedUser.createdAt)}
+                  </p>
+                </div>
               </div>
             </div>
-            <div className="p-4 bg-gray-50 flex justify-end"><Button onClick={() => setShowViewModal(false)}>Fermer</Button></div>
+            <div className="p-4 bg-gray-50 flex justify-end">
+              <Button onClick={() => setShowViewModal(false)}>Fermer</Button>
+            </div>
           </div>
         </div>
       )}
@@ -557,17 +648,53 @@ export default function AdminUsersPage() {
       {showEditModal && selectedUser && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
           <div className="bg-white rounded-xl shadow-xl max-w-md w-full mx-4">
-            <div className="p-4 border-b"><h2 className="text-lg font-semibold">Modifier</h2></div>
+            <div className="p-4 border-b">
+              <h2 className="text-lg font-semibold">Modifier</h2>
+            </div>
             <div className="p-4 space-y-3">
               <div className="grid grid-cols-2 gap-3">
-                <div><Label>Prénom</Label><Input value={editFormData.firstName} onChange={e => setEditFormData({ ...editFormData, firstName: e.target.value })} /></div>
-                <div><Label>Nom</Label><Input value={editFormData.lastName} onChange={e => setEditFormData({ ...editFormData, lastName: e.target.value })} /></div>
+                <div>
+                  <Label>Prénom</Label>
+                  <Input
+                    value={editFormData.firstName}
+                    onChange={(e) =>
+                      setEditFormData({
+                        ...editFormData,
+                        firstName: e.target.value,
+                      })
+                    }
+                  />
+                </div>
+                <div>
+                  <Label>Nom</Label>
+                  <Input
+                    value={editFormData.lastName}
+                    onChange={(e) =>
+                      setEditFormData({
+                        ...editFormData,
+                        lastName: e.target.value,
+                      })
+                    }
+                  />
+                </div>
               </div>
-              <div><Label>Téléphone</Label><Input value={editFormData.phone} onChange={e => setEditFormData({ ...editFormData, phone: e.target.value })} /></div>
+              <div>
+                <Label>Téléphone</Label>
+                <Input
+                  value={editFormData.phone}
+                  onChange={(e) =>
+                    setEditFormData({ ...editFormData, phone: e.target.value })
+                  }
+                />
+              </div>
             </div>
             <div className="p-4 bg-gray-50 flex justify-end gap-2">
-              <Button variant="outline" onClick={() => setShowEditModal(false)}>Annuler</Button>
-              <Button onClick={handleUpdateUser} className="bg-blue-600">Enregistrer</Button>
+              <Button variant="outline" onClick={() => setShowEditModal(false)}>
+                Annuler
+              </Button>
+              <Button onClick={handleUpdateUser} className="bg-blue-600">
+                Enregistrer
+              </Button>
             </div>
           </div>
         </div>
@@ -576,53 +703,185 @@ export default function AdminUsersPage() {
       {showCreateModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
           <div className="bg-white rounded-xl shadow-xl max-w-md w-full mx-4">
-            <div className="p-4 border-b"><h2 className="text-lg font-semibold">Créer</h2></div>
+            <div className="p-4 border-b">
+              <h2 className="text-lg font-semibold">Créer</h2>
+            </div>
             <div className="p-4 space-y-3">
               <div className="grid grid-cols-2 gap-3">
-                <div><Label>Prénom *</Label><Input value={createFormData.firstName} onChange={e => setCreateFormData({ ...createFormData, firstName: e.target.value })} /></div>
-                <div><Label>Nom *</Label><Input value={createFormData.lastName} onChange={e => setCreateFormData({ ...createFormData, lastName: e.target.value })} /></div>
+                <div>
+                  <Label>Prénom *</Label>
+                  <Input
+                    value={createFormData.firstName}
+                    onChange={(e) =>
+                      setCreateFormData({
+                        ...createFormData,
+                        firstName: e.target.value,
+                      })
+                    }
+                  />
+                </div>
+                <div>
+                  <Label>Nom *</Label>
+                  <Input
+                    value={createFormData.lastName}
+                    onChange={(e) =>
+                      setCreateFormData({
+                        ...createFormData,
+                        lastName: e.target.value,
+                      })
+                    }
+                  />
+                </div>
               </div>
-              <div><Label>Email *</Label><Input type="email" value={createFormData.email} onChange={e => setCreateFormData({ ...createFormData, email: e.target.value })} /></div>
-              <div><Label>Téléphone *</Label><Input value={createFormData.phone} onChange={e => setCreateFormData({ ...createFormData, phone: e.target.value })} /></div>
-              <div><Label>Mot de passe *</Label><Input type="password" value={createFormData.password} onChange={e => setCreateFormData({ ...createFormData, password: e.target.value })} /></div>
-              <div><Label>Rôle</Label>
-                <Select value={createFormData.role} onValueChange={(v: UserRole) => setCreateFormData({ ...createFormData, role: v })}>
-                  <SelectTrigger><SelectValue /></SelectTrigger>
-                  <SelectContent><SelectItem value="CLIENT">Client</SelectItem><SelectItem value="MANAGER">Manager</SelectItem></SelectContent>
+              <div>
+                <Label>Email *</Label>
+                <Input
+                  type="email"
+                  value={createFormData.email}
+                  onChange={(e) =>
+                    setCreateFormData({
+                      ...createFormData,
+                      email: e.target.value,
+                    })
+                  }
+                />
+              </div>
+              <div>
+                <Label>Téléphone *</Label>
+                <Input
+                  value={createFormData.phone}
+                  onChange={(e) =>
+                    setCreateFormData({
+                      ...createFormData,
+                      phone: e.target.value,
+                    })
+                  }
+                />
+              </div>
+              <div>
+                <Label>Mot de passe *</Label>
+                <Input
+                  type="password"
+                  value={createFormData.password}
+                  onChange={(e) =>
+                    setCreateFormData({
+                      ...createFormData,
+                      password: e.target.value,
+                    })
+                  }
+                />
+              </div>
+              <div>
+                <Label>Rôle</Label>
+                <Select
+                  value={createFormData.role}
+                  onValueChange={(v: UserRole) =>
+                    setCreateFormData({ ...createFormData, role: v })
+                  }
+                >
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="CLIENT">Client</SelectItem>
+                    <SelectItem value="MANAGER">Manager</SelectItem>
+                  </SelectContent>
                 </Select>
               </div>
             </div>
             <div className="p-4 bg-gray-50 flex justify-end gap-2">
-              <Button variant="outline" onClick={() => setShowCreateModal(false)}>Annuler</Button>
-              <Button onClick={handleCreateUser} className="bg-blue-600">Créer</Button>
+              <Button
+                variant="outline"
+                onClick={() => setShowCreateModal(false)}
+              >
+                Annuler
+              </Button>
+              <Button onClick={handleCreateUser} className="bg-blue-600">
+                Créer
+              </Button>
             </div>
           </div>
         </div>
       )}
 
-      <ConfirmModal isOpen={showStatusModal} title={statusAction === 'activate' ? "Activer" : "Désactiver"} message={statusAction === 'activate' ? "Activer cet utilisateur ?" : "Désactiver cet utilisateur ?"} confirmLabel={statusAction === 'activate' ? "Activer" : "Désactiver"} cancelLabel="Annuler" variant={statusAction === 'activate' ? 'info' : 'danger'} onConfirm={handleStatusChange} onCancel={() => { setShowStatusModal(false); setSelectedUser(null); }} />
+      <ConfirmModal
+        isOpen={showStatusModal}
+        title={statusAction === "activate" ? "Activer" : "Désactiver"}
+        message={
+          statusAction === "activate"
+            ? "Activer cet utilisateur ?"
+            : "Désactiver cet utilisateur ?"
+        }
+        confirmLabel={statusAction === "activate" ? "Activer" : "Désactiver"}
+        cancelLabel="Annuler"
+        variant={statusAction === "activate" ? "info" : "danger"}
+        onConfirm={handleStatusChange}
+        onCancel={() => {
+          setShowStatusModal(false);
+          setSelectedUser(null);
+        }}
+      />
 
-      <ConfirmModal isOpen={showDeleteModal} title="Supprimer" message={`Supprimer ${selectedUser?.fullName} ?`} confirmLabel="Supprimer" cancelLabel="Annuler" variant="danger" onConfirm={handleDeleteUser} onCancel={() => { setShowDeleteModal(false); setSelectedUser(null); }} />
+      <ConfirmModal
+        isOpen={showDeleteModal}
+        title="Supprimer"
+        message={`Supprimer ${selectedUser?.fullName} ?`}
+        confirmLabel="Supprimer"
+        cancelLabel="Annuler"
+        variant="danger"
+        onConfirm={handleDeleteUser}
+        onCancel={() => {
+          setShowDeleteModal(false);
+          setSelectedUser(null);
+        }}
+      />
 
       {showSuspendModal && selectedUser && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
           <div className="bg-white rounded-xl shadow-xl max-w-md w-full mx-4">
-            <div className="p-4 border-b"><h2 className="text-lg font-semibold">Suspendre</h2></div>
+            <div className="p-4 border-b">
+              <h2 className="text-lg font-semibold">Suspendre</h2>
+            </div>
             <div className="p-4 space-y-3">
-              <div><Label>Durée</Label>
-                <Select value={suspendDuration.toString()} onValueChange={(v) => setSuspendDuration(parseInt(v))}>
-                  <SelectTrigger><SelectValue /></SelectTrigger>
+              <div>
+                <Label>Durée</Label>
+                <Select
+                  value={suspendDuration.toString()}
+                  onValueChange={(v) => setSuspendDuration(parseInt(v))}
+                >
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="12">12 heures</SelectItem><SelectItem value="24">24 heures</SelectItem>
-                    <SelectItem value="48">48 heures</SelectItem><SelectItem value="72">72 heures</SelectItem>
+                    <SelectItem value="12">12 heures</SelectItem>
+                    <SelectItem value="24">24 heures</SelectItem>
+                    <SelectItem value="48">48 heures</SelectItem>
+                    <SelectItem value="72">72 heures</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
-              <div><Label>Raison</Label><Input value={suspendReason} onChange={e => setSuspendReason(e.target.value)} placeholder="Raison..." /></div>
+              <div>
+                <Label>Raison</Label>
+                <Input
+                  value={suspendReason}
+                  onChange={(e) => setSuspendReason(e.target.value)}
+                  placeholder="Raison..."
+                />
+              </div>
             </div>
             <div className="p-4 bg-gray-50 flex justify-end gap-2">
-              <Button variant="outline" onClick={() => { setShowSuspendModal(false); setSelectedUser(null); }}>Annuler</Button>
-              <Button onClick={handleSuspendUser} className="bg-amber-600">Suspendre</Button>
+              <Button
+                variant="outline"
+                onClick={() => {
+                  setShowSuspendModal(false);
+                  setSelectedUser(null);
+                }}
+              >
+                Annuler
+              </Button>
+              <Button onClick={handleSuspendUser} className="bg-amber-600">
+                Suspendre
+              </Button>
             </div>
           </div>
         </div>
@@ -631,14 +890,36 @@ export default function AdminUsersPage() {
   );
 }
 
-function StatCard({ title, value, icon: Icon, color }: { title: string; value: number; icon: React.ElementType; color: string }) {
-  const colors = { blue: 'bg-blue-50 text-blue-600', green: 'bg-green-50 text-green-600', red: 'bg-red-50 text-red-600', yellow: 'bg-yellow-50 text-yellow-600' };
+function StatCard({
+  title,
+  value,
+  icon: Icon,
+  color,
+}: {
+  title: string;
+  value: number;
+  icon: React.ElementType;
+  color: string;
+}) {
+  const colors = {
+    blue: "bg-blue-50 text-blue-600",
+    green: "bg-green-50 text-green-600",
+    red: "bg-red-50 text-red-600",
+    yellow: "bg-yellow-50 text-yellow-600",
+  };
   return (
     <Card className="border-blue-100 shadow-sm">
       <CardContent className="p-4">
         <div className="flex items-center justify-between">
-          <div><p className="text-sm text-gray-500">{title}</p><p className="text-2xl font-bold text-gray-900">{value}</p></div>
-          <div className={`p-2 rounded-lg ${colors[color as keyof typeof colors]}`}><Icon className="h-5 w-5" /></div>
+          <div>
+            <p className="text-sm text-gray-500">{title}</p>
+            <p className="text-2xl font-bold text-gray-900">{value}</p>
+          </div>
+          <div
+            className={`p-2 rounded-lg ${colors[color as keyof typeof colors]}`}
+          >
+            <Icon className="h-5 w-5" />
+          </div>
         </div>
       </CardContent>
     </Card>
@@ -646,15 +927,13 @@ function StatCard({ title, value, icon: Icon, color }: { title: string; value: n
 }
 
 function setIsSubmitting(arg0: boolean) {
-  throw new Error('Function not implemented.');
+  throw new Error("Function not implemented.");
 }
-
 
 function setIsModalOpen(arg0: boolean) {
-  throw new Error('Function not implemented.');
+  throw new Error("Function not implemented.");
 }
 
-
 function resetForm() {
-  throw new Error('Function not implemented.');
+  throw new Error("Function not implemented.");
 }

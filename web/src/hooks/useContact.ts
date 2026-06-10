@@ -2,16 +2,18 @@
 // HOOK - CONTACTS
 // ============================================================================
 // hooks/useContact.ts
-
-import { useContactStore } from '@/stores/contact.store';
-import { useCallback } from 'react';
+import { useCallback, useEffect } from "react";
+import { useContactStore } from "@/src/stores/contact.store";
 import type {
   CreateContactData,
   RespondContactData,
   ContactQueryParams,
-} from '@/types/contact';
+} from "@/src/types/contact";
+import { useAuth } from "./useAuth";
+import { useContactsWs } from "./useWs";
 
 export const useContact = () => {
+  const { user } = useAuth();
   const {
     contacts,
     selectedContact,
@@ -36,25 +38,59 @@ export const useContact = () => {
     reset,
   } = useContactStore();
 
-  const handleCreateContact = useCallback(async (data: CreateContactData) => {
-    return await createContact(data);
-  }, [createContact]);
+  const { isConnected } = useContactsWs();
 
-  const handleFetchAllContacts = useCallback(async (params?: ContactQueryParams) => {
-    await fetchAllContacts(params);
-  }, [fetchAllContacts]);
+  // Charger les contacts et stats au montage si admin
+  useEffect(() => {
+    if (user?.role === "ADMIN" && isConnected) {
+      fetchAllContacts();
+      fetchContactStatistics();
+      fetchUnreadCount();
+    }
+  }, [
+    user,
+    isConnected,
+    fetchAllContacts,
+    fetchContactStatistics,
+    fetchUnreadCount,
+  ]);
 
-  const handleRespondToContact = useCallback(async (id: string, data: RespondContactData) => {
-    return await respondToContact(id, data);
-  }, [respondToContact]);
+  // WS : WsProvider → contact.store
 
-  const handleMarkContactAsRead = useCallback(async (id: string, isRead: boolean) => {
-    return await markContactAsRead(id, isRead);
-  }, [markContactAsRead]);
+  const handleCreateContact = useCallback(
+    async (data: CreateContactData) => {
+      return await createContact(data);
+    },
+    [createContact],
+  );
 
-  const handleDeleteContact = useCallback(async (id: string, permanent?: boolean) => {
-    return await deleteContact(id, permanent);
-  }, [deleteContact]);
+  const handleFetchAllContacts = useCallback(
+    async (params?: ContactQueryParams) => {
+      await fetchAllContacts(params);
+    },
+    [fetchAllContacts],
+  );
+
+  const handleRespondToContact = useCallback(
+    async (id: string, data: RespondContactData) => {
+      return await respondToContact(id, data);
+    },
+    [respondToContact],
+  );
+
+  const handleMarkContactAsRead = useCallback(
+    async (id: string, isRead: boolean) => {
+      return await markContactAsRead(id, isRead);
+    },
+    [markContactAsRead],
+  );
+
+  const handleDeleteContact = useCallback(
+    async (id: string, permanent?: boolean) => {
+      return await deleteContact(id, permanent);
+    },
+    [deleteContact],
+  );
 
   // Calcul du taux de réponse affichable
   const responseRate = statistics?.responseRate ?? 0;

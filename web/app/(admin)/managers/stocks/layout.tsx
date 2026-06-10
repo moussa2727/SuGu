@@ -1,8 +1,8 @@
-import { Metadata } from 'next';
+import { Metadata } from "next";
 
 export const metadata: Metadata = {
-  title: 'Gestion des Stocks - SuGu',
-  description: 'Gérez le stock de vos produits',
+  title: "Gestion des Stocks - SuGu",
+  description: "Gérez le stock de vos produits",
   robots: {
     index: false,
     follow: false,
@@ -12,7 +12,7 @@ export const metadata: Metadata = {
     },
   },
   icons: {
-    icon: '/favicon.png',
+    icon: "/favicon.png",
   },
 };
 

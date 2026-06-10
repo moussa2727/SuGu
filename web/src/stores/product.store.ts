@@ -1,28 +1,25 @@
-  
-// ============================================================================
-// STORE - PRODUCTS
-// ============================================================================
 // stores/product.store.ts
-
-import { create } from 'zustand';
-import { productService } from '@/services/product.service';
+import { productService } from "@/src/services/product.service";
 import type {
   Product,
   ProductDetail,
+  ProductQueryParams,
   ProductDashboard,
   StockAlert,
-  ProductQueryParams,
-  StockMovementData,
+  CreateProductData,
+  UpdateProductData,
   PriceUpdateData,
   ProductImage,
   CheckAvailabilityResult,
-} from '@/types/product';
+} from "@/src/types/product";
+import { create } from "zustand";
 
 interface ProductStoreState {
-  // State
   products: Product[];
-  selectedProduct: Product | null;
-  productDetail: ProductDetail | null;
+  currentProduct: Product | null;
+  currentProductDetails: ProductDetail | null;
+  productImages: ProductImage[];
+  availability: CheckAvailabilityResult | null;
   total: number;
   page: number;
   limit: number;
@@ -30,146 +27,219 @@ interface ProductStoreState {
   error: string | null;
   dashboard: ProductDashboard | null;
   stockAlerts: StockAlert[];
-  productImages: ProductImage[];
-  availability: CheckAvailabilityResult | null;
 
-  // Public actions
   fetchProducts: (params?: ProductQueryParams) => Promise<void>;
   fetchProductById: (id: string) => Promise<Product | null>;
-  fetchProductDetails: (id: string, sessionId?: string) => Promise<ProductDetail | null>;
-  checkAvailability: (id: string, quantity?: number) => Promise<CheckAvailabilityResult | null>;
-
-  // Manager actions
-  fetchManagerDashboard: () => Promise<ProductDashboard | null>;
-  fetchManagerProducts: (includeInactive?: boolean) => Promise<Product[]>;
-  createProduct: (data: Parameters<typeof productService.createProduct>[0]) => Promise<Product | null>;
-  updateProduct: (data: Parameters<typeof productService.updateProduct>[0]) => Promise<Product | null>;
+  fetchProductBySlug: (slug: string) => Promise<Product | null>;
+  fetchProductDetails: (id: string) => Promise<ProductDetail | null>;
+  checkAvailability: (
+    id: string,
+    quantity?: number,
+  ) => Promise<CheckAvailabilityResult | null>;
+  fetchManagerProducts: (forceRefresh?: boolean) => Promise<void>;
+  fetchManagerDashboard: () => Promise<void>;
+  fetchGlobalStockAlerts: () => Promise<void>;
+  createProduct: (data: CreateProductData) => Promise<Product | null>;
+  updateProduct: (data: UpdateProductData) => Promise<Product | null>;
   deleteProduct: (id: string) => Promise<boolean>;
-  updateProductStock: (id: string, data: StockMovementData) => Promise<Product | null>;
-  updateProductPrice: (id: string, data: PriceUpdateData) => Promise<Product | null>;
-
-  // Admin actions
-  toggleProductStatus: (id: string, isActive: boolean, reason?: string) => Promise<Product | null>;
+  updateProductPrice: (
+    id: string,
+    data: PriceUpdateData,
+  ) => Promise<Product | null>;
+  toggleProductStatus: (
+    id: string,
+    isActive: boolean,
+    reason?: string,
+  ) => Promise<Product | null>;
   hardDeleteProduct: (id: string) => Promise<boolean>;
-  fetchGlobalStockAlerts: (threshold?: number) => Promise<StockAlert[]>;
-
-  // Images
   fetchProductImages: (productId: string) => Promise<void>;
-  uploadProductImage: (productId: string, file: File, isPrimary?: boolean, altText?: string) => Promise<ProductImage | null>;
-  setPrimaryImage: (productId: string, imageId: string) => Promise<ProductImage | null>;
-  updateImageAltText: (productId: string, imageId: string, altText: string) => Promise<ProductImage | null>;
-  reorderProductImages: (productId: string, imageIds: string[]) => Promise<boolean>;
+  uploadProductImage: (
+    productId: string,
+    file: File,
+    isPrimary?: boolean,
+    altText?: string,
+  ) => Promise<ProductImage | null>;
+  setPrimaryImage: (
+    productId: string,
+    imageId: string,
+  ) => Promise<ProductImage | null>;
+  updateImageAltText: (
+    productId: string,
+    imageId: string,
+    altText: string,
+  ) => Promise<ProductImage | null>;
+  reorderProductImages: (
+    productId: string,
+    imageIds: string[],
+  ) => Promise<boolean>;
   deleteProductImage: (productId: string, imageId: string) => Promise<boolean>;
-
-  // Utils
-  setSelectedProduct: (product: Product | null) => void;
+  watchedProductId: string | null;
+  setWatchedProductId: (productId: string | null) => void;
+  setCurrentProduct: (product: Product | null) => void;
   clearError: () => void;
   reset: () => void;
+
+  /** WebSocket (WsProvider) */
+  handleProductWsEvent: (productId?: string) => void;
 }
 
-const initialState = {
+export const useProductStore = create<ProductStoreState>((set, get) => ({
+  // Initial state
   products: [],
-  selectedProduct: null,
-  productDetail: null,
+  currentProduct: null,
+  currentProductDetails: null,
   total: 0,
   page: 1,
   limit: 20,
   isLoading: false,
   error: null,
-  dashboard: null,
-  stockAlerts: [],
   productImages: [],
   availability: null,
-};
+  watchedProductId: null,
+  dashboard: null,
+  stockAlerts: [],
 
-export const useProductStore = create<ProductStoreState>((set, get) => ({
-  ...initialState,
-
-  // ==================== PUBLIC ACTIONS ====================
-
-
-  fetchProducts: async (params = {}) => {
+  fetchProducts: async (params: ProductQueryParams = {}) => {
     set({ isLoading: true, error: null });
     try {
-      const { page = 1, limit = 20 } = params;
-      const response = await productService.getAllProducts({ ...params, page, limit });
-      
-      let productsData = response;
-      if (response && 'data' in response && Array.isArray((response as any).data)) {
-        productsData = (response as any).data;
-      }
-      
+      const response = await productService.getAllProducts(params);
       set({
-        products: productsData.data || [],
-        total: productsData.meta?.total || 0,
-        page: productsData.meta?.page || 1,
-        limit: productsData.meta?.limit || 20,
+        products: response.data || [],
+        total: response.meta?.total || 0,
+        page: response.meta?.page || 1,
+        limit: response.meta?.limit || 20,
         isLoading: false,
       });
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      console.error("fetchProducts error:", error);
+      set({
+        isLoading: false,
+        error:
+          error instanceof Error
+            ? error.message
+            : "Erreur lors du chargement des produits",
+      });
     }
   },
 
-  fetchProductById: async (id) => {
+  fetchProductById: async (id: string) => {
     set({ isLoading: true, error: null });
     try {
       const product = await productService.getProductById(id);
-      set({ selectedProduct: product, isLoading: false });
+      set({ currentProduct: product, isLoading: false });
       return product;
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Produit non trouvé",
+      });
       return null;
     }
   },
 
-  fetchProductDetails: async (id, sessionId) => {
+  fetchProductBySlug: async (slug: string) => {
     set({ isLoading: true, error: null });
     try {
-      const detail = await productService.getProductDetails(id, sessionId);
-      set({ productDetail: detail, isLoading: false });
-      return detail;
+      const product = await productService.getProductBySlug(slug);
+      set({ currentProduct: product, isLoading: false });
+      return product;
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      console.error("fetchProductBySlug error:", error);
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Produit non trouvé",
+      });
       return null;
     }
   },
 
-  checkAvailability: async (id, quantity = 1) => {
+  fetchProductDetails: async (id: string) => {
     set({ isLoading: true, error: null });
     try {
-      const result = await productService.checkProductAvailability(id, quantity);
-      set({ availability: result, isLoading: false });
-      return result;
+      const details = await productService.getProductDetails(id);
+      set({ currentProductDetails: details, isLoading: false });
+      return details;
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      console.error("fetchProductDetails error:", error);
+      set({
+        isLoading: false,
+        error:
+          error instanceof Error
+            ? error.message
+            : "Détails du produit non disponibles",
+      });
       return null;
     }
   },
 
-  // ==================== MANAGER ACTIONS ====================
+  fetchManagerProducts: async (forceRefresh = false) => {
+    set({ isLoading: true, error: null });
+    try {
+      const response =
+        await productService.getManagerProductsSimple(forceRefresh);
+      set({
+        products: response.data || [],
+        total: response.meta?.total || 0,
+        page: response.meta?.page || 1,
+        limit: response.meta?.limit || 20,
+        isLoading: false,
+      });
+    } catch (error) {
+      console.error("fetchManagerProducts error:", error);
+      set({
+        isLoading: false,
+        error:
+          error instanceof Error
+            ? error.message
+            : "Erreur lors du chargement des produits du manager",
+      });
+    }
+  },
 
   fetchManagerDashboard: async () => {
     set({ isLoading: true, error: null });
     try {
       const dashboard = await productService.getManagerDashboard();
       set({ dashboard, isLoading: false });
-      return dashboard;
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
-      return null;
+      console.error("fetchManagerDashboard error:", error);
+      set({
+        isLoading: false,
+        error:
+          error instanceof Error
+            ? error.message
+            : "Erreur lors du chargement du dashboard manager",
+      });
     }
   },
 
-  fetchManagerProducts: async (includeInactive = false) => {
+  fetchGlobalStockAlerts: async () => {
     set({ isLoading: true, error: null });
     try {
-      const products = await productService.getManagerProducts(includeInactive);
-      set({ products, isLoading: false });
-      return products;
+      const alerts = await productService.getGlobalStockAlerts();
+      set({ stockAlerts: alerts, isLoading: false });
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
-      return [];
+      console.error("fetchGlobalStockAlerts error:", error);
+      set({
+        isLoading: false,
+        error:
+          error instanceof Error
+            ? error.message
+            : "Erreur lors du chargement des alertes de stock",
+      });
+    }
+  },
+
+  checkAvailability: async (id, quantity = 1) => {
+    try {
+      const result = await productService.checkProductAvailability(
+        id,
+        quantity,
+      );
+      set({ availability: result });
+      return result;
+    } catch {
+      return null;
     }
   },
 
@@ -177,10 +247,13 @@ export const useProductStore = create<ProductStoreState>((set, get) => ({
     set({ isLoading: true, error: null });
     try {
       const product = await productService.createProduct(data);
-      set({ isLoading: false });
+      set({ products: [product, ...get().products], isLoading: false });
       return product;
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
       return null;
     }
   },
@@ -189,16 +262,19 @@ export const useProductStore = create<ProductStoreState>((set, get) => ({
     set({ isLoading: true, error: null });
     try {
       const product = await productService.updateProduct(data);
-      const { products, selectedProduct, productDetail } = get();
+      const { products, currentProduct } = get();
       set({
-        products: products.map(p => p.id === product.id ? product : p),
-        selectedProduct: selectedProduct?.id === product.id ? product : selectedProduct,
-        productDetail: productDetail?.id === product.id ? { ...productDetail, ...product } : productDetail,
+        products: products.map((p) => (p.id === product.id ? product : p)),
+        currentProduct:
+          currentProduct?.id === product.id ? product : currentProduct,
         isLoading: false,
       });
       return product;
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
       return null;
     }
   },
@@ -207,36 +283,19 @@ export const useProductStore = create<ProductStoreState>((set, get) => ({
     set({ isLoading: true, error: null });
     try {
       await productService.deleteProduct(id);
-      const { products, total } = get();
+      const { products, currentProduct } = get();
       set({
-        products: products.filter(p => p.id !== id),
-        total: total - 1,
-        selectedProduct: get().selectedProduct?.id === id ? null : get().selectedProduct,
-        productDetail: get().productDetail?.id === id ? null : get().productDetail,
+        products: products.filter((p) => p.id !== id),
+        currentProduct: currentProduct?.id === id ? null : currentProduct,
         isLoading: false,
       });
       return true;
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
-      return false;
-    }
-  },
-
-  updateProductStock: async (id, data) => {
-    set({ isLoading: true, error: null });
-    try {
-      const product = await productService.updateProductStock(id, data);
-      const { products, selectedProduct, productDetail } = get();
       set({
-        products: products.map(p => p.id === id ? product : p),
-        selectedProduct: selectedProduct?.id === id ? product : selectedProduct,
-        productDetail: productDetail?.id === id ? { ...productDetail, ...product } : productDetail,
         isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
       });
-      return product;
-    } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
-      return null;
+      return false;
     }
   },
 
@@ -244,36 +303,42 @@ export const useProductStore = create<ProductStoreState>((set, get) => ({
     set({ isLoading: true, error: null });
     try {
       const product = await productService.updateProductPrice(id, data);
-      const { products, selectedProduct, productDetail } = get();
+      const { products, currentProduct } = get();
       set({
-        products: products.map(p => p.id === id ? product : p),
-        selectedProduct: selectedProduct?.id === id ? product : selectedProduct,
-        productDetail: productDetail?.id === id ? { ...productDetail, ...product } : productDetail,
+        products: products.map((p) => (p.id === id ? product : p)),
+        currentProduct: currentProduct?.id === id ? product : currentProduct,
         isLoading: false,
       });
       return product;
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
       return null;
     }
   },
 
-  // ==================== ADMIN ACTIONS ====================
-
   toggleProductStatus: async (id, isActive, reason) => {
     set({ isLoading: true, error: null });
     try {
-      const product = await productService.toggleProductStatus(id, isActive, reason);
-      const { products, selectedProduct, productDetail } = get();
+      const product = await productService.toggleProductStatus(
+        id,
+        isActive,
+        reason,
+      );
+      const { products, currentProduct } = get();
       set({
-        products: products.map(p => p.id === id ? product : p),
-        selectedProduct: selectedProduct?.id === id ? product : selectedProduct,
-        productDetail: productDetail?.id === id ? { ...productDetail, ...product } : productDetail,
+        products: products.map((p) => (p.id === id ? product : p)),
+        currentProduct: currentProduct?.id === id ? product : currentProduct,
         isLoading: false,
       });
       return product;
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
       return null;
     }
   },
@@ -282,130 +347,115 @@ export const useProductStore = create<ProductStoreState>((set, get) => ({
     set({ isLoading: true, error: null });
     try {
       await productService.hardDeleteProduct(id);
-      const { products, total } = get();
+      const { products, currentProduct } = get();
       set({
-        products: products.filter(p => p.id !== id),
-        total: total - 1,
-        selectedProduct: get().selectedProduct?.id === id ? null : get().selectedProduct,
-        productDetail: get().productDetail?.id === id ? null : get().productDetail,
+        products: products.filter((p) => p.id !== id),
+        currentProduct: currentProduct?.id === id ? null : currentProduct,
         isLoading: false,
       });
       return true;
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
       return false;
     }
   },
 
-  fetchGlobalStockAlerts: async (threshold = 5) => {
-    set({ isLoading: true, error: null });
-    try {
-      const alerts = await productService.getGlobalLowStockAlerts(threshold);
-      set({ stockAlerts: alerts, isLoading: false });
-      return alerts;
-    } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
-      return [];
-    }
-  },
-
-  // ==================== IMAGES ====================
-
   fetchProductImages: async (productId) => {
-    set({ isLoading: true, error: null });
     try {
-      const { images } = await productService.getProductImages(productId);
-      set({ productImages: images, isLoading: false });
-    } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      const res = await productService.getProductImages(productId);
+      set({ productImages: res.images });
+    } catch {
+      set({ productImages: [] });
     }
   },
 
   uploadProductImage: async (productId, file, isPrimary, altText) => {
-    set({ isLoading: true, error: null });
     try {
-      const image = await productService.uploadProductImage(productId, file, isPrimary, altText);
-      const { productImages } = get();
-      set({ productImages: [...productImages, image], isLoading: false });
+      const image = await productService.uploadProductImage(
+        productId,
+        file,
+        isPrimary,
+        altText,
+      );
+      set({ productImages: [...get().productImages, image] });
       return image;
-    } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+    } catch {
       return null;
     }
   },
 
   setPrimaryImage: async (productId, imageId) => {
-    set({ isLoading: true, error: null });
     try {
       const image = await productService.setPrimaryImage(productId, imageId);
-      const { productImages } = get();
-      set({
-        productImages: productImages.map(img => ({
-          ...img,
-          isPrimary: img.id === imageId,
-        })),
-        isLoading: false,
-      });
+      await get().fetchProductImages(productId);
       return image;
-    } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+    } catch {
       return null;
     }
   },
 
   updateImageAltText: async (productId, imageId, altText) => {
-    set({ isLoading: true, error: null });
     try {
-      const image = await productService.updateImageAltText(productId, imageId, altText);
-      const { productImages } = get();
-      set({
-        productImages: productImages.map(img => img.id === imageId ? image : img),
-        isLoading: false,
-      });
-      return image;
-    } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      return await productService.updateImageAltText(
+        productId,
+        imageId,
+        altText,
+      );
+    } catch {
       return null;
     }
   },
 
   reorderProductImages: async (productId, imageIds) => {
-    set({ isLoading: true, error: null });
     try {
       await productService.reorderProductImages(productId, imageIds);
-      const { productImages } = get();
-      const reorderedImages = imageIds.map((id, index) => ({
-        ...productImages.find(img => img.id === id)!,
-        sortOrder: index,
-      }));
-      set({ productImages: reorderedImages, isLoading: false });
+      await get().fetchProductImages(productId);
       return true;
-    } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+    } catch {
       return false;
     }
   },
 
   deleteProductImage: async (productId, imageId) => {
-    set({ isLoading: true, error: null });
     try {
       await productService.deleteProductImage(productId, imageId);
-      const { productImages } = get();
       set({
-        productImages: productImages.filter(img => img.id !== imageId),
-        isLoading: false,
+        productImages: get().productImages.filter((i) => i.id !== imageId),
       });
       return true;
-    } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+    } catch {
       return false;
     }
   },
 
-  // ==================== UTILS ====================
+  setWatchedProductId: (productId) => {
+    set({ watchedProductId: productId });
+  },
 
-  setSelectedProduct: (product) => {
-    set({ selectedProduct: product });
+  setCurrentProduct: (product) => {
+    set({ currentProduct: product });
+  },
+
+  handleProductWsEvent: (productId) => {
+    const {
+      watchedProductId,
+      currentProduct,
+      fetchProducts,
+      fetchProductById,
+      fetchGlobalStockAlerts,
+    } = get();
+    const targetId = productId ?? watchedProductId ?? undefined;
+    if (
+      targetId &&
+      (currentProduct?.id === targetId || watchedProductId === targetId)
+    ) {
+      void fetchProductById(targetId);
+    }
+    void fetchProducts();
+    void fetchGlobalStockAlerts();
   },
 
   clearError: () => {
@@ -413,6 +463,20 @@ export const useProductStore = create<ProductStoreState>((set, get) => ({
   },
 
   reset: () => {
-    set(initialState);
+    set({
+      products: [],
+      currentProduct: null,
+      currentProductDetails: null,
+      productImages: [],
+      availability: null,
+      total: 0,
+      page: 1,
+      limit: 20,
+      isLoading: false,
+      error: null,
+      watchedProductId: null,
+      dashboard: null,
+      stockAlerts: [],
+    });
   },
 }));

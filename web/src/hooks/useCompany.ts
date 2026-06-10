@@ -1,14 +1,15 @@
-  
 // ============================================================================
 // HOOKS - COMPANY
 // ============================================================================
 // hooks/useCompany.ts
-
-import { useCompanyStore } from '@/stores/company.store';
-import { useCallback } from 'react';
-import type { CompanyQueryParams } from '@/types/company';
+import { useCallback, useEffect } from "react";
+import { useCompanyStore } from "@/src/stores/company.store";
+import type { CompanyQueryParams } from "@/src/types/company";
+import { useAuth } from "./useAuth";
+import { useCompaniesWs } from "./useWs";
 
 export const useCompany = () => {
+  const { user } = useAuth();
   const {
     companies,
     myCompany,
@@ -40,39 +41,62 @@ export const useCompany = () => {
     reset,
   } = useCompanyStore();
 
-  const handleFetchAllCompanies = useCallback(async (params?: CompanyQueryParams) => {
-    await fetchAllCompanies(params);
-  }, [fetchAllCompanies]);
+  const { isConnected } = useCompaniesWs();
 
-  const handleCreateMyCompany = useCallback(async (
-    data: Parameters<typeof createMyCompany>[0]
-  ) => {
-    return await createMyCompany(data);
-  }, [createMyCompany]);
+  useEffect(() => {
+    if (isConnected) {
+      if (user?.role === "MANAGER") {
+        fetchMyCompany();
+      }
+      if (user?.role === "ADMIN") {
+        fetchAllCompanies();
+      }
+    }
+  }, [user, isConnected, fetchMyCompany, fetchAllCompanies]);
 
-  const handleUpdateMyCompany = useCallback(async (
-    data: Parameters<typeof updateMyCompany>[0]
-  ) => {
-    return await updateMyCompany(data);
-  }, [updateMyCompany]);
+  // WS : WsProvider → company.store
 
-  const handleUpdateCompany = useCallback(async (
-    id: string,
-    data: Parameters<typeof updateCompany>[1]
-  ) => {
-    return await updateCompany(id, data);
-  }, [updateCompany]);
+  const handleFetchAllCompanies = useCallback(
+    async (params?: CompanyQueryParams) => {
+      await fetchAllCompanies(params);
+    },
+    [fetchAllCompanies],
+  );
 
-  const handleUpdateCompanyStatus = useCallback(async (
-    id: string,
-    data: Parameters<typeof updateCompanyStatus>[1]
-  ) => {
-    return await updateCompanyStatus(id, data);
-  }, [updateCompanyStatus]);
+  const handleCreateMyCompany = useCallback(
+    async (data: Parameters<typeof createMyCompany>[0]) => {
+      return await createMyCompany(data);
+    },
+    [createMyCompany],
+  );
 
-  const handleDeleteCompany = useCallback(async (id: string) => {
-    return await deleteCompany(id);
-  }, [deleteCompany]);
+  const handleUpdateMyCompany = useCallback(
+    async (data: Parameters<typeof updateMyCompany>[0]) => {
+      return await updateMyCompany(data);
+    },
+    [updateMyCompany],
+  );
+
+  const handleUpdateCompany = useCallback(
+    async (id: string, data: Parameters<typeof updateCompany>[1]) => {
+      return await updateCompany(id, data);
+    },
+    [updateCompany],
+  );
+
+  const handleUpdateCompanyStatus = useCallback(
+    async (id: string, data: Parameters<typeof updateCompanyStatus>[1]) => {
+      return await updateCompanyStatus(id, data);
+    },
+    [updateCompanyStatus],
+  );
+
+  const handleDeleteCompany = useCallback(
+    async (id: string) => {
+      return await deleteCompany(id);
+    },
+    [deleteCompany],
+  );
 
   return {
     // State

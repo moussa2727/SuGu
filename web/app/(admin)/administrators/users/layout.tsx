@@ -1,8 +1,8 @@
-import type { Metadata } from 'next';
+import type { Metadata } from "next";
 
 export const metadata: Metadata = {
-  title: 'SuGu - Gestion des Utilisateurs de la plateforme',
-  description: 'Administration des utilisateurs et permissions',
+  title: "SuGu - Gestion des Utilisateurs de la plateforme",
+  description: "Administration des utilisateurs et permissions",
   robots: {
     index: false,
     follow: false,
@@ -12,7 +12,7 @@ export const metadata: Metadata = {
     },
   },
   icons: {
-    icon: '/favicon.png',
+    icon: "/favicon.png",
   },
 };
 

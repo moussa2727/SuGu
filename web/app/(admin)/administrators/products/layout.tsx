@@ -1,8 +1,8 @@
-import type { Metadata } from 'next';
+import type { Metadata } from "next";
 
 export const metadata: Metadata = {
-  title: 'SuGu - Gestion des Produits de la plateforme',
-  description: 'Catalogue et gestion des produits et services',
+  title: "SuGu - Gestion des Produits de la plateforme",
+  description: "Catalogue et gestion des produits et services",
   robots: {
     index: false,
     follow: false,
@@ -12,7 +12,7 @@ export const metadata: Metadata = {
     },
   },
   icons: {
-    icon: '/favicon.png',
+    icon: "/favicon.png",
   },
 };
 

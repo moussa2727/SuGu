@@ -2,12 +2,12 @@
 // HOOK - CART
 // ============================================================================
 // hooks/useCart.ts
-
-import { useCartStore } from '@/stores/cart.store';
-import { useCallback, useEffect } from 'react';
-import { useAuthStore } from '@/stores/auth.store';
-import { getOrCreateSessionId } from '@/utils/session';
-import type { AddToCartData, UpdateCartItemData } from '@/types/cart';
+import { useCallback, useEffect } from "react";
+import { useAuthStore } from "@/src/stores/auth.store";
+import { useCartStore } from "@/src/stores/cart.store";
+import type { AddToCartData, UpdateCartItemData } from "@/src/types/cart";
+import { getOrCreateSessionId } from "@/src/utils/session";
+import { useCartWs } from "./useWs";
 
 export const useCart = () => {
   const {
@@ -34,6 +34,7 @@ export const useCart = () => {
   } = useCartStore();
 
   const { isAuthenticated } = useAuthStore();
+  const { isConnected } = useCartWs();
 
   // Auto-initialisation du panier anonyme si non authentifié
   useEffect(() => {
@@ -43,33 +44,48 @@ export const useCart = () => {
     }
   }, [isAuthenticated, initAnonymousCart]);
 
-  // Action intelligente : utilise la bonne méthode selon l'état d'auth
-  const handleAddToCart = useCallback(async (data: AddToCartData) => {
-    if (isAuthenticated) {
-      return await addToCart(data);
-    } else {
-      const sessionId = getOrCreateSessionId();
-      return await addToAnonymousCart(sessionId, data);
+  // Charger le panier authentifié si connecté
+  useEffect(() => {
+    if (isAuthenticated && isConnected) {
+      fetchCart();
     }
-  }, [isAuthenticated, addToCart, addToAnonymousCart]);
+  }, [isAuthenticated, isConnected, fetchCart]);
 
-  const handleUpdateCartItem = useCallback(async (itemId: string, data: UpdateCartItemData) => {
-    if (isAuthenticated) {
-      return await updateCartItem(itemId, data);
-    } else {
-      const sessionId = getOrCreateSessionId();
-      return await updateAnonymousCartItem(sessionId, itemId, data);
-    }
-  }, [isAuthenticated, updateCartItem, updateAnonymousCartItem]);
+  const handleAddToCart = useCallback(
+    async (data: AddToCartData) => {
+      if (isAuthenticated) {
+        return await addToCart(data);
+      } else {
+        const sessionId = getOrCreateSessionId();
+        return await addToAnonymousCart(sessionId, data);
+      }
+    },
+    [isAuthenticated, addToCart, addToAnonymousCart],
+  );
 
-  const handleRemoveFromCart = useCallback(async (itemId: string) => {
-    if (isAuthenticated) {
-      return await removeFromCart(itemId);
-    } else {
-      const sessionId = getOrCreateSessionId();
-      return await removeFromAnonymousCart(sessionId, itemId);
-    }
-  }, [isAuthenticated, removeFromCart, removeFromAnonymousCart]);
+  const handleUpdateCartItem = useCallback(
+    async (itemId: string, data: UpdateCartItemData) => {
+      if (isAuthenticated) {
+        return await updateCartItem(itemId, data);
+      } else {
+        const sessionId = getOrCreateSessionId();
+        return await updateAnonymousCartItem(sessionId, itemId, data);
+      }
+    },
+    [isAuthenticated, updateCartItem, updateAnonymousCartItem],
+  );
+
+  const handleRemoveFromCart = useCallback(
+    async (itemId: string) => {
+      if (isAuthenticated) {
+        return await removeFromCart(itemId);
+      } else {
+        const sessionId = getOrCreateSessionId();
+        return await removeFromAnonymousCart(sessionId, itemId);
+      }
+    },
+    [isAuthenticated, removeFromCart, removeFromAnonymousCart],
+  );
 
   const handleClearCart = useCallback(async () => {
     if (isAuthenticated) {
@@ -89,10 +105,10 @@ export const useCart = () => {
   }, [revalidateCart]);
 
   const handleMergeCarts = useCallback(async () => {
-    const sessionId = localStorage.getItem('anonymous_session_id');
+    const sessionId = localStorage.getItem("anonymous_session_id");
     if (sessionId && isAuthenticated) {
       await mergeCarts(sessionId);
-      localStorage.removeItem('anonymous_session_id');
+      localStorage.removeItem("anonymous_session_id");
     }
   }, [isAuthenticated, mergeCarts]);
 

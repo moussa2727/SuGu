@@ -1,17 +1,15 @@
-  
 // ============================================================================
 // STORE - CATEGORIES
 // ============================================================================
 // stores/category.store.ts
-
-import { create } from 'zustand';
-import { categoryService } from '@/services/category.service';
+import { categoryService } from "@/src/services/category.service";
 import type {
   Category,
   CreateCategoryData,
   UpdateCategoryData,
   ReorderCategoryData,
-} from '@/types/category';
+} from "@/src/types/category";
+import { create } from "zustand";
 
 interface CategoryStoreState {
   // State
@@ -35,15 +33,20 @@ interface CategoryStoreState {
 
   // Admin actions
   createCategory: (data: CreateCategoryData) => Promise<Category | null>;
-  updateCategory: (id: string, data: UpdateCategoryData) => Promise<Category | null>;
-  reorderCategories: (orders: ReorderCategoryData[]) => Promise<boolean>;
-  reorderCategory: (id: string, sortOrder: number) => Promise<Category | null>;
+  updateCategory: (
+    id: string,
+    data: UpdateCategoryData,
+  ) => Promise<Category | null>;
+  reorderCategoriesBulk: (orders: ReorderCategoryData[]) => Promise<boolean>;
   deleteCategory: (id: string) => Promise<boolean>;
 
   // Utils
   setSelectedCategory: (category: Category | null) => void;
   clearError: () => void;
   reset: () => void;
+
+  /** WebSocket (WsProvider) */
+  handleCategoryTreeRefresh: () => void;
 }
 
 const initialState = {
@@ -66,7 +69,10 @@ export const useCategoryStore = create<CategoryStoreState>((set, get) => ({
       const categories = await categoryService.getAllCategories();
       set({ categories, isLoading: false });
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
     }
   },
 
@@ -76,7 +82,10 @@ export const useCategoryStore = create<CategoryStoreState>((set, get) => ({
       const tree = await categoryService.getCategoryTree();
       set({ categoryTree: tree, isLoading: false });
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
     }
   },
 
@@ -87,7 +96,10 @@ export const useCategoryStore = create<CategoryStoreState>((set, get) => ({
       set({ selectedCategory: category, isLoading: false });
       return category;
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
       return null;
     }
   },
@@ -99,7 +111,10 @@ export const useCategoryStore = create<CategoryStoreState>((set, get) => ({
       set({ selectedCategory: category, isLoading: false });
       return category;
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
       return null;
     }
   },
@@ -111,7 +126,10 @@ export const useCategoryStore = create<CategoryStoreState>((set, get) => ({
       set({ selectedCategory: category, isLoading: false });
       return category;
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
       return null;
     }
   },
@@ -124,7 +142,10 @@ export const useCategoryStore = create<CategoryStoreState>((set, get) => ({
       const categories = await categoryService.getAllCategoriesForManager();
       set({ categories, isLoading: false });
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
     }
   },
 
@@ -134,7 +155,10 @@ export const useCategoryStore = create<CategoryStoreState>((set, get) => ({
       const tree = await categoryService.getFullCategoryTree();
       set({ fullCategoryTree: tree, isLoading: false });
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
     }
   },
 
@@ -153,7 +177,10 @@ export const useCategoryStore = create<CategoryStoreState>((set, get) => ({
       });
       return category;
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
       return null;
     }
   },
@@ -162,54 +189,40 @@ export const useCategoryStore = create<CategoryStoreState>((set, get) => ({
     set({ isLoading: true, error: null });
     try {
       const category = await categoryService.updateCategory(id, data);
-      const { categories, selectedCategory, categoryTree, fullCategoryTree } = get();
+      const { categories, selectedCategory, categoryTree, fullCategoryTree } =
+        get();
       set({
-        categories: categories.map(c => c.id === id ? category : c),
-        selectedCategory: selectedCategory?.id === id ? category : selectedCategory,
+        categories: categories.map((c) => (c.id === id ? category : c)),
+        selectedCategory:
+          selectedCategory?.id === id ? category : selectedCategory,
         categoryTree: await refreshTree(false),
         fullCategoryTree: await refreshTree(true),
         isLoading: false,
       });
       return category;
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
       return null;
     }
   },
 
-  reorderCategories: async (orders) => {
+  reorderCategoriesBulk: async (orders) => {
     set({ isLoading: true, error: null });
     try {
-      await categoryService.reorderCategories(orders);
-      const { categoryTree, fullCategoryTree } = get();
-      set({
-        categoryTree: await refreshTree(false),
-        fullCategoryTree: await refreshTree(true),
-        isLoading: false,
-      });
+      await categoryService.reorderCategoriesBulk(orders);
+      const tree = await categoryService.getCategoryTree();
+      const fullTree = await categoryService.getFullCategoryTree();
+      set({ categoryTree: tree, fullCategoryTree: fullTree, isLoading: false });
       return true;
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
-      return false;
-    }
-  },
-
-  reorderCategory: async (id, sortOrder) => {
-    set({ isLoading: true, error: null });
-    try {
-      const category = await categoryService.reorderCategory(id, sortOrder);
-      const { categories, selectedCategory, categoryTree, fullCategoryTree } = get();
       set({
-        categories: categories.map(c => c.id === id ? category : c),
-        selectedCategory: selectedCategory?.id === id ? category : selectedCategory,
-        categoryTree: await refreshTree(false),
-        fullCategoryTree: await refreshTree(true),
         isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
       });
-      return category;
-    } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
-      return null;
+      return false;
     }
   },
 
@@ -217,9 +230,10 @@ export const useCategoryStore = create<CategoryStoreState>((set, get) => ({
     set({ isLoading: true, error: null });
     try {
       await categoryService.deleteCategory(id);
-      const { categories, selectedCategory, categoryTree, fullCategoryTree } = get();
+      const { categories, selectedCategory, categoryTree, fullCategoryTree } =
+        get();
       set({
-        categories: categories.filter(c => c.id !== id),
+        categories: categories.filter((c) => c.id !== id),
         selectedCategory: selectedCategory?.id === id ? null : selectedCategory,
         categoryTree: await refreshTree(false),
         fullCategoryTree: await refreshTree(true),
@@ -227,7 +241,10 @@ export const useCategoryStore = create<CategoryStoreState>((set, get) => ({
       });
       return true;
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
       return false;
     }
   },
@@ -244,6 +261,23 @@ export const useCategoryStore = create<CategoryStoreState>((set, get) => ({
 
   reset: () => {
     set(initialState);
+  },
+
+  handleCategoryTreeRefresh: async () => {
+    try {
+      const [tree, fullTree, categories] = await Promise.all([
+        categoryService.getCategoryTree(),
+        categoryService.getFullCategoryTree().catch(() => [] as Category[]),
+        categoryService.getAllCategories(),
+      ]);
+      set({
+        categoryTree: tree,
+        fullCategoryTree: fullTree.length ? fullTree : tree,
+        categories,
+      });
+    } catch {
+      /* ignore */
+    }
   },
 }));
 

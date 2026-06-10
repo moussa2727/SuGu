@@ -145,15 +145,17 @@ export interface ProductQueryParams {
   managerId?: string;
   isActive?: boolean;
   lowStock?: boolean;
+  isOutOfStock?: boolean;
   minPrice?: number;
   maxPrice?: number;
+  minRating?: number;
   sortBy?: string;
-  order?: 'asc' | 'desc';
+  order?: "asc" | "desc";
 }
 
 export interface StockMovementData {
   quantity: number;
-  type: 'ADD' | 'REMOVE';
+  type: "ADD" | "REMOVE";
   reason?: string;
   reference?: string;
 }

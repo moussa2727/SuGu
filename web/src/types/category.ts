@@ -19,7 +19,7 @@ export interface Category {
 export interface CreateCategoryData {
   name: string;
   slug?: string;
-  parentId?: string;      // ✅ optionnel, pas nullable dans CreateCategoryDto
+  parentId?: string;
   isActive?: boolean;
   sortOrder?: number;
 }
@@ -27,7 +27,7 @@ export interface CreateCategoryData {
 export interface UpdateCategoryData {
   name?: string;
   slug?: string;
-  parentId?: string | null;  // ✅ nullable: true dans UpdateCategoryDto
+  parentId?: string | null;
   isActive?: boolean;
   sortOrder?: number;
 }

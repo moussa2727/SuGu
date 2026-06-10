@@ -136,7 +136,6 @@ export interface ManagerDashboardStats {
   };
 }
 
-
 export interface ManagerStatsDisplay {
   revenue: {
     total: number;
@@ -212,26 +211,81 @@ export interface ManagerDashboardComparison {
     previous: { from: string; to: string; label: string };
   };
   revenue: {
-    total: { current: number; previous: number; evolutionPercent: number | null; delta: number };
-    averageOrderValue: { current: number; previous: number; evolutionPercent: number | null; delta: number };
+    total: {
+      current: number;
+      previous: number;
+      evolutionPercent: number | null;
+      delta: number;
+    };
+    averageOrderValue: {
+      current: number;
+      previous: number;
+      evolutionPercent: number | null;
+      delta: number;
+    };
   };
   orders: {
-    total: { current: number; previous: number; evolutionPercent: number | null; delta: number };
-    averageOrderValue: { current: number; previous: number; evolutionPercent: number | null; delta: number };
+    total: {
+      current: number;
+      previous: number;
+      evolutionPercent: number | null;
+      delta: number;
+    };
+    averageOrderValue: {
+      current: number;
+      previous: number;
+      evolutionPercent: number | null;
+      delta: number;
+    };
   };
   conversion: {
-    cartToOrderRate: { current: number; previous: number; evolutionPercent: number | null; delta: number };
-    totalCarts: { current: number; previous: number; evolutionPercent: number | null; delta: number };
-    totalOrders: { current: number; previous: number; evolutionPercent: number | null; delta: number };
+    cartToOrderRate: {
+      current: number;
+      previous: number;
+      evolutionPercent: number | null;
+      delta: number;
+    };
+    totalCarts: {
+      current: number;
+      previous: number;
+      evolutionPercent: number | null;
+      delta: number;
+    };
+    totalOrders: {
+      current: number;
+      previous: number;
+      evolutionPercent: number | null;
+      delta: number;
+    };
   };
   satisfaction: {
-    averageRating: { current: number; previous: number; evolutionPercent: number | null; delta: number };
-    totalRatings: { current: number; previous: number; evolutionPercent: number | null; delta: number };
+    averageRating: {
+      current: number;
+      previous: number;
+      evolutionPercent: number | null;
+      delta: number;
+    };
+    totalRatings: {
+      current: number;
+      previous: number;
+      evolutionPercent: number | null;
+      delta: number;
+    };
   };
   commissions: {
-    total: { current: number; previous: number; evolutionPercent: number | null; delta: number };
+    total: {
+      current: number;
+      previous: number;
+      evolutionPercent: number | null;
+      delta: number;
+    };
   };
-  topProducts: Array<{ id: string; name: string; totalSold: number; revenue: number }>;
+  topProducts: Array<{
+    id: string;
+    name: string;
+    totalSold: number;
+    revenue: number;
+  }>;
   stock: {
     totalValue: number;
     lowStockCount: number;
@@ -242,7 +296,7 @@ export interface ManagerDashboardComparison {
 
 export interface ManagerComparisonParams {
   managerId: string;
-  interval?: 'day' | 'week' | 'month' | 'year';
+  interval?: "day" | "week" | "month" | "year";
   from?: string;
   to?: string;
 }

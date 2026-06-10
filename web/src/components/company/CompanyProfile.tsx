@@ -1,14 +1,19 @@
 // components/company/CompanyProfile.tsx
-'use client';
+"use client";
 
-import { useState, useEffect } from 'react';
-import { Building2, TrendingUp, Package, AlertTriangle } from 'lucide-react';
-import { CompanyForm } from './CompanyForm';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Button } from '@/components/ui/button';
-import { Skeleton } from '@/components/ui/skeleton';
-import { useCompany } from '@/hooks/useCompany';
-import { cn } from '@/lib/utils';
+import { useState, useEffect } from "react";
+import { Building2, TrendingUp, Package, AlertTriangle } from "lucide-react";
+import { Button } from "@/src/components/ui/button";
+import {
+  Card,
+  CardContent,
+  CardHeader,
+  CardTitle,
+} from "@/src/components/ui/card";
+import { Skeleton } from "@/src/components/ui/skeleton";
+import { useCompany } from "@/src/hooks/useCompany";
+import { cn } from "@/src/lib/utils";
+import { CompanyForm } from "./CompanyForm";
 
 interface CompanyProfileProps {
   className?: string;
@@ -61,7 +66,7 @@ export function CompanyProfile({ className }: CompanyProfileProps) {
   // Pas de société créée - afficher le formulaire de création
   if (!myCompany && !isEditing) {
     return (
-      <div className={cn('space-y-6', className)}>
+      <div className={cn("space-y-6", className)}>
         <Card>
           <CardContent className="pt-6">
             <div className="text-center py-8">
@@ -95,12 +100,16 @@ export function CompanyProfile({ className }: CompanyProfileProps) {
 
   // Affichage du profil société
   return (
-    <div className={cn('space-y-6', className)}>
+    <div className={cn("space-y-6", className)}>
       {/* Company Info */}
       <Card>
         <CardHeader className="flex flex-row items-center justify-between">
           <CardTitle>Informations société</CardTitle>
-          <Button variant="outline" size="sm" onClick={() => setIsEditing(true)}>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setIsEditing(true)}
+          >
             Modifier
           </Button>
         </CardHeader>
@@ -117,7 +126,9 @@ export function CompanyProfile({ className }: CompanyProfileProps) {
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
               <p className="text-sm text-gray-500">Nom de la société</p>
-              <p className="font-medium text-gray-900">{myCompany?.companyName}</p>
+              <p className="font-medium text-gray-900">
+                {myCompany?.companyName}
+              </p>
             </div>
             <div>
               <p className="text-sm text-gray-500">Slug</p>
@@ -172,22 +183,30 @@ export function CompanyProfile({ className }: CompanyProfileProps) {
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
               <div className="text-center p-3 bg-gray-50 rounded-lg">
                 <Package className="h-5 w-5 mx-auto text-gray-500 mb-1" />
-                <p className="text-2xl font-bold text-gray-900">{stats.totalProducts}</p>
+                <p className="text-2xl font-bold text-gray-900">
+                  {stats.totalProducts}
+                </p>
                 <p className="text-xs text-gray-500">Total produits</p>
               </div>
               <div className="text-center p-3 bg-gray-50 rounded-lg">
                 <Package className="h-5 w-5 mx-auto text-green-500 mb-1" />
-                <p className="text-2xl font-bold text-gray-900">{stats.activeProducts}</p>
+                <p className="text-2xl font-bold text-gray-900">
+                  {stats.activeProducts}
+                </p>
                 <p className="text-xs text-gray-500">Produits actifs</p>
               </div>
               <div className="text-center p-3 bg-gray-50 rounded-lg">
                 <AlertTriangle className="h-5 w-5 mx-auto text-yellow-500 mb-1" />
-                <p className="text-2xl font-bold text-gray-900">{stats.lowStockProducts}</p>
+                <p className="text-2xl font-bold text-gray-900">
+                  {stats.lowStockProducts}
+                </p>
                 <p className="text-xs text-gray-500">Stock bas</p>
               </div>
               <div className="text-center p-3 bg-gray-50 rounded-lg">
                 <TrendingUp className="h-5 w-5 mx-auto text-blue-500 mb-1" />
-                <p className="text-2xl font-bold text-gray-900">{stats.totalValueTTC?.toFixed(0)} €</p>
+                <p className="text-2xl font-bold text-gray-900">
+                  {stats.totalValueTTC?.toFixed(0)} €
+                </p>
                 <p className="text-xs text-gray-500">Valeur totale</p>
               </div>
             </div>

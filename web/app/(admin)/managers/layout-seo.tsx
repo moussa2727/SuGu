@@ -1,4 +1,4 @@
-import type { Metadata } from 'next';
+import type { Metadata } from "next";
 
 // Métadonnées SEO pour toutes les pages gestionnaires (noindex, nofollow)
 export const gestionnairesMetadata: Metadata = {
@@ -11,6 +11,6 @@ export const gestionnairesMetadata: Metadata = {
     },
   },
   icons: {
-    icon: '/favicon.png',
+    icon: "/favicon.png",
   },
 };

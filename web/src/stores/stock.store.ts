@@ -1,7 +1,5 @@
 // stores/stock.store.ts
-
-import { create } from 'zustand';
-import { stockService } from '@/services/stock.service';
+import { stockService } from "@/src/services/stock.service";
 import type {
   StockMovement,
   StockAlert,
@@ -16,7 +14,8 @@ import type {
   StockAlertConfigData,
   StockHistoryQuery,
   StockAlertQuery,
-} from '@/types/stock';
+} from "@/src/types/stock";
+import { create } from "zustand";
 
 interface StockStoreState {
   // State
@@ -28,19 +27,35 @@ interface StockStoreState {
   rollingInventory: RollingInventoryResponse | null;
   criticalStock: CriticalStockResponse | null;
   availability: AvailabilityCheck | null;
-  historyMeta: { total: number; page: number; limit: number; totalPages: number } | null;
-  alertsMeta: { total: number; page: number; limit: number; totalPages: number } | null;
+  historyMeta: {
+    total: number;
+    page: number;
+    limit: number;
+    totalPages: number;
+  } | null;
+  alertsMeta: {
+    total: number;
+    page: number;
+    limit: number;
+    totalPages: number;
+  } | null;
   isLoading: boolean;
   error: string | null;
 
   // Actions - Mouvements
   addStock: (productId: string, data: StockMovementData) => Promise<unknown>;
   removeStock: (productId: string, data: StockMovementData) => Promise<unknown>;
-  adjustStock: (productId: string, data: StockAdjustmentData) => Promise<unknown>;
+  adjustStock: (
+    productId: string,
+    data: StockAdjustmentData,
+  ) => Promise<unknown>;
 
   // Actions - Historique
   fetchMovementHistory: (query?: StockHistoryQuery) => Promise<void>;
-  fetchProductHistory: (productId: string, query?: Omit<StockHistoryQuery, 'productId'>) => Promise<void>;
+  fetchProductHistory: (
+    productId: string,
+    query?: Omit<StockHistoryQuery, "productId">,
+  ) => Promise<void>;
 
   // Actions - Alertes
   fetchStockAlerts: (query?: StockAlertQuery) => Promise<void>;
@@ -49,21 +64,33 @@ interface StockStoreState {
 
   // Actions - Configuration
   fetchAlertConfig: () => Promise<void>;
-  updateAlertConfig: (data: StockAlertConfigData) => Promise<StockAlertConfig | null>;
+  updateAlertConfig: (
+    data: StockAlertConfigData,
+  ) => Promise<StockAlertConfig | null>;
 
   // Actions - Suggestions & Stats
   fetchRestockingSuggestions: () => Promise<void>;
-  fetchRollingInventory: (category?: 'A' | 'B' | 'C', limit?: number) => Promise<void>;
+  fetchRollingInventory: (
+    category?: "A" | "B" | "C",
+    limit?: number,
+  ) => Promise<void>;
   fetchCriticalStockView: () => Promise<void>;
   fetchStockStats: () => Promise<void>;
 
   // Actions - Disponibilité
-  checkAvailability: (productId: string, quantity?: number) => Promise<AvailabilityCheck | null>;
-  batchCheckAvailability: (checks: Array<{ productId: string; quantity: number }>) => Promise<AvailabilityCheck[]>;
+  checkAvailability: (
+    productId: string,
+    quantity?: number,
+  ) => Promise<AvailabilityCheck | null>;
 
   // Utils
   clearError: () => void;
   reset: () => void;
+
+  /** WebSocket (WsProvider) */
+  handleStockAlertsRefresh: () => void;
+  handleStockMovementRefresh: () => void;
+  handleStockCriticalRefresh: () => void;
 }
 
 const initialState = {
@@ -93,7 +120,10 @@ export const useStockStore = create<StockStoreState>((set, get) => ({
       set({ isLoading: false });
       return result;
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
       return null;
     }
   },
@@ -105,7 +135,10 @@ export const useStockStore = create<StockStoreState>((set, get) => ({
       set({ isLoading: false });
       return result;
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
       return null;
     }
   },
@@ -117,7 +150,10 @@ export const useStockStore = create<StockStoreState>((set, get) => ({
       set({ isLoading: false });
       return result;
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
       return null;
     }
   },
@@ -134,7 +170,10 @@ export const useStockStore = create<StockStoreState>((set, get) => ({
         isLoading: false,
       });
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
     }
   },
 
@@ -148,7 +187,10 @@ export const useStockStore = create<StockStoreState>((set, get) => ({
         isLoading: false,
       });
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
     }
   },
 
@@ -164,7 +206,10 @@ export const useStockStore = create<StockStoreState>((set, get) => ({
         isLoading: false,
       });
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
     }
   },
 
@@ -174,12 +219,15 @@ export const useStockStore = create<StockStoreState>((set, get) => ({
       const alert = await stockService.resolveAlert(alertId);
       const { alerts } = get();
       set({
-        alerts: alerts.map(a => a.id === alertId ? alert : a),
+        alerts: alerts.map((a) => (a.id === alertId ? alert : a)),
         isLoading: false,
       });
       return alert;
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
       return null;
     }
   },
@@ -192,7 +240,10 @@ export const useStockStore = create<StockStoreState>((set, get) => ({
       set({ isLoading: false });
       return result;
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
       return null;
     }
   },
@@ -205,7 +256,10 @@ export const useStockStore = create<StockStoreState>((set, get) => ({
       const config = await stockService.getAlertConfig();
       set({ alertConfig: config, isLoading: false });
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
     }
   },
 
@@ -216,7 +270,10 @@ export const useStockStore = create<StockStoreState>((set, get) => ({
       set({ alertConfig: config, isLoading: false });
       return config;
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
       return null;
     }
   },
@@ -229,7 +286,10 @@ export const useStockStore = create<StockStoreState>((set, get) => ({
       const suggestions = await stockService.getRestockingSuggestions();
       set({ restockingSuggestions: suggestions, isLoading: false });
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
     }
   },
 
@@ -239,7 +299,10 @@ export const useStockStore = create<StockStoreState>((set, get) => ({
       const inventory = await stockService.getRollingInventory(category, limit);
       set({ rollingInventory: inventory, isLoading: false });
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
     }
   },
 
@@ -249,7 +312,10 @@ export const useStockStore = create<StockStoreState>((set, get) => ({
       const critical = await stockService.getCriticalStockView();
       set({ criticalStock: critical, isLoading: false });
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
     }
   },
 
@@ -259,7 +325,10 @@ export const useStockStore = create<StockStoreState>((set, get) => ({
       const stats = await stockService.getStockStats();
       set({ stats: stats, isLoading: false });
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
     }
   },
 
@@ -272,20 +341,11 @@ export const useStockStore = create<StockStoreState>((set, get) => ({
       set({ availability: result, isLoading: false });
       return result;
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
       return null;
-    }
-  },
-
-  batchCheckAvailability: async (checks) => {
-    set({ isLoading: true, error: null });
-    try {
-      const results = await stockService.batchCheckAvailability(checks);
-      set({ isLoading: false });
-      return results;
-    } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
-      return [];
     }
   },
 
@@ -297,5 +357,19 @@ export const useStockStore = create<StockStoreState>((set, get) => ({
 
   reset: () => {
     set(initialState);
+  },
+
+  handleStockAlertsRefresh: () => {
+    void get().fetchStockAlerts();
+    void get().fetchStockStats();
+  },
+
+  handleStockMovementRefresh: () => {
+    void get().fetchMovementHistory();
+  },
+
+  handleStockCriticalRefresh: () => {
+    void get().fetchCriticalStockView();
+    void get().fetchStockAlerts();
   },
 }));

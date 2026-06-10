@@ -1,9 +1,10 @@
 // stores/auth.store.ts
-
-import { create } from 'zustand';
-import { authService } from '@/services/auth.service';
-import type { LoginCredentials, User } from '@/types/auth';
-import type { RegisterFormData } from '@/validators/auth.validator';
+import { authService } from "@/src/services/auth.service";
+import type { LoginCredentials, User } from "@/src/types/auth";
+import type { RegisterFormData } from "@/src/validators/auth.validator";
+import { create } from "zustand";
+import { useWsStore } from "./ws.store";
+import { onTokenRefreshed, onLogout } from "../websocket/core/ws-auth-bridge";
 
 interface AuthState {
   user: User | null;
@@ -14,10 +15,13 @@ interface AuthState {
   rememberMe: boolean;
 
   login: (credentials: LoginCredentials) => Promise<void>;
-  register: (data: RegisterFormData) => Promise<{ success: boolean; error?: string }>;
+  register: (
+    data: RegisterFormData,
+  ) => Promise<{ success: boolean; error?: string }>;
   logout: () => Promise<void>;
   refreshUser: () => Promise<void>;
   updateUser: (user: User) => void;
+  setUser: (user: User | null) => void;
   setAccessToken: (token: string | null) => void;
   setRememberMe: (rememberMe: boolean) => void;
   clearError: () => void;
@@ -36,62 +40,82 @@ const initialState = {
 export const useAuthStore = create<AuthState>()((set, get) => ({
   ...initialState,
 
-// stores/auth.store.ts - méthode login
+  login: async (credentials) => {
+    set({ isLoading: true, error: null });
+    try {
+      const response = await authService.login(credentials);
+      set({
+        user: response.user,
+        isAuthenticated: true,
+        isLoading: false,
+        accessToken: response.access_token,
+        rememberMe: response.remember_me,
+      });
 
-login: async (credentials: LoginCredentials) => {
-  set({ isLoading: true, error: null });
-  try {
-    const response = await authService.login(credentials);
-    //  Maintenant response contient directement { access_token, user, remember_me, ... }
-    set({
-      user: response.user,
-      isAuthenticated: true,
-      isLoading: false,
-      accessToken: response.access_token,
-      rememberMe: response.remember_me,
-    });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : 'Erreur de connexion';
-    set({
-      isLoading: false,
-      error: message,
-      isAuthenticated: false,
-      user: null,
-      accessToken: null,
-    });
-    throw error;
-  }
-},
- register: async (data: RegisterFormData) => {
-  set({ isLoading: true, error: null });
-  try {
-    await authService.register(data);
-    set({ isLoading: false });
-    return { success: true };  //  ajouter retour
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "Erreur d'inscription";
-    set({ isLoading: false, error: message });
-    return { success: false, error: message };  //  ajouter retour
-  }
-},
+      // ← Injecter le token dans le WS store
+      useWsStore
+        .getState()
+        .initialize(
+          response.user.role as "CLIENT" | "MANAGER" | "ADMIN",
+          response.access_token,
+        );
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : "Erreur de connexion";
+      set({
+        isLoading: false,
+        error: message,
+        isAuthenticated: false,
+        user: null,
+        accessToken: null,
+      });
+      throw error;
+    }
+  },
+
+  register: async (data: RegisterFormData) => {
+    set({ isLoading: true, error: null });
+    try {
+      await authService.register(data);
+      set({ isLoading: false });
+      return { success: true };
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : "Erreur d'inscription";
+      set({ isLoading: false, error: message });
+      return { success: false, error: message };
+    }
+  },
 
   logout: async () => {
     set({ isLoading: true });
     try {
       await authService.logout();
     } catch (error) {
-      console.error('Logout error:', error);
+      console.error("Logout error:", error);
     } finally {
+      onLogout(); // ← Tear down propre
       set({ ...initialState });
     }
   },
 
   refreshUser: async () => {
     try {
-      const user = await authService.getProfile();
-      set({ user, isAuthenticated: true });
+      const response = await authService.refreshToken();
+      set((state) => ({
+        user: response.user ?? state.user,
+        isAuthenticated: true,
+        accessToken: response.access_token ?? state.accessToken,
+        rememberMe: response.remember_me ?? state.rememberMe,
+      }));
+
+      // ← Notifier le bridge (qui notifie ws.store via subscribeToTokenRefresh)
+      if (response.access_token) {
+        onTokenRefreshed(response.access_token);
+      }
     } catch {
-      set({ user: null, isAuthenticated: false, accessToken: null });
+      set({ ...initialState });
+      onLogout(); // ← Tear down les namespaces privés
     }
   },
 
@@ -101,6 +125,10 @@ login: async (credentials: LoginCredentials) => {
 
   setAccessToken: (token) => {
     set({ accessToken: token });
+  },
+
+  setUser: (user) => {
+    set({ user, isAuthenticated: Boolean(user) });
   },
 
   setRememberMe: (rememberMe) => {

@@ -1,14 +1,12 @@
 // services/cart.service.ts (Corrigé)
-// ============================================================================
-
-import { apiClient } from '@/lib/api-client';
+import { apiClient } from "@/src/lib/api-client";
 import type {
   CartResponse,
   AddToCartData,
   UpdateCartItemData,
   CartMergeResult,
   CheckoutResult,
-} from '@/types/cart';
+} from "@/src/types/cart";
 
 class CartService {
   private static instance: CartService;
@@ -21,12 +19,12 @@ class CartService {
   }
 
   private generateUUID(): string {
-    if (typeof crypto !== 'undefined' && crypto.randomUUID) {
+    if (typeof crypto !== "undefined" && crypto.randomUUID) {
       return crypto.randomUUID();
     }
-    return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+    return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
       const r = (Math.random() * 16) | 0;
-      const v = c === 'x' ? r : (r & 0x3) | 0x8;
+      const v = c === "x" ? r : (r & 0x3) | 0x8;
       return v.toString(16);
     });
   }
@@ -35,18 +33,25 @@ class CartService {
     method: string,
     url: string,
     sessionId: string,
-    data?: unknown
+    data?: unknown,
   ): Promise<T> {
     const baseURL = process.env.NEXT_PUBLIC_API_URL;
     const fullUrl = `${baseURL}${url}`;
-    
+
+    const headers: HeadersInit = {
+      "Content-Type": "application/json",
+      "x-session-id": sessionId,
+    };
+
+    //  AJOUTER IDEMPOTENCY-KEY pour toutes les requêtes POST/PATCH/DELETE
+    if (method === "POST" || method === "PATCH" || method === "DELETE") {
+      headers["idempotency-key"] = this.generateUUID();
+    }
+
     const response = await fetch(fullUrl, {
       method,
-      headers: {
-        'Content-Type': 'application/json',
-        'x-session-id': sessionId,
-      },
-      credentials: 'include',
+      headers,
+      credentials: "include",
       body: data ? JSON.stringify(data) : undefined,
     });
 
@@ -65,89 +70,123 @@ class CartService {
   // ==================== ROUTES ANONYMES ====================
 
   async getAnonymousCart(sessionId: string): Promise<CartResponse> {
-    return this.requestWithHeaders<CartResponse>('GET', '/cart/anonymous', sessionId);
+    return this.requestWithHeaders<CartResponse>(
+      "GET",
+      "/cart/anonymous",
+      sessionId,
+    );
   }
 
-  async addToAnonymousCart(sessionId: string, data: AddToCartData): Promise<CartResponse> {
-    return this.requestWithHeaders<CartResponse>('POST', '/cart/anonymous/add', sessionId, data);
+  async addToAnonymousCart(
+    sessionId: string,
+    data: AddToCartData,
+  ): Promise<CartResponse> {
+    return this.requestWithHeaders<CartResponse>(
+      "POST",
+      "/cart/anonymous/add",
+      sessionId,
+      data,
+    );
   }
 
   async updateAnonymousCartItem(
     sessionId: string,
     itemId: string,
-    data: UpdateCartItemData
+    data: UpdateCartItemData,
   ): Promise<CartResponse> {
     return this.requestWithHeaders<CartResponse>(
-      'PATCH',
+      "PATCH",
       `/cart/anonymous/item/${itemId}`,
       sessionId,
-      data
+      data,
     );
   }
 
-  async removeFromAnonymousCart(sessionId: string, itemId: string): Promise<CartResponse> {
+  async removeFromAnonymousCart(
+    sessionId: string,
+    itemId: string,
+  ): Promise<CartResponse> {
     return this.requestWithHeaders<CartResponse>(
-      'DELETE',
+      "DELETE",
       `/cart/anonymous/item/${itemId}`,
-      sessionId
+      sessionId,
     );
   }
 
   async clearAnonymousCart(sessionId: string): Promise<CartResponse> {
-    return this.requestWithHeaders<CartResponse>('DELETE', '/cart/anonymous/clear', sessionId);
+    return this.requestWithHeaders<CartResponse>(
+      "DELETE",
+      "/cart/anonymous/clear",
+      sessionId,
+    );
   }
 
   // ==================== ROUTES AUTHENTIFIÉES ====================
 
   async getCart(): Promise<CartResponse> {
-    const response = await apiClient.get<CartResponse>('/cart');
-    return response.data;
+    return apiClient.get<CartResponse>("/cart");
   }
 
   async addToCart(data: AddToCartData): Promise<CartResponse> {
-    const response = await apiClient.post<CartResponse>('/cart/add', data);
-    return response.data;
+    //  Ajouter idempotency-key pour les requêtes authentifiées aussi
+    const idempotencyKey = this.generateUUID();
+    return apiClient.post<CartResponse>("/cart/add", data, {
+      headers: { "idempotency-key": idempotencyKey } as HeadersInit,
+    });
   }
 
-  async updateCartItem(itemId: string, data: UpdateCartItemData): Promise<CartResponse> {
-    const response = await apiClient.patch<CartResponse>(`/cart/item/${itemId}`, data);
-    return response.data;
+  async updateCartItem(
+    itemId: string,
+    data: UpdateCartItemData,
+  ): Promise<CartResponse> {
+    const idempotencyKey = this.generateUUID();
+    return apiClient.patch<CartResponse>(`/cart/item/${itemId}`, data, {
+      headers: { "idempotency-key": idempotencyKey } as HeadersInit,
+    });
   }
 
   async removeFromCart(itemId: string): Promise<CartResponse> {
-    const response = await apiClient.delete<CartResponse>(`/cart/item/${itemId}`);
-    return response.data;
+    const idempotencyKey = this.generateUUID();
+    return apiClient.delete<CartResponse>(`/cart/item/${itemId}`, {
+      headers: { "idempotency-key": idempotencyKey } as HeadersInit,
+    });
   }
 
   async clearCart(): Promise<CartResponse> {
-    const response = await apiClient.delete<CartResponse>('/cart/clear');
-    return response.data;
+    const idempotencyKey = this.generateUUID();
+    return apiClient.delete<CartResponse>("/cart/clear", {
+      headers: { "idempotency-key": idempotencyKey } as HeadersInit,
+    });
   }
 
   async checkout(): Promise<CheckoutResult> {
-    const response = await apiClient.post<CheckoutResult>('/cart/checkout');
-    return response.data;
+    const idempotencyKey = this.generateUUID();
+    return apiClient.post<CheckoutResult>(
+      "/cart/checkout",
+      {},
+      {
+        headers: { "idempotency-key": idempotencyKey } as HeadersInit,
+      },
+    );
   }
 
   async revalidateCart(): Promise<CartResponse> {
-    const response = await apiClient.post<CartResponse>('/cart/revalidate');
-    return response.data;
+    return apiClient.post<CartResponse>("/cart/revalidate");
   }
 
   async mergeCarts(sessionId: string): Promise<CartMergeResult> {
     const idempotencyKey = this.generateUUID();
-    
-    const response = await apiClient.post<CartMergeResult>(
-      '/cart/merge',
+
+    return apiClient.post<CartMergeResult>(
+      "/cart/merge",
       {},
       {
         headers: {
-          'x-session-id': sessionId,
-          'idempotency-key': idempotencyKey,
-        },
-      }
+          "x-session-id": sessionId,
+          "idempotency-key": idempotencyKey,
+        } as HeadersInit,
+      },
     );
-    return response.data;
   }
 }
 

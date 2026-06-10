@@ -1,18 +1,33 @@
-  
-// ============================================================================
-// HOOKS - PRODUCTS
-// ============================================================================
 // hooks/useProduct.ts
+// ============================================================================
 
-import { useProductStore } from '@/stores/product.store';
-import { useCallback } from 'react';
-import type { ProductQueryParams, StockMovementData, PriceUpdateData } from '@/types/product';
+import { useProductStore } from "@/src/stores/product.store";
+import { useCallback, useEffect } from "react";
+import { useProductsWs } from "./useWs";
+import type {
+  ProductQueryParams,
+  PriceUpdateData,
+  CreateProductData,
+  UpdateProductData,
+} from "@/src/types/product";
+
+/** Déclare le produit suivi pour les événements WS /products */
+export function useProductWatch(productId?: string) {
+  const setWatchedProductId = useProductStore((s) => s.setWatchedProductId);
+
+  useEffect(() => {
+    if (productId) {
+      setWatchedProductId(productId);
+      return () => setWatchedProductId(null);
+    }
+  }, [productId, setWatchedProductId]);
+}
 
 export const useProduct = () => {
   const {
     products,
-    selectedProduct,
-    productDetail,
+    currentProduct,
+    currentProductDetails,
     total,
     page,
     limit,
@@ -24,6 +39,7 @@ export const useProduct = () => {
     availability,
     fetchProducts,
     fetchProductById,
+    fetchProductBySlug,
     fetchProductDetails,
     checkAvailability,
     fetchManagerDashboard,
@@ -31,7 +47,6 @@ export const useProduct = () => {
     createProduct,
     updateProduct,
     deleteProduct,
-    updateProductStock,
     updateProductPrice,
     toggleProductStatus,
     hardDeleteProduct,
@@ -42,51 +57,54 @@ export const useProduct = () => {
     updateImageAltText,
     reorderProductImages,
     deleteProductImage,
-    setSelectedProduct,
+    setCurrentProduct,
     clearError,
     reset,
   } = useProductStore();
 
-  const handleFetchProducts = useCallback(async (params?: ProductQueryParams) => {
-    await fetchProducts(params);
-  }, [fetchProducts]);
+  const { isConnected } = useProductsWs();
 
-  const handleCreateProduct = useCallback(async (
-    data: Parameters<typeof createProduct>[0]
-  ) => {
-    return await createProduct(data);
-  }, [createProduct]);
+  useEffect(() => {
+    if (isConnected) {
+      fetchProducts();
+    }
+  }, [isConnected, fetchProducts]);
 
-  const handleUpdateProduct = useCallback(async (
-    data: Parameters<typeof updateProduct>[0]
-  ) => {
-    return await updateProduct(data);
-  }, [updateProduct]);
+  // WS : WsProvider → product.store
 
-  const handleUpdateProductStock = useCallback(async (
-    id: string,
-    data: StockMovementData
-  ) => {
-    return await updateProductStock(id, data);
-  }, [updateProductStock]);
+  const selectedProduct = currentProduct;
+  const productDetail = currentProductDetails;
+  const setSelectedProduct = setCurrentProduct;
 
-  const handleUpdateProductPrice = useCallback(async (
-    id: string,
-    data: PriceUpdateData
-  ) => {
-    return await updateProductPrice(id, data);
-  }, [updateProductPrice]);
+  const handleFetchProducts = useCallback(
+    async (params?: ProductQueryParams) => {
+      await fetchProducts(params);
+    },
+    [fetchProducts],
+  );
 
-  const handleToggleProductStatus = useCallback(async (
-    id: string,
-    isActive: boolean,
-    reason?: string
-  ) => {
-    return await toggleProductStatus(id, isActive, reason);
-  }, [toggleProductStatus]);
+  const handleCreateProduct = useCallback(
+    async (data: CreateProductData) => createProduct(data),
+    [createProduct],
+  );
+
+  const handleUpdateProduct = useCallback(
+    async (data: UpdateProductData) => updateProduct(data),
+    [updateProduct],
+  );
+
+  const handleUpdateProductPrice = useCallback(
+    async (id: string, data: PriceUpdateData) => updateProductPrice(id, data),
+    [updateProductPrice],
+  );
+
+  const handleToggleProductStatus = useCallback(
+    async (id: string, isActive: boolean, reason?: string) =>
+      toggleProductStatus(id, isActive, reason),
+    [toggleProductStatus],
+  );
 
   return {
-    // State
     products,
     selectedProduct,
     productDetail,
@@ -99,31 +117,27 @@ export const useProduct = () => {
     stockAlerts,
     productImages,
     availability,
-    // Public actions
+    isWsConnected: isConnected,
     fetchProducts: handleFetchProducts,
     fetchProductById,
+    fetchProductBySlug,
     fetchProductDetails,
     checkAvailability,
-    // Manager actions
     fetchManagerDashboard,
     fetchManagerProducts,
     createProduct: handleCreateProduct,
     updateProduct: handleUpdateProduct,
     deleteProduct,
-    updateProductStock: handleUpdateProductStock,
     updateProductPrice: handleUpdateProductPrice,
-    // Admin actions
     toggleProductStatus: handleToggleProductStatus,
     hardDeleteProduct,
     fetchGlobalStockAlerts,
-    // Images
     fetchProductImages,
     uploadProductImage,
     setPrimaryImage,
     updateImageAltText,
     reorderProductImages,
     deleteProductImage,
-    // Utils
     setSelectedProduct,
     clearError,
     reset,

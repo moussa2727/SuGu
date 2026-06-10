@@ -1,9 +1,9 @@
-'use client';
+"use client";
 
-import * as React from 'react';
-import Link from 'next/link';
-import { usePathname, useRouter } from 'next/navigation';
-import Image from 'next/image';
+import * as React from "react";
+import Image from "next/image";
+import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
 import {
   LayoutDashboard,
   Star,
@@ -16,11 +16,11 @@ import {
   ChevronRight,
   Menu,
   X,
-} from 'lucide-react';
-import { cn } from '@/lib/utils';
-import { useAuth } from '@/hooks/useAuth';
-import { WebSocketStatus } from '@/components/websocket/WebSocketStatus';
-import ConfirmModal from '../confirm-modal';
+} from "lucide-react";
+import { WebSocketStatus } from "@/src/components/websocket/WebSocketStatus";
+import { useAuth } from "@/src/hooks/useAuth";
+import { cn } from "@/src/lib/utils";
+import ConfirmModal from "../confirm-modal";
 
 interface NavItem {
   name: string;
@@ -29,17 +29,17 @@ interface NavItem {
 }
 
 const navItems: NavItem[] = [
-  { name: 'Analytics', href: '/analytics', icon: LayoutDashboard },
-  { name: 'Avis', href: '/reviews', icon: Star },
-  { name: 'Commandes', href: '/orders', icon: ShoppingBag },
-  { name: 'Produits', href: '/products', icon: Package },
-  { name: 'Sociétés', href: '/companies', icon: Building2 },
-  { name: 'Profil', href: '/profile', icon: User },
+  { name: "Analytics", href: "/analytics", icon: LayoutDashboard },
+  { name: "Avis", href: "/reviews", icon: Star },
+  { name: "Commandes", href: "/orders", icon: ShoppingBag },
+  { name: "Produits", href: "/products", icon: Package },
+  { name: "Sociétés", href: "/companies", icon: Building2 },
+  { name: "Profil", href: "/profile", icon: User },
 ];
 
 // Simple Skeleton component
 const Skeleton = ({ className }: { className?: string }) => (
-  <div className={cn('animate-pulse bg-blue-100 rounded', className)} />
+  <div className={cn("animate-pulse bg-blue-100 rounded", className)} />
 );
 
 interface ManagerSidebarProps {
@@ -53,7 +53,7 @@ export function ManagerSidebar({
   collapsed = false,
   onToggle,
   className,
-  basePath = '/managers',
+  basePath = "/managers",
 }: ManagerSidebarProps) {
   const pathname = usePathname();
   const router = useRouter();
@@ -81,7 +81,7 @@ export function ManagerSidebar({
   const handleConfirmLogout = async () => {
     setShowLogoutConfirm(false);
     await logout();
-    router.push('/auth/connexion');
+    router.push("/connexion");
   };
 
   const handleCancelLogout = () => {
@@ -91,12 +91,12 @@ export function ManagerSidebar({
   // Lock body scroll when mobile sidebar is open
   React.useEffect(() => {
     if (mobileOpen) {
-      document.body.classList.add('overflow-hidden');
+      document.body.classList.add("overflow-hidden");
     } else {
-      document.body.classList.remove('overflow-hidden');
+      document.body.classList.remove("overflow-hidden");
     }
     return () => {
-      document.body.classList.remove('overflow-hidden');
+      document.body.classList.remove("overflow-hidden");
     };
   }, [mobileOpen]);
 
@@ -107,8 +107,8 @@ export function ManagerSidebar({
         setMobileOpen(false);
       }
     };
-    window.addEventListener('resize', handleResize);
-    return () => window.removeEventListener('resize', handleResize);
+    window.addEventListener("resize", handleResize);
+    return () => window.removeEventListener("resize", handleResize);
   }, [mobileOpen]);
 
   const sidebarContent = (
@@ -149,19 +149,36 @@ export function ManagerSidebar({
         {navItems.map((item) => {
           const Icon = item.icon;
           const active = isActive(item.href);
-          
+
           // Déterminer le namespace WebSocket pour chaque item
-         const getWsNamespace = (href: string): 'orders' | 'products' | 'users' | 'auth' | 'companies' | 'stock' | 'reviews' | 'analytics' => {
-          switch (href) {
-            case '/orders': return 'orders';
-            case '/products': return 'products';
-            case '/profile': return 'users';
-            case '/companies': return 'companies';
-            case '/reviews': return 'reviews';
-            case '/analytics': return 'analytics';
-            default: return 'auth';
-          }
-        };
+          const getWsNamespace = (
+            href: string,
+          ):
+            | "orders"
+            | "products"
+            | "users"
+            | "auth"
+            | "companies"
+            | "stock"
+            | "reviews"
+            | "analytics" => {
+            switch (href) {
+              case "/orders":
+                return "orders";
+              case "/products":
+                return "products";
+              case "/profile":
+                return "users";
+              case "/companies":
+                return "companies";
+              case "/reviews":
+                return "reviews";
+              case "/analytics":
+                return "analytics";
+              default:
+                return "auth";
+            }
+          };
 
           return (
             <Link
@@ -169,20 +186,22 @@ export function ManagerSidebar({
               href={`${basePath}${item.href}`}
               onClick={handleMobileClose}
               className={cn(
-                'flex items-center gap-2 px-2 py-2 rounded-lg transition-all duration-200',
-                'group relative',
+                "flex items-center gap-2 px-2 py-2 rounded-lg transition-all duration-200",
+                "group relative",
                 active
-                  ? 'bg-blue-100/80 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300'
-                  : 'text-gray-600 hover:bg-blue-50/60 hover:text-blue-600 dark:text-gray-400 dark:hover:bg-blue-900/20 dark:hover:text-blue-400'
+                  ? "bg-blue-100/80 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300"
+                  : "text-gray-600 hover:bg-blue-50/60 hover:text-blue-600 dark:text-gray-400 dark:hover:bg-blue-900/20 dark:hover:text-blue-400",
               )}
               title={collapsed && !mobileOpen ? item.name : undefined}
             >
-              <Icon className={cn(
-                'h-4 w-4 transition-colors',
-                active
-                  ? 'text-blue-600 dark:text-blue-400'
-                  : 'text-gray-500 group-hover:text-blue-500 dark:text-gray-500'
-              )} />
+              <Icon
+                className={cn(
+                  "h-4 w-4 transition-colors",
+                  active
+                    ? "text-blue-600 dark:text-blue-400"
+                    : "text-gray-500 group-hover:text-blue-500 dark:text-gray-500",
+                )}
+              />
               {(!collapsed || mobileOpen) && (
                 <div className="flex-1 flex items-center justify-between">
                   <span className="text-sm font-medium">{item.name}</span>
@@ -216,8 +235,8 @@ export function ManagerSidebar({
             ) : (
               <span className="text-xs font-semibold">
                 {user?.firstName?.charAt(0)?.toUpperCase() ||
-                 user?.email?.charAt(0)?.toUpperCase() ||
-                 'U'}
+                  user?.email?.charAt(0)?.toUpperCase() ||
+                  "U"}
               </span>
             )}
           </div>
@@ -246,11 +265,11 @@ export function ManagerSidebar({
         <button
           onClick={handleLogout}
           className={cn(
-            'flex items-center gap-2 px-2 py-1.5 rounded-lg transition-all duration-200 w-full',
-            'text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-900/20',
-            'group relative'
+            "flex items-center gap-2 px-2 py-1.5 rounded-lg transition-all duration-200 w-full",
+            "text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-900/20",
+            "group relative",
           )}
-          title={collapsed && !mobileOpen ? 'Se déconnecter' : undefined}
+          title={collapsed && !mobileOpen ? "Se déconnecter" : undefined}
         >
           <LogOut className="h-4 w-4" />
           {(!collapsed || mobileOpen) && (
@@ -283,9 +302,9 @@ export function ManagerSidebar({
         <button
           onClick={onToggle}
           className={cn(
-            'fixed z-50 bg-white dark:bg-gray-900 rounded-lg p-1.5 shadow-lg border border-blue-200/50 dark:border-gray-800',
-            'hover:bg-blue-50/50 dark:hover:bg-blue-900/20 transition-all duration-200',
-            'top-1/2 -translate-y-1/2 left-4'
+            "fixed z-50 bg-white dark:bg-gray-900 rounded-lg p-1.5 shadow-lg border border-blue-200/50 dark:border-gray-800",
+            "hover:bg-blue-50/50 dark:hover:bg-blue-900/20 transition-all duration-200",
+            "top-1/2 -translate-y-1/2 left-4",
           )}
           aria-label="Déplier la sidebar"
           title="Déplier la sidebar"
@@ -299,9 +318,9 @@ export function ManagerSidebar({
         <button
           onClick={onToggle}
           className={cn(
-            'fixed z-50 bg-white dark:bg-gray-900 rounded-lg p-1.5 shadow-lg border border-blue-200/50 dark:border-gray-800',
-            'hover:bg-blue-50/50 dark:hover:bg-blue-900/20 transition-all duration-200',
-            'top-1/2 -translate-y-1/2 left-54'
+            "fixed z-50 bg-white dark:bg-gray-900 rounded-lg p-1.5 shadow-lg border border-blue-200/50 dark:border-gray-800",
+            "hover:bg-blue-50/50 dark:hover:bg-blue-900/20 transition-all duration-200",
+            "top-1/2 -translate-y-1/2 left-54",
           )}
           aria-label="Rétracter la sidebar"
           title="Rétracter la sidebar"
@@ -321,14 +340,14 @@ export function ManagerSidebar({
       {/* Sidebar - largeur réduite à w-54 */}
       <aside
         className={cn(
-          'fixed top-0 left-0 z-50 h-screen',
-          'bg-white/95 backdrop-blur-xl dark:bg-gray-900/95',
-          'border-r border-blue-100/50 dark:border-gray-800/50',
-          'transition-all duration-300 ease-in-out',
-          'flex flex-col shadow-xl',
-          'w-54',
-          collapsed && !mobileOpen ? '-translate-x-full' : 'translate-x-0',
-          className
+          "fixed top-0 left-0 z-50 h-screen",
+          "bg-white/95 backdrop-blur-xl dark:bg-gray-900/95",
+          "border-r border-blue-100/50 dark:border-gray-800/50",
+          "transition-all duration-300 ease-in-out",
+          "flex flex-col shadow-xl",
+          "w-54",
+          collapsed && !mobileOpen ? "-translate-x-full" : "translate-x-0",
+          className,
         )}
         aria-label="Menu principal"
       >

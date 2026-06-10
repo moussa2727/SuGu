@@ -1,7 +1,6 @@
 // services/stock.service.ts (Corrigé)
 // ============================================================================
-
-import { apiClient } from '@/lib/api-client';
+import { apiClient } from "@/src/lib/api-client";
 import type {
   StockMovement,
   StockMovementData,
@@ -18,7 +17,7 @@ import type {
   StockAlertResponse,
   StockHistoryQuery,
   StockAlertQuery,
-} from '@/types/stock';
+} from "@/src/types/stock";
 
 class StockService {
   private static instance: StockService;
@@ -32,33 +31,56 @@ class StockService {
 
   // ==================== MOUVEMENTS DE STOCK ====================
 
-  async addStock(productId: string, data: StockMovementData): Promise<{ product: unknown; movement: StockMovement; alert?: StockAlert }> {
-    const response = await apiClient.post<{ product: unknown; movement: StockMovement; alert?: StockAlert }>(
-      `/stock/add/${productId}`,
-      data
-    );
-    return response.data;
+  async addStock(
+    productId: string,
+    data: StockMovementData,
+  ): Promise<{
+    product: unknown;
+    movement: StockMovement;
+    alert?: StockAlert;
+  }> {
+    return apiClient.post<{
+      product: unknown;
+      movement: StockMovement;
+      alert?: StockAlert;
+    }>(`/stock/add/${productId}`, data);
   }
 
-  async removeStock(productId: string, data: StockMovementData): Promise<{ product: unknown; movement: StockMovement; alert?: StockAlert }> {
-    const response = await apiClient.post<{ product: unknown; movement: StockMovement; alert?: StockAlert }>(
-      `/stock/remove/${productId}`,
-      data
-    );
-    return response.data;
+  async removeStock(
+    productId: string,
+    data: StockMovementData,
+  ): Promise<{
+    product: unknown;
+    movement: StockMovement;
+    alert?: StockAlert;
+  }> {
+    return apiClient.post<{
+      product: unknown;
+      movement: StockMovement;
+      alert?: StockAlert;
+    }>(`/stock/remove/${productId}`, data);
   }
 
-  async adjustStock(productId: string, data: StockAdjustmentData): Promise<{ product: unknown; movement: StockMovement; alert: StockAlert | null }> {
-    const response = await apiClient.put<{ product: unknown; movement: StockMovement; alert: StockAlert | null }>(
-      `/stock/adjust/${productId}`,
-      data
-    );
-    return response.data;
+  async adjustStock(
+    productId: string,
+    data: StockAdjustmentData,
+  ): Promise<{
+    product: unknown;
+    movement: StockMovement;
+    alert: StockAlert | null;
+  }> {
+    return apiClient.put<{
+      product: unknown;
+      movement: StockMovement;
+      alert: StockAlert | null;
+    }>(`/stock/adjust/${productId}`, data);
   }
 
   // ==================== HISTORIQUE ====================
 
-  async getMovementHistory(query?: StockHistoryQuery): Promise<StockHistoryResponse> {
+  async getMovementHistory(
+    query?: StockHistoryQuery,
+  ): Promise<StockHistoryResponse> {
     const queryParams: Record<string, unknown> = {};
     if (query) {
       Object.entries(query).forEach(([key, value]) => {
@@ -67,11 +89,15 @@ class StockService {
         }
       });
     }
-    const response = await apiClient.get<StockHistoryResponse>('/stock/history', { params: queryParams });
-    return response.data;
+    return apiClient.get<StockHistoryResponse>("/stock/history", {
+      params: queryParams,
+    });
   }
 
-  async getProductHistory(productId: string, query?: Omit<StockHistoryQuery, 'productId'>): Promise<StockHistoryResponse> {
+  async getProductHistory(
+    productId: string,
+    query?: Omit<StockHistoryQuery, "productId">,
+  ): Promise<StockHistoryResponse> {
     const queryParams: Record<string, unknown> = {};
     if (query) {
       Object.entries(query).forEach(([key, value]) => {
@@ -80,8 +106,9 @@ class StockService {
         }
       });
     }
-    const response = await apiClient.get<StockHistoryResponse>(`/stock/history/${productId}`, { params: queryParams });
-    return response.data;
+    return apiClient.get<StockHistoryResponse>(`/stock/history/${productId}`, {
+      params: queryParams,
+    });
   }
 
   // ==================== ALERTES ====================
@@ -95,69 +122,83 @@ class StockService {
         }
       });
     }
-    const response = await apiClient.get<StockAlertResponse>('/stock/alerts', { params: queryParams });
-    return response.data;
+    return apiClient.get<StockAlertResponse>("/stock/alerts", {
+      params: queryParams,
+    });
   }
 
   async resolveAlert(alertId: string): Promise<StockAlert> {
-    const response = await apiClient.put<StockAlert>(`/stock/alerts/${alertId}/resolve`, {});
-    return response.data;
+    return apiClient.put<StockAlert>(`/stock/alerts/${alertId}/resolve`, {});
   }
 
   async batchResolveAlerts(): Promise<{ resolved: number }> {
-    const response = await apiClient.post<{ resolved: number }>('/stock/alerts/batch-resolve', {});
-    return response.data;
+    return apiClient.post<{ resolved: number }>(
+      "/stock/alerts/batch-resolve",
+      {},
+    );
   }
 
   // ==================== CONFIGURATION ====================
 
   async getAlertConfig(): Promise<StockAlertConfig> {
-    const response = await apiClient.get<StockAlertConfig>('/stock/alerts/config');
-    return response.data;
+    return apiClient.get<StockAlertConfig>("/stock/alerts/config");
   }
 
-  async updateAlertConfig(data: StockAlertConfigData): Promise<StockAlertConfig> {
-    const response = await apiClient.put<StockAlertConfig>('/stock/alerts/config', data);
-    return response.data;
+  async updateAlertConfig(
+    data: StockAlertConfigData,
+  ): Promise<StockAlertConfig> {
+    return apiClient.put<StockAlertConfig>("/stock/alerts/config", data);
   }
 
   // ==================== SUGGESTIONS & STATS ====================
 
   async getRestockingSuggestions(): Promise<RestockingSuggestion[]> {
-    const response = await apiClient.get<RestockingSuggestion[]>('/stock/suggestions/restocking');
-    return response.data;
+    return apiClient.get<RestockingSuggestion[]>(
+      "/stock/suggestions/restocking",
+    );
   }
 
-  async getRollingInventory(category?: 'A' | 'B' | 'C', limit?: number): Promise<RollingInventoryResponse> {
+  async getRollingInventory(
+    category?: "A" | "B" | "C",
+    limit?: number,
+  ): Promise<RollingInventoryResponse> {
     const queryParams: Record<string, unknown> = {};
     if (category) queryParams.category = category;
     if (limit) queryParams.limit = limit;
-    const response = await apiClient.get<RollingInventoryResponse>('/stock/inventory/rolling', { params: queryParams });
-    return response.data;
+    return apiClient.get<RollingInventoryResponse>("/stock/inventory/rolling", {
+      params: queryParams,
+    });
   }
 
   async getCriticalStockView(): Promise<CriticalStockResponse> {
-    const response = await apiClient.get<CriticalStockResponse>('/stock/critical-view');
-    return response.data;
+    return apiClient.get<CriticalStockResponse>("/stock/critical-view");
   }
 
   async getStockStats(): Promise<StockStats> {
-    const response = await apiClient.get<StockStats>('/stock/stats');
-    return response.data;
+    return apiClient.get<StockStats>("/stock/stats");
   }
 
   // ==================== DISPONIBILITÉ ====================
 
-  async checkAvailability(productId: string, quantity: number = 1): Promise<AvailabilityCheck> {
-    const response = await apiClient.get<AvailabilityCheck>(`/stock/availability/${productId}`, {
-      params: { quantity },
-    });
-    return response.data;
+  async checkAvailability(
+    productId: string,
+    quantity: number = 1,
+  ): Promise<AvailabilityCheck> {
+    return apiClient.get<AvailabilityCheck>(
+      `/stock/availability/${productId}`,
+      {
+        params: { quantity },
+      },
+    );
   }
 
-  async batchCheckAvailability(checks: Array<{ productId: string; quantity: number }>): Promise<AvailabilityCheck[]> {
-    const response = await apiClient.post<AvailabilityCheck[]>('/stock/availability/batch', { checks });
-    return response.data;
+  async batchCheckAvailability(
+    checks: Array<{ productId: string; quantity: number }>,
+  ): Promise<AvailabilityCheck[]> {
+    return apiClient.post<AvailabilityCheck[]>(
+      "/stock/availability/batch",
+      checks,
+    );
   }
 }
 

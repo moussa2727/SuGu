@@ -1,12 +1,20 @@
 // websocket/core/ws-namespace-client.ts
-import { io, Socket } from 'socket.io-client';
-import type { WsNamespace, WsConnectionStatus, WsEventMap } from '@/types/ws.types';
+import type {
+  WsNamespace,
+  WsConnectionStatus,
+  WsEventMap,
+} from "@/src/types/ws.types";
+import { io, Socket } from "socket.io-client";
 
 export interface WsNamespaceClientOptions {
   serverUrl: string;
   namespace: WsNamespace;
   getToken: () => string | null;
-  onStatusChange: (status: WsConnectionStatus, socketId: string | null, error?: string) => void;
+  onStatusChange: (
+    status: WsConnectionStatus,
+    socketId: string | null,
+    error?: string,
+  ) => void;
   initialReconnectDelay?: number;
   maxReconnectDelay?: number;
   maxReconnectAttempts?: number;
@@ -30,10 +38,13 @@ export interface WsNamespaceClientOptions {
  * Parsing natif : split sur ';' + indexOf('='), pas de regex, pas de lib.
  * Utilisé aussi bien côté serveur (Node) que dans les tests unitaires.
  */
-export function extractCookieFromHeader(header: string | null | undefined, name: string): string | null {
+export function extractCookieFromHeader(
+  header: string | null | undefined,
+  name: string,
+): string | null {
   if (!header) return null;
-  for (const part of header.split(';')) {
-    const eqIdx = part.indexOf('=');
+  for (const part of header.split(";")) {
+    const eqIdx = part.indexOf("=");
     if (eqIdx < 0) continue;
     const key = part.slice(0, eqIdx).trim();
     if (key === name) {
@@ -58,12 +69,12 @@ export function extractCookieFromHeader(header: string | null | undefined, name:
 let _cookieStoreCache: string | null = null;
 
 function warmCookieStoreCache(): void {
-  if (typeof window === 'undefined') return;
-  if (!('cookieStore' in window)) return;
+  if (typeof window === "undefined") return;
+  if (!("cookieStore" in window)) return;
 
   // L'API cookieStore retourne null pour les cookies HttpOnly — comportement attendu
   (window as any).cookieStore
-    .get('access_token')
+    .get("access_token")
     .then((entry: { value: string } | null) => {
       _cookieStoreCache = entry?.value ?? null;
     })
@@ -80,13 +91,13 @@ warmCookieStoreCache();
  * Retourne null si le cookie est HttpOnly (non accessible au JS).
  */
 export function readAccessTokenFromCookie(): string | null {
-  if (typeof window === 'undefined') return null;
+  if (typeof window === "undefined") return null;
 
   // 1. Cache cookieStore (mis à jour en arrière-plan)
   if (_cookieStoreCache !== null) return _cookieStoreCache;
 
   // 2. Fallback document.cookie (synchrone, universel)
-  return extractCookieFromHeader(document.cookie, 'access_token');
+  return extractCookieFromHeader(document.cookie, "access_token");
 }
 
 /**
@@ -94,11 +105,11 @@ export function readAccessTokenFromCookie(): string | null {
  * À utiliser quand on peut await (ex: initialisation dans un useEffect).
  */
 export async function readAccessTokenFromCookieAsync(): Promise<string | null> {
-  if (typeof window === 'undefined') return null;
+  if (typeof window === "undefined") return null;
 
-  if ('cookieStore' in window) {
+  if ("cookieStore" in window) {
     try {
-      const entry = await (window as any).cookieStore.get('access_token');
+      const entry = await (window as any).cookieStore.get("access_token");
       _cookieStoreCache = entry?.value ?? null;
       return _cookieStoreCache;
     } catch {
@@ -106,7 +117,7 @@ export async function readAccessTokenFromCookieAsync(): Promise<string | null> {
     }
   }
 
-  return extractCookieFromHeader(document.cookie, 'access_token');
+  return extractCookieFromHeader(document.cookie, "access_token");
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -115,7 +126,7 @@ type WsEventHandler = (...args: unknown[]) => void;
 
 export class WsNamespaceClient {
   private socket: Socket | null = null;
-  private status: WsConnectionStatus = 'disconnected';
+  private status: WsConnectionStatus = "disconnected";
   private reconnectAttempts = 0;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private destroyed = false;
@@ -137,7 +148,7 @@ export class WsNamespaceClient {
     if (this.destroyed) return;
     if (this.socket?.connected) return;
 
-    this.setStatus('connecting', null);
+    this.setStatus("connecting", null);
 
     // Priorité : token du store applicatif → cookie (synchrone)
     const token = this.opts.getToken() ?? readAccessTokenFromCookie();
@@ -148,7 +159,7 @@ export class WsNamespaceClient {
     );
 
     this.socket = io(url, {
-      transports: ['websocket', 'polling'],
+      transports: ["websocket", "polling"],
       auth: token ? { token } : {},
       withCredentials: true,
       reconnection: false,
@@ -162,12 +173,12 @@ export class WsNamespaceClient {
     this.clearReconnectTimer();
     this.socket?.disconnect();
     this.socket = null;
-    this.setStatus('disconnected', null);
+    this.setStatus("disconnected", null);
   }
 
   updateToken(token: string): void {
     if (!this.socket) return;
-    if (this.socket.auth && typeof this.socket.auth === 'object') {
+    if (this.socket.auth && typeof this.socket.auth === "object") {
       (this.socket.auth as Record<string, string>).token = token;
     }
     // Reconnecter pour que le nouveau token soit validé par le guard serveur
@@ -191,7 +202,10 @@ export class WsNamespaceClient {
     });
   }
 
-  on<E extends keyof WsEventMap>(event: E, handler: (payload: WsEventMap[E]) => void): () => void {
+  on<E extends keyof WsEventMap>(
+    event: E,
+    handler: (payload: WsEventMap[E]) => void,
+  ): () => void {
     const key = event as string;
     const fn = handler as WsEventHandler;
     if (!this.eventHandlers.has(key)) {
@@ -205,18 +219,35 @@ export class WsNamespaceClient {
     };
   }
 
-  once<E extends keyof WsEventMap>(event: E, handler: (payload: WsEventMap[E]) => void): void {
+  once<E extends keyof WsEventMap>(
+    event: E,
+    handler: (payload: WsEventMap[E]) => void,
+  ): void {
     this.socket?.once(event as string, handler as (...args: unknown[]) => void);
   }
 
-  off<E extends keyof WsEventMap>(event: E, handler?: (payload: WsEventMap[E]) => void): void {
-    this.socket?.off(event as string, handler as ((...args: unknown[]) => void) | undefined);
+  off<E extends keyof WsEventMap>(
+    event: E,
+    handler?: (payload: WsEventMap[E]) => void,
+  ): void {
+    this.socket?.off(
+      event as string,
+      handler as ((...args: unknown[]) => void) | undefined,
+    );
   }
 
-  get isConnected(): boolean { return this.socket?.connected ?? false; }
-  get socketId(): string | null { return this.socket?.id ?? null; }
-  get currentStatus(): WsConnectionStatus { return this.status; }
-  get attempts(): number { return this.reconnectAttempts; }
+  get isConnected(): boolean {
+    return this.socket?.connected ?? false;
+  }
+  get socketId(): string | null {
+    return this.socket?.id ?? null;
+  }
+  get currentStatus(): WsConnectionStatus {
+    return this.status;
+  }
+  get attempts(): number {
+    return this.reconnectAttempts;
+  }
 
   destroy(): void {
     this.destroyed = true;
@@ -226,33 +257,40 @@ export class WsNamespaceClient {
   private bindSocketEvents(): void {
     if (!this.socket) return;
 
-    this.socket.on('connect', () => {
+    this.socket.on("connect", () => {
       this.reconnectAttempts = 0;
-      this.setStatus('connected', this.socket!.id ?? null);
+      this.setStatus("connected", this.socket!.id ?? null);
       this.attachStoredHandlers();
     });
 
-    this.socket.on('disconnect', (reason) => {
-      const SERVER_DISCONNECTS = ['io server disconnect', 'server namespace disconnect'];
-      this.setStatus('disconnected', null);
+    this.socket.on("disconnect", (reason) => {
+      const SERVER_DISCONNECTS = [
+        "io server disconnect",
+        "server namespace disconnect",
+      ];
+      this.setStatus("disconnected", null);
       if (!this.destroyed && !SERVER_DISCONNECTS.includes(reason as string)) {
         this.scheduleReconnect();
       }
     });
 
-    this.socket.on('connect_error', (err) => {
+    this.socket.on("connect_error", (err) => {
       console.error(`[WS ${this.opts.namespace}] connect_error`, err);
-      this.setStatus('error', null, err?.message ?? 'Erreur de connexion WebSocket');
+      this.setStatus(
+        "error",
+        null,
+        err?.message ?? "Erreur de connexion WebSocket",
+      );
       if (!this.destroyed) this.scheduleReconnect();
     });
 
-    this.socket.on('connect_timeout', () => {
+    this.socket.on("connect_timeout", () => {
       console.error(`[WS ${this.opts.namespace}] connect_timeout`);
-      this.setStatus('error', null, 'Connexion WebSocket expirée');
+      this.setStatus("error", null, "Connexion WebSocket expirée");
       if (!this.destroyed) this.scheduleReconnect();
     });
 
-    this.socket.on('forced_disconnect', (payload: { reason: string }) => {
+    this.socket.on("forced_disconnect", (payload: { reason: string }) => {
       console.warn(`[WS ${this.opts.namespace}] forced_disconnect`, payload);
       this.disconnect();
     });
@@ -261,7 +299,7 @@ export class WsNamespaceClient {
   private scheduleReconnect(): void {
     if (this.destroyed) return;
     if (this.reconnectAttempts >= this.opts.maxReconnectAttempts) {
-      this.setStatus('error', null, 'Nombre maximal de tentatives atteint');
+      this.setStatus("error", null, "Nombre maximal de tentatives atteint");
       return;
     }
     const delay = Math.min(
@@ -269,9 +307,11 @@ export class WsNamespaceClient {
       this.opts.maxReconnectDelay,
     );
     this.reconnectAttempts++;
-    this.setStatus('reconnecting', null);
+    this.setStatus("reconnecting", null);
     this.clearReconnectTimer();
-    this.reconnectTimer = setTimeout(() => { if (!this.destroyed) this.connect(); }, delay);
+    this.reconnectTimer = setTimeout(() => {
+      if (!this.destroyed) this.connect();
+    }, delay);
   }
 
   private clearReconnectTimer(): void {
@@ -281,7 +321,11 @@ export class WsNamespaceClient {
     }
   }
 
-  private setStatus(status: WsConnectionStatus, socketId: string | null, error?: string): void {
+  private setStatus(
+    status: WsConnectionStatus,
+    socketId: string | null,
+    error?: string,
+  ): void {
     this.status = status;
     this.opts.onStatusChange(status, socketId, error);
   }

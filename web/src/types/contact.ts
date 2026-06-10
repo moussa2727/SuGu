@@ -63,7 +63,7 @@ export interface ContactQueryParams {
   startDate?: string;
   endDate?: string;
   sortBy?: string;
-  sortOrder?: 'asc' | 'desc';
+  sortOrder?: "asc" | "desc";
   showDeleted?: boolean;
   isReplied?: boolean;
 }
@@ -71,7 +71,6 @@ export interface ContactQueryParams {
 export interface MarkAllAsReadResponse {
   count: number;
 }
-
 
 export interface UnreadCountResponse {
   count: number;

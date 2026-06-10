@@ -1,13 +1,12 @@
 // services/category.service.ts (Corrigé)
 // ============================================================================
-
-import { apiClient } from '@/lib/api-client';
+import { apiClient } from "@/src/lib/api-client";
 import type {
   Category,
   CreateCategoryData,
   UpdateCategoryData,
   ReorderCategoryData,
-} from '@/types/category';
+} from "@/src/types/category";
 
 class CategoryService {
   private static instance: CategoryService;
@@ -22,70 +21,62 @@ class CategoryService {
   // ==================== PUBLIC ROUTES ====================
   // GET /categories
   async getAllCategories(): Promise<Category[]> {
-    const response = await apiClient.get<Category[]>('/categories');
-    return response.data;
+    return apiClient.get<Category[]>("/categories");
   }
 
   // GET /categories/tree
   async getCategoryTree(): Promise<Category[]> {
-    const response = await apiClient.get<Category[]>('/categories/tree');
-    return response.data;
+    return apiClient.get<Category[]>("/categories/tree");
   }
 
   // GET /categories/slug/:slug
   async getCategoryBySlug(slug: string): Promise<Category> {
-    const response = await apiClient.get<Category>(`/categories/slug/${slug}`);
-    return response.data;
+    return apiClient.get<Category>(`/categories/slug/${slug}`);
   }
 
   // GET /categories/:id/subtree
   async getCategorySubtree(id: string): Promise<Category> {
-    const response = await apiClient.get<Category>(`/categories/${id}/subtree`);
-    return response.data;
+    return apiClient.get<Category>(`/categories/${id}/subtree`);
   }
 
   // GET /categories/:id
   async getCategoryById(id: string): Promise<Category> {
-    const response = await apiClient.get<Category>(`/categories/${id}`);
-    return response.data;
+    return apiClient.get<Category>(`/categories/${id}`);
   }
 
   // ==================== MANAGER/ADMIN ROUTES ====================
   // GET /categories/all
   async getAllCategoriesForManager(): Promise<Category[]> {
-    const response = await apiClient.get<Category[]>('/categories/all');
-    return response.data;
+    return apiClient.get<Category[]>("/categories/all");
   }
 
   // GET /categories/all/tree
   async getFullCategoryTree(): Promise<Category[]> {
-    const response = await apiClient.get<Category[]>('/categories/all/tree');
-    return response.data;
+    return apiClient.get<Category[]>("/categories/all/tree");
   }
 
   // ==================== ADMIN ROUTES ====================
   // POST /categories
   async createCategory(data: CreateCategoryData): Promise<Category> {
-    const response = await apiClient.post<Category>('/categories', data);
-    return response.data;
+    return apiClient.post<Category>("/categories", data);
   }
 
-  // PUT /categories/:id
-  async updateCategory(id: string, data: UpdateCategoryData): Promise<Category> {
-    const response = await apiClient.put<Category>(`/categories/${id}`, data);
-    return response.data;
-  }
-
-  // POST /categories/reorder/bulk
-  async reorderCategories(orders: ReorderCategoryData[]): Promise<{ success: boolean }> {
-    const response = await apiClient.post<{ success: boolean }>('/categories/reorder/bulk', { orders });
-    return response.data;
+  // PUT /categories/:id (aligné backend)
+  async updateCategory(
+    id: string,
+    data: UpdateCategoryData,
+  ): Promise<Category> {
+    return apiClient.put<Category>(`/categories/${id}`, data);
   }
 
   // PUT /categories/:id/reorder
-  async reorderCategory(id: string, sortOrder: number): Promise<Category> {
-    const response = await apiClient.put<Category>(`/categories/${id}/reorder`, { sortOrder });
-    return response.data;
+  async reorderCategory(id: string, sortOrder: number): Promise<void> {
+    await apiClient.put(`/categories/${id}/reorder`, { sortOrder });
+  }
+
+  // POST /categories/reorder/bulk
+  async reorderCategoriesBulk(orders: ReorderCategoryData[]): Promise<void> {
+    await apiClient.post("/categories/reorder/bulk", { orders });
   }
 
   // DELETE /categories/:id

@@ -1,6 +1,6 @@
 // types/auth.ts
 
-export type UserRole = 'ADMIN' | 'MANAGER' | 'CLIENT';
+export type UserRole = "ADMIN" | "MANAGER" | "CLIENT";
 
 export interface User {
   id: string;
@@ -21,6 +21,7 @@ export interface User {
   createdAt: string;
   updatedAt: string;
   avatarUrl: string;
+  managerProfileId?: string;
 }
 
 // types/auth.ts
@@ -37,6 +38,13 @@ export interface LoginCredentials {
   email: string;
   password: string;
   remember_me?: boolean;
+}
+
+export interface RefreshTokenResponse {
+  refresh_token?: string;
+  access_token?: string;
+  remember_me?: boolean;
+  user?: User;
 }
 
 export interface RegisterData {
@@ -67,8 +75,14 @@ export interface UserQueryParams {
   role?: UserRole;
   isActive?: boolean;
   search?: string;
-  sortBy?: 'createdAt' | 'email' | 'firstName' | 'lastName' | 'loginCount' | 'updatedAt';
-  sortOrder?: 'asc' | 'desc';
+  sortBy?:
+    | "createdAt"
+    | "email"
+    | "firstName"
+    | "lastName"
+    | "loginCount"
+    | "updatedAt";
+  sortOrder?: "asc" | "desc";
 }
 
 export interface UsersListResponse {

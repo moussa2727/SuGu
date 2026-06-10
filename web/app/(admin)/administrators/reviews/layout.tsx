@@ -1,8 +1,8 @@
-import type { Metadata } from 'next';
+import type { Metadata } from "next";
 
 export const metadata: Metadata = {
-  title: 'SuGu - Gestion des Avis de la plateforme',
-  description: 'Modération et gestion des avis clients',
+  title: "SuGu - Gestion des Avis de la plateforme",
+  description: "Modération et gestion des avis clients",
   robots: {
     index: false,
     follow: false,
@@ -12,7 +12,7 @@ export const metadata: Metadata = {
     },
   },
   icons: {
-    icon: '/favicon.png',
+    icon: "/favicon.png",
   },
 };
 

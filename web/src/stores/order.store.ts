@@ -1,8 +1,6 @@
 // stores/order.store.ts (Corrigé)
 // ============================================================================
-
-import { create } from 'zustand';
-import { orderService } from '@/services/order.service';
+import { orderService } from "@/src/services/order.service";
 import type {
   Order,
   CreateOrderData,
@@ -11,7 +9,8 @@ import type {
   UpdatePaymentStatusData,
   OrderQueryParams,
   CommissionSummary,
-} from '@/types/order';
+} from "@/src/types/order";
+import { create } from "zustand";
 
 interface OrderStoreState {
   // State
@@ -30,8 +29,14 @@ interface OrderStoreState {
   fetchOrderById: (id: string) => Promise<Order | null>;
   createOrder: (data: CreateOrderData) => Promise<Order | null>;
   updateOrder: (id: string, data: UpdateOrderData) => Promise<Order | null>;
-  updateOrderStatus: (id: string, data: UpdateOrderStatusData) => Promise<Order | null>;
-  updatePaymentStatus: (id: string, data: UpdatePaymentStatusData) => Promise<Order | null>;
+  updateOrderStatus: (
+    id: string,
+    data: UpdateOrderStatusData,
+  ) => Promise<Order | null>;
+  updatePaymentStatus: (
+    id: string,
+    data: UpdatePaymentStatusData,
+  ) => Promise<Order | null>;
   deleteOrder: (id: string) => Promise<boolean>;
 
   // Commission
@@ -46,6 +51,10 @@ interface OrderStoreState {
   setSelectedOrder: (order: Order | null) => void;
   clearError: () => void;
   reset: () => void;
+
+  /** WebSocket (WsProvider) */
+  handleOrdersRefresh: () => void;
+  handleOrderEvent: (orderId: string) => void;
 }
 
 const initialState = {
@@ -78,7 +87,10 @@ export const useOrderStore = create<OrderStoreState>((set, get) => ({
         isLoading: false,
       });
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
     }
   },
 
@@ -89,7 +101,10 @@ export const useOrderStore = create<OrderStoreState>((set, get) => ({
       set({ selectedOrder: order, isLoading: false });
       return order;
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
       return null;
     }
   },
@@ -106,7 +121,10 @@ export const useOrderStore = create<OrderStoreState>((set, get) => ({
       });
       return order;
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
       return null;
     }
   },
@@ -117,13 +135,16 @@ export const useOrderStore = create<OrderStoreState>((set, get) => ({
       const order = await orderService.updateOrder(id, data);
       const { orders, selectedOrder } = get();
       set({
-        orders: orders.map(o => o.id === id ? order : o),
+        orders: orders.map((o) => (o.id === id ? order : o)),
         selectedOrder: selectedOrder?.id === id ? order : selectedOrder,
         isLoading: false,
       });
       return order;
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
       return null;
     }
   },
@@ -134,13 +155,16 @@ export const useOrderStore = create<OrderStoreState>((set, get) => ({
       const order = await orderService.updateOrderStatus(id, data);
       const { orders, selectedOrder } = get();
       set({
-        orders: orders.map(o => o.id === id ? order : o),
+        orders: orders.map((o) => (o.id === id ? order : o)),
         selectedOrder: selectedOrder?.id === id ? order : selectedOrder,
         isLoading: false,
       });
       return order;
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
       return null;
     }
   },
@@ -151,13 +175,16 @@ export const useOrderStore = create<OrderStoreState>((set, get) => ({
       const order = await orderService.updatePaymentStatus(id, data);
       const { orders, selectedOrder } = get();
       set({
-        orders: orders.map(o => o.id === id ? order : o),
+        orders: orders.map((o) => (o.id === id ? order : o)),
         selectedOrder: selectedOrder?.id === id ? order : selectedOrder,
         isLoading: false,
       });
       return order;
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
       return null;
     }
   },
@@ -168,14 +195,17 @@ export const useOrderStore = create<OrderStoreState>((set, get) => ({
       await orderService.deleteOrder(id);
       const { orders, total, selectedOrder } = get();
       set({
-        orders: orders.filter(o => o.id !== id),
+        orders: orders.filter((o) => o.id !== id),
         total: total - 1,
         selectedOrder: selectedOrder?.id === id ? null : selectedOrder,
         isLoading: false,
       });
       return true;
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
       return false;
     }
   },
@@ -188,7 +218,10 @@ export const useOrderStore = create<OrderStoreState>((set, get) => ({
       const summary = await orderService.getCommissionSummary(params);
       set({ commissionSummary: summary, isLoading: false });
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
     }
   },
 
@@ -212,7 +245,10 @@ export const useOrderStore = create<OrderStoreState>((set, get) => ({
       set({ isLoading: false });
       return blob;
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
       return null;
     }
   },
@@ -228,7 +264,10 @@ export const useOrderStore = create<OrderStoreState>((set, get) => ({
       });
       return true;
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
       return false;
     }
   },
@@ -245,5 +284,17 @@ export const useOrderStore = create<OrderStoreState>((set, get) => ({
 
   reset: () => {
     set(initialState);
+  },
+
+  handleOrdersRefresh: () => {
+    void get().fetchOrders();
+  },
+
+  handleOrderEvent: (orderId) => {
+    const { selectedOrder } = get();
+    if (selectedOrder?.id === orderId) {
+      void get().fetchOrderById(orderId);
+    }
+    void get().fetchOrders();
   },
 }));

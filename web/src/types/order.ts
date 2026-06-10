@@ -2,18 +2,18 @@
 // ============================================================================
 
 export enum OrderStatus {
-  PENDING = 'PENDING',
-  CONFIRMED = 'CONFIRMED',
-  SHIPPED = 'SHIPPED',
-  DELIVERED = 'DELIVERED',
-  CANCELLED = 'CANCELLED',
+  PENDING = "PENDING",
+  CONFIRMED = "CONFIRMED",
+  SHIPPED = "SHIPPED",
+  DELIVERED = "DELIVERED",
+  CANCELLED = "CANCELLED",
 }
 
 export enum PaymentStatus {
-  PENDING = 'PENDING',
-  PAID = 'PAID',
-  FAILED = 'FAILED',
-  REFUNDED = 'REFUNDED',
+  PENDING = "PENDING",
+  PAID = "PAID",
+  FAILED = "FAILED",
+  REFUNDED = "REFUNDED",
 }
 
 export interface OrderHistory {
@@ -98,8 +98,16 @@ export interface UpdateOrderData {
   paymentStatus?: PaymentStatus;
 }
 
+export type OrderStatusType =
+  | "PENDING"
+  | "CONFIRMED"
+  | "SHIPPED"
+  | "DELIVERED"
+  | "CANCELLED";
+export type PaymentStatusType = "PENDING" | "PAID" | "FAILED" | "REFUNDED";
+
 export interface UpdateOrderStatusData {
-  orderStatus: OrderStatus;
+  orderStatus: OrderStatusType;
   reason?: string;
 }
 
@@ -115,8 +123,8 @@ export interface OrderQueryParams {
   clientId?: string;
   dateFrom?: string;
   dateTo?: string;
-  sortBy?: 'createdAt' | 'totalAmount' | 'updatedAt';
-  sortOrder?: 'asc' | 'desc';
+  sortBy?: "createdAt" | "totalAmount" | "updatedAt";
+  sortOrder?: "asc" | "desc";
 }
 
 export interface CommissionQueryParams {

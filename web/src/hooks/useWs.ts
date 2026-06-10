@@ -1,104 +1,146 @@
 // hooks/useWs.ts
-// ============================================================================
-// Hook principal WebSocket.
-// Fournit : on(), emit(), emitWithAck(), connectionState, isConnected.
-// Toutes les API sont typées via WsEventMap.
-// ============================================================================
-
-import { useEffect, useCallback } from 'react';
-import { useWsStore } from '@/stores/ws.store';
-import type { WsNamespace, WsConnectionState, WsEventMap } from '@/types/ws.types';
-
-export interface UseWsOptions {
-  /** Si true, log les événements reçus dans la console (dev only) */
-  debug?: boolean;
-}
+import { useEffect, useCallback, useRef } from "react";
+import { useWsStore, PUBLIC_NAMESPACES } from "@/src/stores/ws.store";
+import type {
+  WsNamespace,
+  WsConnectionState,
+  WsEventMap,
+} from "@/src/types/ws.types";
 
 export interface UseWsReturn {
-  /** État de connexion du namespace */
   connectionState: WsConnectionState | null;
-  /** Raccourci : socket connecté ? */
   isConnected: boolean;
-  /**
-   * Écouter un événement entrant.
-   * Le listener est auto-nettoyé au unmount.
-   */
   on: <E extends keyof WsEventMap>(
     event: E,
     handler: (payload: WsEventMap[E]) => void,
-  ) => void;
-  /** Émettre un événement vers le serveur */
+  ) => () => void;
   emit: (event: string, payload?: unknown) => void;
-  /** Émettre et attendre un acknowledgement du serveur */
   emitWithAck: <T = unknown>(event: string, payload?: unknown) => Promise<T>;
-  /** Forcer une reconnexion manuelle */
   reconnect: () => void;
 }
 
-/**
- * @param namespace - Le namespace Socket.IO (ex: '/orders')
- * @param options - Options optionnelles
- *
- * @example
- * const { on, emit, isConnected } = useWs('/orders');
- *
- * useEffect(() => {
- *   on('order:created', (payload) => {
- *     toast.success(`Commande ${payload.orderNumber} créée`);
- *   });
- * }, [on]);
- */
-export function useWs(namespace: WsNamespace, options: UseWsOptions = {}): UseWsReturn {
-  const { debug = false } = options;
+// File d'attente globale pour les handlers enregistrés avant l'initialisation
+const pendingHandlersMap = new Map<string, Map<string, Set<Function>>>();
 
-  const connectionState = useWsStore((s) => s.connections.get(namespace) ?? null);
-  const isConnected = connectionState?.status === 'connected';
+export function useWs(namespace: WsNamespace): UseWsReturn {
+  // Sélecteurs stables — extraire uniquement les primitives/refs stables
+  // pour éviter les re-renders infinis liés aux Maps Zustand
+  const status = useWsStore(
+    (s) => s.connections.get(namespace)?.status ?? "disconnected",
+  );
+  const socketId = useWsStore(
+    (s) => s.connections.get(namespace)?.socketId ?? null,
+  );
 
-  const storeOn = useWsStore((s) => s.on);
-  const storeEmit = useWsStore((s) => s.emit);
-  const storeEmitWithAck = useWsStore((s) => s.emitWithAck);
-  const reconnectNamespace = useWsStore((s) => s.reconnectNamespace);
+  const connectionState = useWsStore(
+    (s) => s.connections.get(namespace) ?? null,
+  );
 
-  /**
-   * on() : enregistre un listener, retourne le cleanup.
-   * Stable via useCallback — peut être utilisé directement dans useEffect.
-   */
-  const on = useCallback(
+  const isConnected = status === "connected";
+
+  const initialized = useWsStore((s) => s.initialized);
+  const publicInitialized = useWsStore((s) => s.publicInitialized);
+
+  // Accéder aux actions via getState() pour éviter les re-renders
+  // et l'erreur "Cannot read properties of undefined" pendant l'hydration
+  const storeOn = useCallback(
     <E extends keyof WsEventMap>(
       event: E,
       handler: (payload: WsEventMap[E]) => void,
     ) => {
-      if (debug) {
-        const wrapped = (payload: WsEventMap[E]) => {
-          console.debug(`[WS ${namespace}] ← ${String(event)}`, payload);
-          handler(payload);
-        };
-        return storeOn(namespace, event, wrapped);
-      }
-      return storeOn(namespace, event, handler);
+      return useWsStore.getState().on(namespace, event, handler);
     },
-    [namespace, storeOn, debug],
+    [namespace],
+  );
+
+  const storeEmit = useCallback(
+    (event: string, payload?: unknown) => {
+      useWsStore.getState().emit(namespace, event, payload);
+    },
+    [namespace],
+  );
+
+  const storeEmitWithAck = useCallback(
+    <T = unknown>(event: string, payload?: unknown): Promise<T> => {
+      return useWsStore.getState().emitWithAck<T>(namespace, event, payload);
+    },
+    [namespace],
+  );
+
+  const reconnectNamespace = useCallback(() => {
+    useWsStore.getState().reconnectNamespace(namespace);
+  }, [namespace]);
+
+  // Un namespace est "prêt" dès que ses sockets sont créés
+  const isReady =
+    initialized || (publicInitialized && PUBLIC_NAMESPACES.includes(namespace));
+
+  const hasReplayedRef = useRef(false);
+
+  // Rejouer les handlers mis en file d'attente une fois le namespace prêt
+  useEffect(() => {
+    if (!isReady || hasReplayedRef.current) return;
+
+    const pending = pendingHandlersMap.get(namespace);
+    if (pending?.size) {
+      for (const [event, handlers] of pending) {
+        for (const handler of handlers) {
+          storeOn(event as keyof WsEventMap, handler as (payload: any) => void);
+        }
+      }
+      pendingHandlersMap.delete(namespace);
+    }
+    hasReplayedRef.current = true;
+  }, [isReady, namespace, storeOn]);
+
+  const on = useCallback(
+    <E extends keyof WsEventMap>(
+      event: E,
+      handler: (payload: WsEventMap[E]) => void,
+    ): (() => void) => {
+      if (isReady) {
+        return storeOn(event, handler);
+      }
+
+      // Pas encore prêt → mettre en file d'attente
+      if (!pendingHandlersMap.has(namespace))
+        pendingHandlersMap.set(namespace, new Map());
+      const eventMap = pendingHandlersMap.get(namespace)!;
+      if (!eventMap.has(String(event))) eventMap.set(String(event), new Set());
+      eventMap.get(String(event))!.add(handler as Function);
+
+      return () => {
+        const m = pendingHandlersMap.get(namespace);
+        const s = m?.get(String(event));
+        if (s) {
+          s.delete(handler as Function);
+          if (!s.size) m!.delete(String(event));
+          if (!m!.size) pendingHandlersMap.delete(namespace);
+        }
+      };
+    },
+    [namespace, storeOn, isReady],
   );
 
   const emit = useCallback(
     (event: string, payload?: unknown) => {
-      if (debug) console.debug(`[WS ${namespace}] → ${event}`, payload);
-      storeEmit(namespace, event, payload);
+      if (!isReady) return;
+      storeEmit(event, payload);
     },
-    [namespace, storeEmit, debug],
+    [storeEmit, isReady],
   );
 
   const emitWithAck = useCallback(
     <T = unknown>(event: string, payload?: unknown): Promise<T> => {
-      if (debug) console.debug(`[WS ${namespace}] →(ack) ${event}`, payload);
-      return storeEmitWithAck<T>(namespace, event, payload);
+      if (!isReady) {
+        return Promise.reject(
+          new Error(`WebSocket non initialisé: ${namespace}`),
+        );
+      }
+      return storeEmitWithAck<T>(event, payload);
     },
-    [namespace, storeEmitWithAck, debug],
+    [namespace, storeEmitWithAck, isReady],
   );
-
-  const reconnect = useCallback(() => {
-    reconnectNamespace(namespace);
-  }, [namespace, reconnectNamespace]);
 
   return {
     connectionState,
@@ -106,39 +148,24 @@ export function useWs(namespace: WsNamespace, options: UseWsOptions = {}): UseWs
     on,
     emit,
     emitWithAck,
-    reconnect,
+    reconnect: reconnectNamespace,
   };
 }
 
-// ============================================================================
-// Hooks spécialisés par namespace
-// ============================================================================
+// Hooks spécialisés
+export const useAnalyticsWs = () => useWs("/analytics");
+export const useAuthWs = () => useWs("/auth");
+export const useCartWs = () => useWs("/cart");
+export const useCategoriesWs = () => useWs("/categories");
+export const useCompaniesWs = () => useWs("/companies");
+export const useContactsWs = () => useWs("/contacts");
+export const useFavoritesWs = () => useWs("/favorites");
+export const useOrdersWs = () => useWs("/orders");
+export const useProductsWs = () => useWs("/products");
+export const useReviewsWs = () => useWs("/reviews");
+export const useStockWs = () => useWs("/stock");
+export const useUsersWs = () => useWs("/users");
 
-export const useAnalyticsWs = (opts?: UseWsOptions) => useWs('/analytics', opts);
-export const useAuthWs = (opts?: UseWsOptions) => useWs('/auth', opts);
-export const useCartWs = (opts?: UseWsOptions) => useWs('/cart', opts);
-export const useCategoriesWs = (opts?: UseWsOptions) => useWs('/categories', opts);
-export const useCompaniesWs = (opts?: UseWsOptions) => useWs('/companies', opts);
-export const useContactsWs = (opts?: UseWsOptions) => useWs('/contacts', opts);
-export const useOrdersWs = (opts?: UseWsOptions) => useWs('/orders', opts);
-export const useProductsWs = (opts?: UseWsOptions) => useWs('/products', opts);
-export const useReviewsWs = (opts?: UseWsOptions) => useWs('/reviews', opts);
-export const useStockWs = (opts?: UseWsOptions) => useWs('/stock', opts);
-export const useUsersWs = (opts?: UseWsOptions) => useWs('/users', opts);
-
-// ============================================================================
-// Hook utilitaire : écouter un seul event avec cleanup automatique
-// ============================================================================
-
-/**
- * Écoute un événement WS et nettoie automatiquement au unmount.
- * Handler stable conseillé (useCallback).
- *
- * @example
- * useWsEvent('/orders', 'order:status_changed', (payload) => {
- *   setOrderStatus(payload.newStatus);
- * }, []);
- */
 export function useWsEvent<E extends keyof WsEventMap>(
   namespace: WsNamespace,
   event: E,
@@ -146,10 +173,12 @@ export function useWsEvent<E extends keyof WsEventMap>(
   deps: React.DependencyList = [],
 ): void {
   const { on } = useWs(namespace);
+  // Stabiliser le handler pour éviter les re-subscriptions à chaque render
+  const handlerRef = useRef(handler);
+  handlerRef.current = handler;
 
   useEffect(() => {
-    const cleanup = on(event, handler);
-    return cleanup;
+    return on(event, (payload) => handlerRef.current(payload));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [namespace, event, ...deps]);
+  }, [namespace, event, on]);
 }

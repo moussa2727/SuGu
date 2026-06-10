@@ -1,39 +1,41 @@
 // validators/stock.validator.ts (Corrigé)
 // ============================================================================
-
-import { z } from 'zod';
+import { z } from "zod";
 
 export const stockMovementSchema = z.object({
-  quantity: z.number()
-    .int('La quantité doit être un nombre entier')
-    .positive('La quantité doit être positive'),
-  type: z.enum(['ADD', 'REMOVE'], {
-    message: 'Le type doit être ADD ou REMOVE',
+  quantity: z
+    .number()
+    .int("La quantité doit être un nombre entier")
+    .positive("La quantité doit être positive"),
+  type: z.enum(["ADD", "REMOVE"], {
+    message: "Le type doit être ADD ou REMOVE",
   }),
   reason: z.string().optional(),
   reference: z.string().optional(),
 });
 
 export const stockAdjustmentSchema = z.object({
-  newQuantity: z.number()
-    .int('La quantité doit être un nombre entier')
-    .min(0, 'Le stock ne peut pas être négatif'),
+  newQuantity: z
+    .number()
+    .int("La quantité doit être un nombre entier")
+    .min(0, "Le stock ne peut pas être négatif"),
   reason: z.string().optional(),
 });
 
 export const stockAlertConfigSchema = z.object({
   enableAlerts: z.boolean().optional(),
-  defaultThreshold: z.number()
-    .int('Le seuil doit être un nombre entier')
-    .min(0, 'Le seuil ne peut pas être négatif')
+  defaultThreshold: z
+    .number()
+    .int("Le seuil doit être un nombre entier")
+    .min(0, "Le seuil ne peut pas être négatif")
     .optional(),
-  notifyEmails: z.array(z.string().email('Email invalide')).optional(),
-  alertFrequency: z.enum(['DAILY', 'WEEKLY', 'MONTHLY']).optional(),
+  notifyEmails: z.array(z.string().email("Email invalide")).optional(),
+  alertFrequency: z.enum(["DAILY", "WEEKLY", "MONTHLY"]).optional(),
 });
 
 export const stockHistoryQuerySchema = z.object({
   productId: z.string().uuid().optional(),
-  type: z.enum(['IMPORT', 'ORDER', 'ADJUSTMENT', 'RETURN']).optional(),
+  type: z.enum(["IMPORT", "ORDER", "ADJUSTMENT", "RETURN"]).optional(),
   startDate: z.string().datetime().optional(),
   endDate: z.string().datetime().optional(),
   page: z.coerce.number().int().positive().optional().default(1),
@@ -47,10 +49,14 @@ export const stockAlertQuerySchema = z.object({
 });
 
 export const batchAvailabilitySchema = z.object({
-  checks: z.array(z.object({
-    productId: z.string().uuid(),
-    quantity: z.number().int().positive(),
-  })).min(1, 'Au moins un produit est requis'),
+  checks: z
+    .array(
+      z.object({
+        productId: z.string().uuid(),
+        quantity: z.number().int().positive(),
+      }),
+    )
+    .min(1, "Au moins un produit est requis"),
 });
 
 export type StockMovementFormData = z.infer<typeof stockMovementSchema>;

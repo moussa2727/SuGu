@@ -2,9 +2,7 @@
 // STORE - CONTACTS
 // ============================================================================
 // stores/contact.store.ts
-
-import { create } from 'zustand';
-import { contactService } from '@/services/contact.service';
+import { contactService } from "@/src/services/contact.service";
 import type {
   Contact,
   ContactStatistics,
@@ -12,7 +10,8 @@ import type {
   RespondContactData,
   ContactQueryParams,
   MarkAllAsReadResponse,
-} from '@/types/contact';
+} from "@/src/types/contact";
+import { create } from "zustand";
 
 interface ContactStoreState {
   // State
@@ -34,7 +33,10 @@ interface ContactStoreState {
   fetchContactStatistics: () => Promise<void>;
   fetchUnreadCount: () => Promise<void>;
   fetchContactById: (id: string) => Promise<Contact | null>;
-  respondToContact: (id: string, data: RespondContactData) => Promise<Contact | null>;
+  respondToContact: (
+    id: string,
+    data: RespondContactData,
+  ) => Promise<Contact | null>;
   markContactAsRead: (id: string, isRead: boolean) => Promise<Contact | null>;
   markAllContactsAsRead: () => Promise<MarkAllAsReadResponse | null>;
   deleteContact: (id: string, permanent?: boolean) => Promise<boolean>;
@@ -43,6 +45,12 @@ interface ContactStoreState {
   setSelectedContact: (contact: Contact | null) => void;
   clearError: () => void;
   reset: () => void;
+
+  /** WebSocket (WsProvider) */
+  handleContactCreated: (unreadCount: number) => void;
+  handleContactRead: (unreadCount: number) => void;
+  handleContactStatisticsRefresh: () => void;
+  handleContactsRefresh: () => void;
 }
 
 const initialState = {
@@ -69,7 +77,10 @@ export const useContactStore = create<ContactStoreState>((set, get) => ({
       set({ isLoading: false });
       return contact;
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
       return null;
     }
   },
@@ -80,7 +91,11 @@ export const useContactStore = create<ContactStoreState>((set, get) => ({
     set({ isLoading: true, error: null });
     try {
       const { page = 1, limit = 10 } = params;
-      const response = await contactService.getAllContacts({ ...params, page, limit });
+      const response = await contactService.getAllContacts({
+        ...params,
+        page,
+        limit,
+      });
       set({
         contacts: response.data,
         total: response.total,
@@ -90,7 +105,10 @@ export const useContactStore = create<ContactStoreState>((set, get) => ({
         isLoading: false,
       });
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
     }
   },
 
@@ -100,7 +118,10 @@ export const useContactStore = create<ContactStoreState>((set, get) => ({
       const stats = await contactService.getContactStatistics();
       set({ statistics: stats, isLoading: false });
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
     }
   },
 
@@ -110,7 +131,10 @@ export const useContactStore = create<ContactStoreState>((set, get) => ({
       const { count } = await contactService.getUnreadCount();
       set({ unreadCount: count, isLoading: false });
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
     }
   },
 
@@ -121,7 +145,10 @@ export const useContactStore = create<ContactStoreState>((set, get) => ({
       set({ selectedContact: contact, isLoading: false });
       return contact;
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
       return null;
     }
   },
@@ -132,7 +159,7 @@ export const useContactStore = create<ContactStoreState>((set, get) => ({
       const contact = await contactService.respondToContact(id, data);
       const { contacts, selectedContact } = get();
       set({
-        contacts: contacts.map(c => c.id === id ? contact : c),
+        contacts: contacts.map((c) => (c.id === id ? contact : c)),
         selectedContact: selectedContact?.id === id ? contact : selectedContact,
         isLoading: false,
       });
@@ -141,7 +168,10 @@ export const useContactStore = create<ContactStoreState>((set, get) => ({
       await get().fetchContactStatistics();
       return contact;
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
       return null;
     }
   },
@@ -152,7 +182,7 @@ export const useContactStore = create<ContactStoreState>((set, get) => ({
       const contact = await contactService.markContactAsRead(id, isRead);
       const { contacts, selectedContact } = get();
       set({
-        contacts: contacts.map(c => c.id === id ? contact : c),
+        contacts: contacts.map((c) => (c.id === id ? contact : c)),
         selectedContact: selectedContact?.id === id ? contact : selectedContact,
         isLoading: false,
       });
@@ -160,7 +190,10 @@ export const useContactStore = create<ContactStoreState>((set, get) => ({
       await get().fetchContactStatistics();
       return contact;
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
       return null;
     }
   },
@@ -172,14 +205,17 @@ export const useContactStore = create<ContactStoreState>((set, get) => ({
       // Mettre à jour tous les contacts localement
       const { contacts } = get();
       set({
-        contacts: contacts.map(c => ({ ...c, isRead: true })),
+        contacts: contacts.map((c) => ({ ...c, isRead: true })),
         unreadCount: 0,
         isLoading: false,
       });
       await get().fetchContactStatistics();
       return result;
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
       return null;
     }
   },
@@ -190,7 +226,7 @@ export const useContactStore = create<ContactStoreState>((set, get) => ({
       await contactService.deleteContact(id, permanent);
       const { contacts, total, selectedContact } = get();
       set({
-        contacts: contacts.filter(c => c.id !== id),
+        contacts: contacts.filter((c) => c.id !== id),
         total: total - 1,
         selectedContact: selectedContact?.id === id ? null : selectedContact,
         isLoading: false,
@@ -199,7 +235,10 @@ export const useContactStore = create<ContactStoreState>((set, get) => ({
       await get().fetchContactStatistics();
       return true;
     } catch (error) {
-      set({ isLoading: false, error: error instanceof Error ? error.message : 'Erreur' });
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : "Erreur",
+      });
       return false;
     }
   },
@@ -216,5 +255,27 @@ export const useContactStore = create<ContactStoreState>((set, get) => ({
 
   reset: () => {
     set(initialState);
+  },
+
+  handleContactCreated: (unreadCount) => {
+    set({ unreadCount });
+    void get().fetchAllContacts();
+    void get().fetchContactStatistics();
+  },
+
+  handleContactRead: (unreadCount) => {
+    set({ unreadCount });
+    void get().fetchAllContacts();
+  },
+
+  handleContactStatisticsRefresh: () => {
+    void get().fetchContactStatistics();
+    void get().fetchUnreadCount();
+  },
+
+  handleContactsRefresh: () => {
+    void get().fetchAllContacts();
+    void get().fetchUnreadCount();
+    void get().fetchContactStatistics();
   },
 }));

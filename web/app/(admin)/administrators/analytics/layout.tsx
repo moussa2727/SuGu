@@ -1,8 +1,8 @@
-import type { Metadata } from 'next';
+import type { Metadata } from "next";
 
 export const metadata: Metadata = {
-  title: 'SuGu - Tableau de Statistiques',
-  description: 'Analyses et statistiques détaillées de la plateforme',
+  title: "SuGu - Tableau de Statistiques",
+  description: "Analyses et statistiques détaillées de la plateforme",
   robots: {
     index: false,
     follow: false,
@@ -12,7 +12,7 @@ export const metadata: Metadata = {
     },
   },
   icons: {
-    icon: '/favicon.png',
+    icon: "/favicon.png",
   },
 };
 

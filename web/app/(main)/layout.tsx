@@ -1,29 +1,33 @@
-// app/(main)/layout.tsx - Version optimisée
+// app/(main)/layout.tsx (ou app/layout.tsx)
+"use client";
 
-'use client';
+import { useEffect } from "react";
+import { useProductStore } from "@/src/stores/product.store";
+import { useCategoryStore } from "@/src/stores/category.store";
+import { useAuthStore } from "@/src/stores/auth.store";
 
-import { Suspense } from 'react';
-import { MainLoader } from '@/components/shared/main-loader';
-import { useAuthStore } from '@/stores/auth.store';
-import dynamic from 'next/dynamic';
-
-// Chargement dynamique pour éviter l'hydratation mismatch
-const WebSocketStatus = dynamic(
-  () => import('@/components/websocket/WebSocketStatus').then(mod => mod.WebSocketStatus),
-  { ssr: false }
-);
-
-export default function MainLayout({ children }: { children: React.ReactNode }) {
-  const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
-  
-  return (
-    <Suspense fallback={<MainLoader />}>
-      {isAuthenticated && (
-        <div className="fixed top-4 right-4 z-50">
-      <WebSocketStatus compact />
-        </div>
-      )}
-      <main className='min-h-full flex flex-col'>{children}</main>
-    </Suspense>
+export default function MainLayout({
+  children,
+}: {
+  children: React.ReactNode;
+}) {
+  const fetchProducts = useProductStore((state) => state.fetchProducts);
+  const fetchCategoryTree = useCategoryStore(
+    (state) => state.fetchCategoryTree,
   );
+  const { refreshUser } = useAuthStore();
+
+  // Chargement initial des données
+  useEffect(() => {
+    // Charger les produits
+    fetchProducts();
+
+    // Charger les catégories
+    fetchCategoryTree();
+
+    // Vérifier l'authentification au chargement
+    refreshUser();
+  }, [fetchProducts, fetchCategoryTree, refreshUser]);
+
+  return <>{children}</>;
 }

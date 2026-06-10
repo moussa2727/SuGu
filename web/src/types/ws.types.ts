@@ -2,32 +2,40 @@
 // ============================================================================
 // TYPES WEBSOCKET FRONTEND — Mirror exact des namespaces / events backend
 // Basé sur BaseGateway + tous les gateways métier NestJS
+//
+// Routage front : WsProvider (useGlobalWsListeners) → stores Zustand
+// Abonnements rooms : hooks *Realtime (reviews, orders, product watch…)
+// Matrice : /auth (non branché) | /analytics dashboard+commission
+// | /cart panier+order events | /categories arbre | /companies | /contacts
+// | /orders commandes | /products | /reviews | /stock | /favorites | /users
+// Notifications : REST uniquement (pas de namespace WS)
 // ============================================================================
 
 // ── Rôles (mirror Prisma UserRole) ───────────────────────────────────────────
-export type UserRole = 'ADMIN' | 'MANAGER' | 'CLIENT';
+export type UserRole = "ADMIN" | "MANAGER" | "CLIENT";
 
 // ── Namespaces disponibles ────────────────────────────────────────────────────
 export type WsNamespace =
-  | '/auth'
-  | '/analytics'
-  | '/cart'
-  | '/categories'
-  | '/companies'
-  | '/contacts'
-  | '/orders'
-  | '/products'
-  | '/reviews'
-  | '/stock'
-  | '/users';
+  | "/auth"
+  | "/analytics"
+  | "/cart"
+  | "/categories"
+  | "/companies"
+  | "/contacts"
+  | "/orders"
+  | "/products"
+  | "/reviews"
+  | "/stock"
+  | "/favorites"
+  | "/users";
 
 // ── Statut d'une connexion ────────────────────────────────────────────────────
 export type WsConnectionStatus =
-  | 'disconnected'
-  | 'connecting'
-  | 'connected'
-  | 'reconnecting'
-  | 'error';
+  | "disconnected"
+  | "connecting"
+  | "connected"
+  | "reconnecting"
+  | "error";
 
 export interface WsConnectionState {
   namespace: WsNamespace;
@@ -368,6 +376,16 @@ export interface WsReview {
   likeCount: number;
   createdAt: string;
   updatedAt: string;
+  // Relations (mirror backend ReviewWithRelations)
+  user?: {
+    firstName: string | null;
+    lastName: string | null;
+  } | null;
+  product?: {
+    id: string;
+    name: string;
+    managerProfileId: string;
+  } | null;
 }
 
 export interface WsReviewCreatedPayload {
@@ -375,6 +393,13 @@ export interface WsReviewCreatedPayload {
   productId: string;
   managerProfileId?: string;
   triggeredBy?: string;
+  timestamp: string;
+}
+
+export interface WsReviewDeletedPayload {
+  reviewId: string;
+  productId: string;
+  managerProfileId?: string;
   timestamp: string;
 }
 
@@ -392,8 +417,25 @@ export interface WsCompanyRatingUpdatedPayload {
   timestamp: string;
 }
 
+export interface WsReviewListPayload {
+  data: WsReview[];
+  meta: {
+    total: number;
+    page: number;
+    limit: number;
+    totalPages: number;
+  };
+}
+
 export interface WsMyReviewsPayload {
-  reviews: unknown;
+  reviews: WsReviewListPayload;
+  timestamp: string;
+}
+
+export interface WsReviewModeratedPayload {
+  reviewId: string;
+  isVisible: boolean;
+  moderatedBy: string;
   timestamp: string;
 }
 
@@ -414,7 +456,7 @@ export interface WsStockAlertEventPayload {
 }
 
 export interface WsStockMovementPayload {
-  movement: { productId: string; quantity: number; type: 'in' | 'out' };
+  movement: { productId: string; quantity: number; type: "in" | "out" };
   productId: string;
   triggeredBy: string;
 }
@@ -470,6 +512,55 @@ export interface WsOnlineUsersPayload {
   count: number;
 }
 
+// FAVORITES EVENTS - Ajouter dans WsEventMap
+// ============================================================================
+
+export interface WsFavoriteProduct {
+  id: string;
+  name: string;
+  slug: string;
+  price: number;
+  discountPrice: number | null;
+  photoUrl: string | null;
+  stockQuantity: number;
+  isOutOfStock: boolean;
+}
+
+export interface WsFavoriteAddedPayload {
+  productId: string;
+  product: WsFavoriteProduct;
+  count: number;
+  timestamp: string;
+}
+
+export interface WsFavoriteRemovedPayload {
+  productId: string;
+  count: number;
+  timestamp: string;
+}
+
+export interface WsFavoriteSyncedPayload {
+  total: number;
+  oldCount?: number;
+  newCount?: number;
+  timestamp: string;
+}
+
+export interface WsFavoriteMergedPayload {
+  total: number;
+  oldCount?: number;
+  newCount?: number;
+  timestamp: string;
+}
+
+export interface WsFavoriteActivityPayload {
+  type: "added" | "removed";
+  userId?: string;
+  sessionId?: string;
+  productId: string;
+  timestamp: string;
+}
+
 // ============================================================================
 // MAP événement → payload (pour typage du hook)
 // ============================================================================
@@ -482,105 +573,157 @@ export interface WsEventMap {
   error: { message: string; code?: string };
 
   // Analytics
-  'dashboard:updated': WsDashboardUpdatedPayload;
-  'commission:updated': WsCommissionUpdatedPayload;
-
+  "dashboard:updated": WsDashboardUpdatedPayload;
+  "commission:updated": WsCommissionUpdatedPayload;
   // Cart & Orders (cart namespace émet aussi des order events)
-  'cart:updated': WsCartUpdatedPayload;
-  'cart:cleared': WsCartClearedPayload;
-  'cart:converted': WsCartConvertedPayload;
-  'cart:item_unavailable': WsCartItemUnavailablePayload;
-  'cart:price_changed': WsCartPriceChangedPayload;
-  'cart:stock_changed': WsCartPriceChangedPayload;
-  'cart:expired': { userId: string; timestamp: string };
-  'cart:needs_refresh': { timestamp: string };
-  'order:created': WsOrderCreatedPayload;
-  'order:status_changed': WsOrderStatusChangedPayload;
-  'order:payment_updated': WsOrderPaymentUpdatedPayload;
-  'order:cancelled': WsOrderCancelledPayload;
+  "cart:updated": WsCartUpdatedPayload;
+  "cart:cleared": WsCartClearedPayload;
+  "cart:converted": WsCartConvertedPayload;
+  "cart:item_unavailable": WsCartItemUnavailablePayload;
+  "cart:price_changed": WsCartPriceChangedPayload;
+  "cart:stock_changed": WsCartPriceChangedPayload;
+  "cart:expired": { userId: string; timestamp: string };
+  "cart:needs_refresh": { timestamp: string };
+  "order:created": WsOrderCreatedPayload;
+  "order:status_changed": WsOrderStatusChangedPayload;
+  "order:payment_updated": WsOrderPaymentUpdatedPayload;
+  "order:cancelled": WsOrderCancelledPayload;
 
   // Categories
-  'categories:loaded': WsCategoriesLoadedPayload;
-  'tree:loaded': WsTreeLoadedPayload;
-  'tree:updated': WsTreeLoadedPayload;
-  'category:created': WsCategoryEventPayload;
-  'category:updated': WsCategoryEventPayload;
-  'category:deleted': WsCategoryDeletedPayload;
-  'subscribed:category': { categoryId: string; timestamp: string };
+  "categories:loaded": WsCategoriesLoadedPayload;
+  "tree:loaded": WsTreeLoadedPayload;
+  "tree:updated": WsTreeLoadedPayload;
+  "category:created": WsCategoryEventPayload;
+  "category:updated": WsCategoryEventPayload;
+  "category:deleted": WsCategoryDeletedPayload;
+  "subscribed:category": { categoryId: string; timestamp: string };
 
   // Companies
-  'company:updated': WsCompanyUpdatedPayload;
-  'company:deactivated': WsCompanyDeactivatedPayload;
-  'company:reactivated': WsCompanyReactivatedPayload;
-  'company:deleted': { companyId: string; triggeredBy: string; timestamp: string };
-  'initial:company': WsInitialCompanyPayload;
+  "company:updated": WsCompanyUpdatedPayload;
+  "company:deactivated": WsCompanyDeactivatedPayload;
+  "company:reactivated": WsCompanyReactivatedPayload;
+  "company:deleted": {
+    companyId: string;
+    triggeredBy: string;
+    timestamp: string;
+  };
+  "initial:company": WsInitialCompanyPayload;
 
   // Contacts
-  'contact:created': WsContactCreatedPayload;
-  'contact:responded': WsContactRespondedPayload;
-  'contact:read': WsContactReadPayload;
-  'contacts:all_read': { count: number };
-  'contact:deleted': { contactId: string; permanent: boolean; unreadCount: number };
-  'statistics:updated': WsContactsStatisticsPayload;
-  'unread-count-update': number;
+  "contact:created": WsContactCreatedPayload;
+  "contact:responded": WsContactRespondedPayload;
+  "contact:read": WsContactReadPayload;
+  "contacts:all_read": { count: number };
+  "contact:deleted": {
+    contactId: string;
+    permanent: boolean;
+    unreadCount: number;
+  };
+  "statistics:updated": WsContactsStatisticsPayload;
+  "unread-count-update": number;
   subscribed: { channel: string; timestamp: string };
   unsubscribed: { channel: string; timestamp: string };
 
   // Orders
-  'orders:subscribed': WsOrdersSubscribedPayload;
-  'orders:unsubscribed': { orderId?: string };
-  'orders:my_orders': WsMyOrdersPayload;
-  'orders:manager_orders': WsMyOrdersPayload;
-  'orders:recent': WsMyOrdersPayload;
+  "orders:subscribe": {
+    orderId?: string;
+    type?: "order" | "client" | "manager";
+  };
+  "orders:unsubscribe": { orderId?: string; type?: string };
+  "orders:subscribed": WsOrdersSubscribedPayload;
+  "orders:unsubscribed": { orderId?: string };
+  "orders:my_orders": WsMyOrdersPayload;
+  "orders:manager_orders": WsMyOrdersPayload;
+  "orders:recent": WsMyOrdersPayload;
+  "orders:getMyOrders": { page?: number; limit?: number };
+  "orders:getManagerOrders": {
+    managerProfileId?: string;
+    page?: number;
+    limit?: number;
+  };
 
   // Products
-  'product:created': WsProductEventPayload;
-  'product:updated': WsProductEventPayload;
-  'product:deleted': { productId: string; managerProfileId: string };
-  'product:activated': WsProductEventPayload & { newStatus: boolean };
-  'product:deactivated': WsProductEventPayload & { newStatus: boolean };
-  'product:price_changed': WsProductPriceChangedPayload;
-  'product:stock_alert': WsProductStockAlertPayload;
-  'products:bulk_deactivated': { managerProfileId: string; productCount: number };
+  "product:created": WsProductEventPayload;
+  "product:updated": WsProductEventPayload;
+  "product:deleted": { productId: string; managerProfileId: string };
+  "product:activated": WsProductEventPayload & { newStatus: boolean };
+  "product:deactivated": WsProductEventPayload & { newStatus: boolean };
+  "product:price_changed": WsProductPriceChangedPayload;
+  "product:stock_alert": WsProductStockAlertPayload;
+  "products:bulk_deactivated": {
+    managerProfileId: string;
+    productCount: number;
+  };
 
   // Reviews
-  'review:created': WsReviewCreatedPayload;
-  'review:updated': WsReviewCreatedPayload;
-  'review:deleted': { reviewId: string; productId: string; timestamp: string };
-  'rating:updated': WsRatingUpdatedPayload;
-  'company:rating_updated': WsCompanyRatingUpdatedPayload;
-  'reviews:subscribed': { productId?: string; type?: string; timestamp: string };
-  'reviews:my_reviews': WsMyReviewsPayload;
-  'reviews:manager_stats': { stats: unknown; timestamp: string };
-  'reviews:admin_stats': { stats: unknown; timestamp: string };
+  "review:created": WsReviewCreatedPayload;
+  "review:updated": WsReviewCreatedPayload;
+  "review:deleted": WsReviewDeletedPayload;
+  "review:moderated": WsReviewModeratedPayload;
+  "rating:updated": WsRatingUpdatedPayload;
+  "company:rating_updated": WsCompanyRatingUpdatedPayload;
+  "reviews:subscribe": { productId?: string; type?: "product" | "live" };
+  "reviews:unsubscribe": { productId?: string; type?: string };
+  "reviews:subscribed": {
+    productId?: string;
+    type?: string;
+    timestamp: string;
+  };
+  "reviews:unsubscribed": { productId?: string; type?: string };
+  "reviews:my_reviews": WsMyReviewsPayload;
+  "reviews:product_reviews": {
+    productId: string;
+    reviews: WsReviewListPayload;
+    timestamp: string;
+  };
+  "reviews:company_reviews": {
+    managerProfileId: string;
+    reviews: WsReviewListPayload;
+    timestamp: string;
+  };
+  "reviews:manager_stats": {
+    stats: WsReviewListPayload["meta"];
+    timestamp: string;
+  };
+  "reviews:admin_stats": {
+    stats: WsReviewListPayload["meta"];
+    timestamp: string;
+  };
 
   // Stock
-  'stock:alert': WsStockAlertEventPayload;
-  'stock:movement': WsStockMovementPayload;
-  'stock:update': WsStockUpdatePayload;
-  'stock:outage': WsStockOutagePayload;
-  'stock:alerts': { alerts: unknown; timestamp: Date };
-  'stock:stats': { stats: unknown; timestamp: Date };
-  'stock:alert_resolved': { alert: unknown; timestamp: Date };
+  "stock:alert": WsStockAlertEventPayload;
+  "stock:movement": WsStockMovementPayload;
+  "stock:update": WsStockUpdatePayload;
+  "stock:outage": WsStockOutagePayload;
+  "stock:alerts": { alerts: unknown; timestamp: Date };
+  "stock:stats": { stats: unknown; timestamp: Date };
+  "stock:alert_resolved": { alert: unknown; timestamp: Date };
 
   // Users
-  'users:profile': WsUserProfilePayload;
-  'users:statistics': WsUserStatisticsPayload;
-  'users:profileUpdated': { userId: string; updatedAt: Date };
-  'users:passwordChanged': { userId: string; timestamp: Date };
-  'users:statusChangedByAdmin': {
+  "users:profile": WsUserProfilePayload;
+  "users:statistics": WsUserStatisticsPayload;
+  "users:profileUpdated": { userId: string; updatedAt: Date };
+  "users:passwordChanged": { userId: string; timestamp: Date };
+  "users:statusChangedByAdmin": {
     userId: string;
     isActive: boolean;
     reason?: string;
     changedBy: string;
   };
-  'users:roleChanged': { userId: string; newRole: UserRole; changedBy: string };
-  'users:deleted': { userId: string; deletedBy: string };
-  'users:suspended': { userId: string; until: string; reason: string };
-  'users:pong': { timestamp: Date };
+  "users:roleChanged": { userId: string; newRole: UserRole; changedBy: string };
+  "users:deleted": { userId: string; deletedBy: string };
+  "users:suspended": { userId: string; until: string; reason: string };
+  "users:pong": { timestamp: Date };
+
+  // Favorites
+  "favorite:added": WsFavoriteAddedPayload;
+  "favorite:removed": WsFavoriteRemovedPayload;
+  "favorite:synced": WsFavoriteSyncedPayload;
+  "favorite:merged": WsFavoriteMergedPayload;
+  "favorite:activity": WsFavoriteActivityPayload;
 
   // gateway:connection_status (émis aux admins par BaseGateway)
-  'gateway:connection_status': {
+  "gateway:connection_status": {
     socketId: string;
     userId: string | null;
     userRole: UserRole | null;

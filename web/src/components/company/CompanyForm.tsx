@@ -1,20 +1,23 @@
-'use client';
+"use client";
 
-import { useState, useEffect } from 'react';
-import { Building2, Globe, MapPin, Save, Loader2 } from 'lucide-react';
-import { Button } from '@/components/ui/button';
-import { Card } from '@/components/ui/card';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { Textarea } from '@/components/ui/textarea';
-import { cn } from '@/lib/utils';
-import { useCompany } from '@/hooks/useCompany';
-import { createCompanySchema, updateCompanySchema } from '@/validators/company.validator';
-import type { CreateCompanyData, UpdateCompanyData } from '@/types/company';
-import type { ZodError } from 'zod';
+import { useState, useEffect } from "react";
+import { Building2, Globe, MapPin, Save, Loader2 } from "lucide-react";
+import { Button } from "@/src/components/ui/button";
+import { Card } from "@/src/components/ui/card";
+import { Input } from "@/src/components/ui/input";
+import { Label } from "@/src/components/ui/label";
+import { Textarea } from "@/src/components/ui/textarea";
+import { useCompany } from "@/src/hooks/useCompany";
+import { cn } from "@/src/lib/utils";
+import type { CreateCompanyData, UpdateCompanyData } from "@/src/types/company";
+import {
+  createCompanySchema,
+  updateCompanySchema,
+} from "@/validators/company.validator";
+import type { ZodError } from "zod";
 
 interface CompanyFormProps {
-  mode?: 'create' | 'edit';
+  mode?: "create" | "edit";
   onSuccess?: () => void;
   onCancel?: () => void;
   className?: string;
@@ -23,7 +26,7 @@ interface CompanyFormProps {
 type ValidationErrors = Record<string, string>;
 
 export function CompanyForm({
-  mode = 'create',
+  mode = "create",
   onSuccess,
   onCancel,
   className,
@@ -39,40 +42,42 @@ export function CompanyForm({
   } = useCompany();
 
   const [formData, setFormData] = useState({
-    companyName: '',
-    companySlug: '',
-    logoUrl: '',
-    description: '',
-    address: '',
-    city: '',
-    country: 'MA',
-    website: '',
-    siret: '',
+    companyName: "",
+    companySlug: "",
+    logoUrl: "",
+    description: "",
+    address: "",
+    city: "",
+    country: "MA",
+    website: "",
+    siret: "",
   });
 
-  const [validationErrors, setValidationErrors] = useState<ValidationErrors>({});
+  const [validationErrors, setValidationErrors] = useState<ValidationErrors>(
+    {},
+  );
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const isLoading = storeLoading || isSubmitting;
 
   useEffect(() => {
-    if (mode === 'edit' && !myCompany) {
+    if (mode === "edit" && !myCompany) {
       fetchMyCompany();
     }
   }, [mode, myCompany, fetchMyCompany]);
 
   useEffect(() => {
-    if (mode === 'edit' && myCompany) {
+    if (mode === "edit" && myCompany) {
       setFormData({
-        companyName: myCompany.companyName || '',
-        companySlug: myCompany.companySlug || '',
-        logoUrl: myCompany.logoUrl || '',
-        description: myCompany.description || '',
-        address: myCompany.address || '',
-        city: myCompany.city || '',
-        country: myCompany.country || 'MA',
-        website: myCompany.website || '',
-        siret: myCompany.siret || '',
+        companyName: myCompany.companyName || "",
+        companySlug: myCompany.companySlug || "",
+        logoUrl: myCompany.logoUrl || "",
+        description: myCompany.description || "",
+        address: myCompany.address || "",
+        city: myCompany.city || "",
+        country: myCompany.country || "MA",
+        website: myCompany.website || "",
+        siret: myCompany.siret || "",
       });
     }
   }, [mode, myCompany]);
@@ -80,17 +85,17 @@ export function CompanyForm({
   const generateSlug = () => {
     const slug = formData.companyName
       .toLowerCase()
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/(^-|-$)/g, '');
-    setFormData(prev => ({ ...prev, companySlug: slug }));
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/(^-|-$)/g, "");
+    setFormData((prev) => ({ ...prev, companySlug: slug }));
   };
 
   const handleInputChange = (field: keyof typeof formData, value: string) => {
-    setFormData(prev => ({ ...prev, [field]: value }));
+    setFormData((prev) => ({ ...prev, [field]: value }));
     if (validationErrors[field]) {
-      setValidationErrors(prev => {
+      setValidationErrors((prev) => {
         const newErrors = { ...prev };
         delete newErrors[field];
         return newErrors;
@@ -117,7 +122,8 @@ export function CompanyForm({
         commissionRate: 2.5,
       };
 
-      const schema = mode === 'create' ? createCompanySchema : updateCompanySchema;
+      const schema =
+        mode === "create" ? createCompanySchema : updateCompanySchema;
       schema.parse(dataToValidate);
       setValidationErrors({});
       return true;
@@ -125,15 +131,15 @@ export function CompanyForm({
       // ✅ Correction : ZodError utilise 'issues', pas 'errors'
       const zodError = error as ZodError;
       const errors: ValidationErrors = {};
-      
+
       // ✅ Parcours correct des issues Zod
       for (const issue of zodError.issues) {
         const path = issue.path[0];
-        if (typeof path === 'string') {
+        if (typeof path === "string") {
           errors[path] = issue.message;
         }
       }
-      
+
       setValidationErrors(errors);
       return false;
     }
@@ -143,7 +149,9 @@ export function CompanyForm({
     e.preventDefault();
 
     if (!formData.companyName || formData.companyName.length < 2) {
-      setValidationErrors({ companyName: 'Le nom doit contenir au moins 2 caractères' });
+      setValidationErrors({
+        companyName: "Le nom doit contenir au moins 2 caractères",
+      });
       return;
     }
 
@@ -168,7 +176,7 @@ export function CompanyForm({
       };
 
       let result;
-      if (mode === 'create') {
+      if (mode === "create") {
         result = await createMyCompany({
           ...submitData,
           commissionRate: 2.5,
@@ -186,195 +194,206 @@ export function CompanyForm({
   };
 
   return (
-    <Card className={cn('border-gray-100', className)}>
-      <form onSubmit={handleSubmit} className='p-6 space-y-6'>
-        <div className='flex items-center justify-between mb-6'>
-          <div className='flex items-center gap-2'>
-            <Building2 className='h-5 w-5 text-gray-400' />
-            <h2 className='font-semibold text-gray-900'>
-              {mode === 'create' ? 'Créer ma société' : 'Modifier ma société'}
+    <Card className={cn("border-gray-100", className)}>
+      <form onSubmit={handleSubmit} className="p-6 space-y-6">
+        <div className="flex items-center justify-between mb-6">
+          <div className="flex items-center gap-2">
+            <Building2 className="h-5 w-5 text-gray-400" />
+            <h2 className="font-semibold text-gray-900">
+              {mode === "create" ? "Créer ma société" : "Modifier ma société"}
             </h2>
           </div>
           {onCancel && (
-            <Button type='button' variant='ghost' size='sm' onClick={onCancel}>
+            <Button type="button" variant="ghost" size="sm" onClick={onCancel}>
               Annuler
             </Button>
           )}
         </div>
 
         {storeError && (
-          <div className='bg-red-50 text-red-600 p-3 rounded-lg text-sm'>
+          <div className="bg-red-50 text-red-600 p-3 rounded-lg text-sm">
             {storeError}
           </div>
         )}
 
-        <div className='grid grid-cols-1 md:grid-cols-2 gap-4'>
-          <div className='space-y-2'>
-            <Label htmlFor='companyName' className={validationErrors.companyName ? 'text-red-500' : ''}>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="space-y-2">
+            <Label
+              htmlFor="companyName"
+              className={validationErrors.companyName ? "text-red-500" : ""}
+            >
               Nom de la société *
             </Label>
             <Input
-              id='companyName'
+              id="companyName"
               value={formData.companyName}
-              onChange={(e) => handleInputChange('companyName', e.target.value)}
-              placeholder='Ma Société'
-              className={validationErrors.companyName ? 'border-red-500' : ''}
+              onChange={(e) => handleInputChange("companyName", e.target.value)}
+              placeholder="Ma Société"
+              className={validationErrors.companyName ? "border-red-500" : ""}
               disabled={isLoading}
             />
             {validationErrors.companyName && (
-              <p className='text-xs text-red-500'>{validationErrors.companyName}</p>
+              <p className="text-xs text-red-500">
+                {validationErrors.companyName}
+              </p>
             )}
           </div>
 
-          <div className='space-y-2'>
-            <Label htmlFor='companySlug'>Slug (URL)</Label>
-            <div className='flex gap-2'>
+          <div className="space-y-2">
+            <Label htmlFor="companySlug">Slug (URL)</Label>
+            <div className="flex gap-2">
               <Input
-                id='companySlug'
+                id="companySlug"
                 value={formData.companySlug}
-                onChange={(e) => handleInputChange('companySlug', e.target.value)}
-                placeholder='ma-societe'
+                onChange={(e) =>
+                  handleInputChange("companySlug", e.target.value)
+                }
+                placeholder="ma-societe"
                 disabled={isLoading}
               />
               <Button
-                type='button'
-                variant='outline'
-                size='icon'
+                type="button"
+                variant="outline"
+                size="icon"
                 onClick={generateSlug}
                 disabled={isLoading || !formData.companyName}
                 title="Générer automatiquement"
               >
-                <Globe className='h-4 w-4' />
+                <Globe className="h-4 w-4" />
               </Button>
             </div>
             {validationErrors.companySlug && (
-              <p className='text-xs text-red-500'>{validationErrors.companySlug}</p>
+              <p className="text-xs text-red-500">
+                {validationErrors.companySlug}
+              </p>
             )}
           </div>
         </div>
 
-        <div className='space-y-2'>
-          <Label htmlFor='logoUrl'>URL du logo</Label>
+        <div className="space-y-2">
+          <Label htmlFor="logoUrl">URL du logo</Label>
           <Input
-            id='logoUrl'
+            id="logoUrl"
             value={formData.logoUrl}
-            onChange={(e) => handleInputChange('logoUrl', e.target.value)}
-            placeholder='https://example.com/logo.png'
+            onChange={(e) => handleInputChange("logoUrl", e.target.value)}
+            placeholder="https://example.com/logo.png"
             disabled={isLoading}
           />
           {validationErrors.logoUrl && (
-            <p className='text-xs text-red-500'>{validationErrors.logoUrl}</p>
+            <p className="text-xs text-red-500">{validationErrors.logoUrl}</p>
           )}
         </div>
 
-        <div className='space-y-2'>
-          <Label htmlFor='description'>Description</Label>
+        <div className="space-y-2">
+          <Label htmlFor="description">Description</Label>
           <Textarea
-            id='description'
+            id="description"
             value={formData.description}
-            onChange={(e) => handleInputChange('description', e.target.value)}
-            placeholder='Description de votre société...'
+            onChange={(e) => handleInputChange("description", e.target.value)}
+            placeholder="Description de votre société..."
             rows={3}
             disabled={isLoading}
           />
           {validationErrors.description && (
-            <p className='text-xs text-red-500'>{validationErrors.description}</p>
+            <p className="text-xs text-red-500">
+              {validationErrors.description}
+            </p>
           )}
         </div>
 
-        <div className='space-y-2'>
-          <Label htmlFor='address' className='flex items-center gap-2'>
-            <MapPin className='h-4 w-4' />
+        <div className="space-y-2">
+          <Label htmlFor="address" className="flex items-center gap-2">
+            <MapPin className="h-4 w-4" />
             Adresse
           </Label>
           <Input
-            id='address'
+            id="address"
             value={formData.address}
-            onChange={(e) => handleInputChange('address', e.target.value)}
-            placeholder='123 Rue Example'
+            onChange={(e) => handleInputChange("address", e.target.value)}
+            placeholder="123 Rue Example"
             disabled={isLoading}
           />
           {validationErrors.address && (
-            <p className='text-xs text-red-500'>{validationErrors.address}</p>
+            <p className="text-xs text-red-500">{validationErrors.address}</p>
           )}
         </div>
 
-        <div className='grid grid-cols-2 gap-4'>
-          <div className='space-y-2'>
-            <Label htmlFor='city'>Ville</Label>
+        <div className="grid grid-cols-2 gap-4">
+          <div className="space-y-2">
+            <Label htmlFor="city">Ville</Label>
             <Input
-              id='city'
+              id="city"
               value={formData.city}
-              onChange={(e) => handleInputChange('city', e.target.value)}
-              placeholder='Casablanca'
+              onChange={(e) => handleInputChange("city", e.target.value)}
+              placeholder="Casablanca"
               disabled={isLoading}
             />
             {validationErrors.city && (
-              <p className='text-xs text-red-500'>{validationErrors.city}</p>
+              <p className="text-xs text-red-500">{validationErrors.city}</p>
             )}
           </div>
 
-          <div className='space-y-2'>
-            <Label htmlFor='country'>Pays (code ISO)</Label>
+          <div className="space-y-2">
+            <Label htmlFor="country">Pays (code ISO)</Label>
             <Input
-              id='country'
+              id="country"
               value={formData.country}
-              onChange={(e) => handleInputChange('country', e.target.value)}
-              placeholder='MA'
+              onChange={(e) => handleInputChange("country", e.target.value)}
+              placeholder="MA"
               maxLength={5}
               disabled={isLoading}
             />
             {validationErrors.country && (
-              <p className='text-xs text-red-500'>{validationErrors.country}</p>
+              <p className="text-xs text-red-500">{validationErrors.country}</p>
             )}
           </div>
         </div>
 
-        <div className='grid grid-cols-2 gap-4'>
-          <div className='space-y-2'>
-            <Label htmlFor='website'>Site web</Label>
+        <div className="grid grid-cols-2 gap-4">
+          <div className="space-y-2">
+            <Label htmlFor="website">Site web</Label>
             <Input
-              id='website'
+              id="website"
               value={formData.website}
-              onChange={(e) => handleInputChange('website', e.target.value)}
-              placeholder='https://masociete.ma'
+              onChange={(e) => handleInputChange("website", e.target.value)}
+              placeholder="https://masociete.ma"
               disabled={isLoading}
             />
             {validationErrors.website && (
-              <p className='text-xs text-red-500'>{validationErrors.website}</p>
+              <p className="text-xs text-red-500">{validationErrors.website}</p>
             )}
           </div>
 
-          <div className='space-y-2'>
-            <Label htmlFor='siret'>SIRET</Label>
+          <div className="space-y-2">
+            <Label htmlFor="siret">SIRET</Label>
             <Input
-              id='siret'
+              id="siret"
               value={formData.siret}
-              onChange={(e) => handleInputChange('siret', e.target.value)}
-              placeholder='12345678901234'
+              onChange={(e) => handleInputChange("siret", e.target.value)}
+              placeholder="12345678901234"
               maxLength={20}
               disabled={isLoading}
             />
             {validationErrors.siret && (
-              <p className='text-xs text-red-500'>{validationErrors.siret}</p>
+              <p className="text-xs text-red-500">{validationErrors.siret}</p>
             )}
           </div>
         </div>
 
         <Button
-          type='submit'
+          type="submit"
           disabled={isLoading}
-          className='w-full bg-gray-900 hover:bg-gray-800'
+          className="w-full bg-gray-900 hover:bg-gray-800"
         >
           {isLoading ? (
             <>
-              <Loader2 className='h-4 w-4 mr-2 animate-spin' />
-              {mode === 'create' ? 'Création...' : 'Enregistrement...'}
+              <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+              {mode === "create" ? "Création..." : "Enregistrement..."}
             </>
           ) : (
             <>
-              <Save className='h-4 w-4 mr-2' />
-              {mode === 'create' ? 'Créer ma société' : 'Mettre à jour'}
+              <Save className="h-4 w-4 mr-2" />
+              {mode === "create" ? "Créer ma société" : "Mettre à jour"}
             </>
           )}
         </Button>
